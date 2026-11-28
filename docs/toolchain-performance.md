@@ -241,3 +241,34 @@ It is not free, but at 0.1–0.5% it is affordable, and it is the only option on
 this list that turns "exact" into something a Windows build can also claim.
 Whichever way it goes, pin the implementation and its flags: with a last-bit
 contract, the library is part of the contract.
+
+## 9. What a maths library costs in audio, not just in time
+
+§8 priced the time: 5 446–18 442 calls per second of audio, ~0.1 % of a render. The
+other half of the question is what the samples do when the library changes, so it
+was measured directly, before committing to the swap.
+
+Method: an `LD_PRELOAD` shim that returns `sin`, `cos`, `tan`, `exp`, `log`, `pow`
+and friends one ULP further from zero than the real function — a bound rather than
+a model, since two real implementations differ by an ULP or two and in both
+directions. One second of wide-open pull per engine, 44 508 samples:
+
+| engine | first sample that differs | samples differing | max │Δ│ (LSB) | SNR |
+|---|---|---|---|---|
+| `01_honda_trx520` single | 34 ms | 40 517 | 65 535 | 2.6 dB |
+| `04_hayabusa` inline-4 | 12 ms | 34 862 | 13 772 | 17.4 dB |
+| `08_ferrari_f136_v8` | 16 ms | 404 | 1 | 71.1 dB |
+| `11_merlin_v12` | 123 ms | 11 486 | 589 | 7.9 dB |
+
+The single's reported rpm moves 4093 → 4119 for the same input.
+
+That spread is the point. A 1e-16 relative change is not an audible difference in
+the arithmetic sense — it is enough to move a combustion event by one sub-step,
+after which the engine's phasing amplifies it. One asset keeps all but 404 samples
+within a single LSB; another is a different performance after 34 ms.
+
+So: adopting one portable maths library is a **re-record**, and the acceptance
+test for it is structural (the same algorithm, bit-identical per call, on both
+sides) rather than perceptual. The consolation is that the same chaos makes the
+audio gate extremely sharp: a one-ULP change is caught in the first 12–123 ms, so
+no later optimisation can slip a changed bit past it, whatever the render length.

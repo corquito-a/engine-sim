@@ -58,8 +58,19 @@ Two modes per engine, because they stress different things:
 - **ladder** — `--dyno <rpm> --seconds 0.5` at eight points from idle to limiter
   (per-engine values recorded in the manifest). Steady state at each point, so a
   difference cannot hide inside a transient.
+- **decay** — throttle held open to the limiter, then shut to zero and left to
+  coast back to idle. This is the overrun path: closed throttle, engine braking,
+  the manifold's vacuum transient, rpm falling through every coefficient region in
+  the opposite direction, and the compressor's release tail. A pull never visits
+  it, and a filter bug that only shows up under negative load would sit there
+  unnoticed.
 
-26 renders per run. Both the WAV bytes and a per-second sample hash are recorded,
+The decay needs a throttle schedule, which the CLI does not have: add
+`--lift <s>` (throttle to zero after `s` seconds) to `engine-sim-cli`, and the
+same schedule to `script_reference --run`, so both sides are asked the same
+question. This is issue 2's work, not a kernel's.
+
+39 renders per run. Both the WAV bytes and a per-second sample hash are recorded,
 so a failure points at a second of audio rather than at a file.
 
 ## 1. Portable maths: one library, both sides, one set of recorded bits
@@ -83,9 +94,40 @@ Cost, already measured (`docs/toolchain-performance.md` §8): 5 446–18 442 mat
 calls per second of audio, i.e. ~1.1 ms of ~970 ms = **0.1 %**, and under 1 %
 even for a library ten times slower.
 
+**What the change costs in audio, measured before doing it.** Four engines, one
+second of wide-open pull, with every maths call nudged one ULP away from zero
+(`LD_PRELOAD` shim, `sin`/`cos`/`tan`/`exp`/`log`/`pow`/…):
+
+| engine | first sample that differs | samples differing | max │Δ│ (LSB) | SNR |
+|---|---|---|---|---|
+| `01_honda_trx520` single | 34 ms | 40 517 / 44 508 | 65 535 | 2.6 dB |
+| `04_hayabusa` inline-4 | 12 ms | 34 862 / 44 508 | 13 772 | 17.4 dB |
+| `08_ferrari_f136_v8` | 16 ms | 404 / 44 508 | 1 | 71.1 dB |
+| `11_merlin_v12` | 123 ms | 11 486 / 44 508 | 589 | 7.9 dB |
+
+The single's final rpm moves 4093 → 4119 with it. This is not library error —
+the nudge is ~1e-16 relative — it is chaos: a ULP is enough to move a combustion
+event by one sub-step, and the engine's phasing does the rest.
+
+Two conclusions, both load-bearing:
+
+- **Step 1 is a re-record, not a remaster.** "It still sounds the same" cannot be
+  its acceptance test, and neither can any tolerance in LSBs: one engine kept
+  every sample but 404 within a bit, another became a different performance. The
+  test has to be *structural* — one algorithm, proven identical per call (compare
+  the port's `sin`/`cos`/`exp`/`pow` against the C musl sources bit-for-bit over
+  millions of arguments, both sides compiled with `-ffp-contract=off` so neither
+  contracts an add into a multiply), and then the fixtures are re-recorded once.
+- **The audio gate is sharp.** A one-ULP change is caught within 12–123 ms, long
+  before a two-second render ends. Any accidental change in steps 3–6 fails in the
+  first fraction of a second, so the gate does not depend on run length to be
+  sensitive — it depends on the matrix for coverage.
+
 Accept: ubuntu and windows CI green (the Windows `tests` job has already been
-reduced to this one cause — paths and CRLF are fixed); all gates pass; audio
-matrix recorded and committed.
+reduced to this one cause — paths and CRLF are fixed); all gates pass; the 39-render
+audio matrix recorded and committed; the per-call maths comparison gate present and
+passing; and the divergence table above reproduced into
+`docs/toolchain-performance.md` §8 so the cost of the decision is on the record.
 
 ## 2. The measuring stick: audio parity + performance record
 
@@ -109,7 +151,7 @@ Do:
 The PR template gains two blocks: **before/after**, and **audio hashes unchanged**.
 
 Accept: the harness runs clean on the current tree; the reference and the port
-agree on all 26 renders; a deliberately perturbed build fails the gate (test the
+agree on all 39 renders; a deliberately perturbed build fails the gate (test the
 gate, not just the code).
 
 ## 3. Bounds checks and the linearised shift register
