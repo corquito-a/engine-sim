@@ -3,11 +3,50 @@
 Six steps. Every one of them owes the same three things, and the order below is
 the order they can be paid in without any step having to be redone.
 
-This file is the plan of record. Each `##` section is one issue, ready to file:
+Last verified: 2026-11-28 at `c66ba57`
 
-```sh
-gh issue create --title "…" --body-file <(sed -n '/^## 1\./,/^## 2\./p' docs/plan-item4.md)
-```
+**This file is the tracker.** It is the only place the state of item 4 lives — no
+issue tracker, no spreadsheet, no memory. The table below is the summary; the
+sections further down are the specification each step has to meet.
+
+| step | what | state | evidence |
+|---|---|---|---|
+| 1 | portable maths: one library, both sides | not started | next in the queue |
+| 2 | the measuring stick: audio parity + performance record | not started | blocked by 1 |
+| 3 | bounds checks and the linearised shift register | not started | — |
+| 4 | SIMD across output samples | not started | — |
+| 5 | threads across channels | not started | — |
+| 6 | SIMD across chambers | not started | — |
+
+States are exactly: `not started`, `in progress`, `in review`, `done`. A `done`
+row must cite a commit that is on this branch — the checker verifies that the
+commit exists and is an ancestor of HEAD, so `done` cannot be a claim about work
+that was never merged.
+
+### Landed before this plan
+
+| what | where |
+|---|---|
+| O2c + O5a: the profile-guided shape of the hot loops | PR #49 |
+| fat LTO, `codegen-units = 1`, pinned toolchain 1.100.0 | PR #50 |
+| toolchain research, DSP gate fix, per-platform parity decision | PR #51 |
+| the gates enforced in CI: CRLF acceptance, Windows path handling, this file | PR #52 |
+
+### How this file stays current
+
+Three rules, and one of them is mechanical:
+
+1. **A change that touches a step's code touches this file.** `dsp.rs`, `synth.rs`,
+   `chamber.rs`, `gas.rs`, the audio gate and `Cargo.toml` are mapped to steps in
+   `rust/tools/plan/check_plan.py`; a pull request that edits one and not the plan
+   fails the `plan` CI job, naming the step it belongs to. Being told is better
+   than remembering.
+2. **Numbers carry provenance.** Every figure here names its commit, its date and
+   the machine or method it came from. A number without provenance is deleted
+   rather than trusted — an unlabelled benchmark is the most durable kind of wrong.
+3. **`Last verified` moves whenever the table does**, and the date and commit are
+   checked for existence. If you find yourself editing the table without moving
+   that line, the line is the thing that is wrong.
 
 ## The contract every step signs
 

@@ -23,6 +23,13 @@ than in adjectives.
 | shell upstream | `engine_sim_application.cpp` 1 136 lines + `ui_*` 842 + `application_settings.h`; assessment §9 prices the Windows/Direct3D glue at ~35 k LOC, not portable |
 | CI today | `.github/workflows/rust.yml`, two jobs split by question: `tests` (`cargo test --release --all-targets --locked`, ubuntu **and windows**, toolchain pinned by `rust/rust-toolchain.toml`) and `gates` (`run_script_parity.sh` plus the DSP and core traces, ubuntu). 186 tests pass on the pinned toolchain locally; the Windows job is the first proof that the port builds where the original lives. `.github/workflows/cmake.yml` still builds the C++ application on Windows. Open: the Windows *parity* gate, and `run_script_parity.sh --only` partitioning |
 
+
+Item 4 — faster with zero bit change — has its own file:
+[`plan-item4.md`](plan-item4.md). Six ordered steps, a status table at the top,
+and a checker (`rust/tools/plan/check_plan.py`, run by the `gates` job) that fails
+a pull request which touches a step's code without touching the plan, and any
+`done` row whose commit is not on the branch. The plan is the tracker; that script
+is what stops it going stale.
 ---
 
 ## 1. Enforcing the gates

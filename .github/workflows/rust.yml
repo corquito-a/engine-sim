@@ -117,6 +117,23 @@ jobs:
       - name: Check the C++ toolchain
         run: g++ --version
 
+      # A tracking document is only worth having if it cannot drift. This fails a
+      # pull request that edits code a step owns without touching the plan, and
+      # any `done` row whose commit is not on the branch.
+      - name: Tracking document
+        working-directory: ${{ github.workspace }}
+        run: |
+          base="${{ github.event.pull_request.base.sha }}"
+          if [ -n "$base" ] && ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$base" 2>/dev/null || true
+          fi
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            python3 rust/tools/plan/check_plan.py --against "$base"
+          else
+            echo "::warning::the branch point is not in this clone; checking the document only"
+            python3 rust/tools/plan/check_plan.py
+          fi
+
       - name: Parity gates
         env:
           WORK: ${{ runner.temp }}/parity
