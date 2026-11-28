@@ -114,10 +114,22 @@ fn two_character_operators_are_not_split() {
 
 #[test]
 fn characters_without_a_rule_are_unrecognized() {
-    // Neither `!` nor a carriage return has a rule in `scanner.l`.
+    // Neither `!` nor `$` has a rule in `scanner.l`.
     assert_eq!(kinds("!"), vec![Kind::Unrecognized, Kind::End]);
-    assert_eq!(kinds("\r"), vec![Kind::Unrecognized, Kind::End]);
     assert_eq!(kinds("$"), vec![Kind::Unrecognized, Kind::End]);
+}
+
+#[test]
+fn a_carriage_return_is_a_line_break_and_not_an_error() {
+    // A carriage return has no rule in `scanner.l` either, so the original
+    // rejects a script written with CRLF endings on its first line. This port
+    // accepts it on purpose -- see the comment on the `\r` branch in `lexer.rs`
+    // and docs/next-steps.md §1.7 -- because Windows editors produce those
+    // files and Windows is a platform the port has to run on. This test is the
+    // record of that divergence: it fails if the behaviour is ever reverted
+    // silently, in either direction.
+    assert_eq!(kinds("\r"), vec![Kind::End]);
+    assert_eq!(kinds("\r\n"), vec![Kind::End]);
 }
 
 // -------------------------------------------------------------- statements
