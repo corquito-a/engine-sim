@@ -12,6 +12,8 @@ STEPS="${1:-2000}"
 KEEP="${2:-}"
 REF_CORE="${REF_CORE:-/tmp/refcore}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+source "$HERE/oracle_maths.sh"
 RUST_DIR="$(cd "$HERE/../.." && pwd)"
 WORK="${WORK:-/tmp/engine-sim-core-parity}"
 
@@ -27,7 +29,7 @@ fi
 mkdir -p "$WORK"
 
 echo "== building reference (C++) =="
-g++ -std=c++14 -O2 -fpermissive -D__forceinline=inline \
+gxx -std=c++14 -O2 -fpermissive -D__forceinline=inline \
     -include cmath -include cstdlib -include cstring \
     -include "$HERE/parity_rand.h" \
     -I "$REF_CORE/include" \
@@ -37,7 +39,7 @@ g++ -std=c++14 -O2 -fpermissive -D__forceinline=inline \
 
 # `Synthesizer::renderAudio` draws two `rand()` values per sample, so this TU
 # needs the same substitution or the audio desynchronises from the Rust stream.
-g++ -std=c++14 -O2 -fpermissive -D__forceinline=inline \
+gxx -std=c++14 -O2 -fpermissive -D__forceinline=inline \
     -include cmath -include cstdlib -include cstring \
     -include "$HERE/parity_rand.h" \
     -I "$REF_CORE/include" \
@@ -45,7 +47,7 @@ g++ -std=c++14 -O2 -fpermissive -D__forceinline=inline \
     -I "$REF_CORE/dependencies/submodules/csv-io/include" \
     -c "$REF_CORE/src/synthesizer.cpp" -o "$WORK/synthesizer_parity.o"
 
-g++ -std=c++14 -O2 -fpermissive -D__forceinline=inline \
+gxx -std=c++14 -O2 -fpermissive -D__forceinline=inline \
     -include cmath -include cstdlib -include cstring \
     -I "$REF_CORE/include" \
     -I "$REF_CORE/dependencies/submodules/simple-2d-constraint-solver/include" \
@@ -53,7 +55,10 @@ g++ -std=c++14 -O2 -fpermissive -D__forceinline=inline \
     -Wl,--allow-multiple-definition \
     "$HERE/core_reference.cpp" "$HERE/parity_rand.cpp" \
     "$WORK/combustion_chamber_parity.o" "$WORK/synthesizer_parity.o" "$REF_CORE/librefcore.a" \
+    $(oracle_maths_libs "$RUST_DIR") \
     -o "$WORK/core_reference"
+
+oracle_maths_check "$WORK/core_reference"
 
 echo "== building rust =="
 (cd "$RUST_DIR" && "$CARGO" build --release --example core_trace >/dev/null)

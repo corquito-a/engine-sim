@@ -272,3 +272,45 @@ test for it is structural (the same algorithm, bit-identical per call, on both
 sides) rather than perceptual. The consolation is that the same chaos makes the
 audio gate extremely sharp: a one-ULP change is caught in the first 12–123 ms, so
 no later optimisation can slip a changed bit past it, whatever the render length.
+
+## 10. What the portable maths actually cost: 10-15 %, not 0.1 %
+
+§8 estimated the price of one maths library from the number of calls per second
+of audio and a 60 ns ceiling. That estimate was wrong by two orders of magnitude,
+and the measurement that replaced it is the point of this section.
+
+Four assets, one second of audio, best of three, same machine, the commit before
+the swap against the commit after it:
+
+| engine | before | after | change |
+|---|---|---|---|
+| `09_radial_9` | 1.619 s | 1.783 s | +10.1 % |
+| `08_ferrari_f136_v8` | 1.305 s | 1.438 s | +10.2 % |
+| `12_ferrari_412_t2` | 1.043 s | 1.149 s | +10.1 % |
+| `11_merlin_v12` | 1.203 s | 1.382 s | +14.9 % |
+
+Per call, the difference is small; per render, the calls are not:
+
+| | glibc | `libm` (musl port) |
+|---|---|---|
+| `pow(x, 1.4)`, 20 M calls | 18.8 ns | 50.9 ns |
+
+`pow` is 2.7x slower, and the gas dynamics call it in the inner loop — inside the
+eight sub-steps, per chamber, per step — so it is millions of calls per second of
+audio, not the 5 446-18 442 that an `LD_PRELOAD` counter reported. That counter
+saw only the calls that went through the PLT; the rest were already static or
+inlined into the caller after LTO. **The count was measured; the coverage was
+assumed.** §8's arithmetic was right and its input was wrong.
+
+Two things follow.
+
+The decision to have one arithmetic on both platforms still holds — a recording
+that depends on the machine is not a recording — but it is a 10-15 % decision,
+not a 0.1 % one, and it should be priced as such in any later trade-off.
+
+And it points straight at the next piece of work. Most of those `pow` calls are
+the same expression on a value that does not change: `(2 / (hcr + 1))` raised to
+a fixed exponent, where `hcr` is the gas mixture's ratio of specific heats. Hoist
+those into the gas object once per state and the calls disappear without changing
+a bit, because memoising a pure function of a fixed input returns the same
+double — that is an optimisation of *when* it is computed, not of *what*.

@@ -7,6 +7,7 @@
 //! benches, timing curves, turbulence curves) is one of these.
 
 use std::sync::{Arc, OnceLock};
+use engine_sim_maths::Maths;
 
 // ------------------------------------------------------------- gaussian
 
@@ -29,7 +30,7 @@ impl GaussianFilter {
             cache_steps,
             radius,
             alpha,
-            exp_s: (-alpha * radius * radius).exp(),
+            exp_s: Maths::exp(-alpha * radius * radius),
             inv_r: 1.0 / radius,
         };
         filter.generate_cache();
@@ -57,7 +58,7 @@ impl GaussianFilter {
 
     /// `GaussianFilter::calculate`
     fn calculate(&self, s: f64) -> f64 {
-        0.0_f64.max((-self.alpha * s * s).exp() - self.exp_s)
+        0.0_f64.max(Maths::exp(-self.alpha * s * s) - self.exp_s)
     }
 
     fn generate_cache(&mut self) {

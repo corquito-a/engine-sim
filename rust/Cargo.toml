@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/engine-sim-core",
+    "crates/engine-sim-maths",
     "crates/engine-sim-script",
     "crates/engine-sim-cli",
 ]

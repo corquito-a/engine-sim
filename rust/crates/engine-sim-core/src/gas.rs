@@ -14,6 +14,7 @@
 use crate::constants;
 use crate::units;
 use crate::utilities::clamp;
+use engine_sim_maths::Maths;
 
 /// `GasSystem::Mix` — molar fractions of fuel, inert gas and oxygen.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -162,7 +163,7 @@ impl GasSystem {
     /// `GasSystem::changeVolume`
     pub fn change_volume(&mut self, dv: f64) {
         let v = self.volume();
-        let l = (v + dv).powf(1.0 / 3.0);
+        let l = Maths::powf(v + dv, 1.0 / 3.0);
         let surface_area = l * l;
         let dl = -dv / surface_area;
         let w = dl * self.pressure() * surface_area;
@@ -267,19 +268,19 @@ impl GasSystem {
         let p_0 = p;
         let p_t = p - pressure_drop; // p_0 = upstream pressure
 
-        let choked_flow_limit = (2.0 / (hcr + 1.0)).powf(hcr / (hcr - 1.0));
+        let choked_flow_limit = Maths::powf(2.0 / (hcr + 1.0), hcr / (hcr - 1.0));
         let p_ratio = p_t / p_0;
 
         let mut flow_rate;
         if p_ratio <= choked_flow_limit {
             // Choked flow
             flow_rate = hcr.sqrt();
-            flow_rate *= (2.0 / (hcr + 1.0)).powf((hcr + 1.0) / (2.0 * (hcr - 1.0)));
+            flow_rate *= Maths::powf(2.0 / (hcr + 1.0), (hcr + 1.0) / (2.0 * (hcr - 1.0)));
         } else {
             flow_rate = (2.0 * hcr) / (hcr - 1.0);
-            flow_rate *= 1.0 - p_ratio.powf((hcr - 1.0) / hcr);
+            flow_rate *= 1.0 - Maths::powf(p_ratio, (hcr - 1.0) / hcr);
             flow_rate = flow_rate.sqrt();
-            flow_rate *= p_ratio.powf(1.0 / hcr);
+            flow_rate *= Maths::powf(p_ratio, 1.0 / hcr);
         }
 
         flow_rate *= p_0 / (constants::R * t_0).sqrt();
@@ -348,7 +349,7 @@ impl GasSystem {
             flow_rate = choked_flow_rate_cached;
             flow_rate /= (constants::R * t_0).sqrt();
         } else {
-            let s = p_ratio.powf(1.0 / hcr);
+            let s = Maths::powf(p_ratio, 1.0 / hcr);
 
             flow_rate = (2.0 * hcr) / (hcr - 1.0);
             flow_rate *= s * (s - p_ratio);
@@ -773,13 +774,13 @@ impl GasSystem {
     /// `GasSystem::chokedFlowLimit(int degreesOfFreedom)` (static)
     pub fn choked_flow_limit(degrees_of_freedom: i32) -> f64 {
         let hcr = Self::heat_capacity_ratio_of(degrees_of_freedom);
-        (2.0 / (hcr + 1.0)).powf(hcr / (hcr - 1.0))
+        Maths::powf(2.0 / (hcr + 1.0), hcr / (hcr - 1.0))
     }
 
     /// `GasSystem::chokedFlowRate(int degreesOfFreedom)` (static)
     pub fn choked_flow_rate(degrees_of_freedom: i32) -> f64 {
         let hcr = Self::heat_capacity_ratio_of(degrees_of_freedom);
-        hcr.sqrt() * (2.0 / (hcr + 1.0)).powf((hcr + 1.0) / (2.0 * (hcr - 1.0)))
+        hcr.sqrt() * Maths::powf(2.0 / (hcr + 1.0), (hcr + 1.0) / (2.0 * (hcr - 1.0)))
     }
 
     /// `GasSystem::approximateDensity`

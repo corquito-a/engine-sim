@@ -10,6 +10,8 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+source "$HERE/oracle_maths.sh"
 REPO_ROOT="$(cd "$HERE/../../.." && pwd)"
 REF_CORE="${REF_CORE:-/tmp/refcore}"
 SUBMODULES="$REPO_ROOT/dependencies/submodules"
@@ -60,13 +62,13 @@ for src in "$REF_CORE"/src/*.cpp; do
     if echo "$base" | grep -qE "$EXCLUDE_RE"; then
         continue
     fi
-    g++ "${CFLAGS[@]}" -c "$src" -o "$REF_CORE/obj/$base.o"
+    gxx "${CFLAGS[@]}" -c "$src" -o "$REF_CORE/obj/$base.o"
 done
 
 echo "==> compiling core (atg_scs)"
 for src in "$SCS_SRC"/src/*.cpp; do
     base="scs_$(basename "$src" .cpp)"
-    g++ "${CFLAGS[@]}" -c "$src" -o "$REF_CORE/obj/$base.o"
+    gxx "${CFLAGS[@]}" -c "$src" -o "$REF_CORE/obj/$base.o"
 done
 
 echo "==> archiving"

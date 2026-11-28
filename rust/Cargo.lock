@@ -13,6 +13,16 @@ dependencies = [
 [[package]]
 name = "engine-sim-core"
 version = "0.1.0"
+dependencies = [
+ "engine-sim-maths",
+]
+
+[[package]]
+name = "engine-sim-maths"
+version = "0.1.0"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "engine-sim-script"
@@ -20,3 +30,7 @@ version = "0.1.0"
 dependencies = [
  "engine-sim-core",
 ]
+
+[[package]]
+name = "libm"
+version = "0.2.11"

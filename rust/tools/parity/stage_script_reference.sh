@@ -15,6 +15,8 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+source "$HERE/oracle_maths.sh"
 RUST_DIR="$(cd "$HERE/../.." && pwd)"
 REPO_ROOT="$(cd "$RUST_DIR/.." && pwd)"
 REF_CORE="${REF_CORE:-/tmp/refcore}"
@@ -251,17 +253,17 @@ mkdir -p "$REF_SCRIPT/obj"
 echo "==> compiling piranha"
 for src in "$REF_SCRIPT"/dependencies/submodules/piranha/src/*.cpp; do
     base="$(basename "$src" .cpp)"
-    g++ "${CFLAGS[@]}" -c "$src" -o "$REF_SCRIPT/obj/piranha_$base.o"
+    gxx "${CFLAGS[@]}" -c "$src" -o "$REF_SCRIPT/obj/piranha_$base.o"
 done
 
 echo "==> compiling es_script"
 for src in "$REF_SCRIPT"/scripting/src/*.cpp; do
     base="$(basename "$src" .cpp)"
-    g++ "${CFLAGS[@]}" -c "$src" -o "$REF_SCRIPT/obj/es_script_$base.o"
+    gxx "${CFLAGS[@]}" -c "$src" -o "$REF_SCRIPT/obj/es_script_$base.o"
 done
 
 echo "==> compiling piranha test rules"
-g++ "${CFLAGS[@]}" -c "$REF_SCRIPT/dependencies/submodules/piranha/test/test_rules.cpp" \
+gxx "${CFLAGS[@]}" -c "$REF_SCRIPT/dependencies/submodules/piranha/test/test_rules.cpp" \
     -o "$REF_SCRIPT/obj/piranha_test_rules.o"
 
 echo "==> archiving"

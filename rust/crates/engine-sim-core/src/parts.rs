@@ -19,6 +19,7 @@ use crate::function::Function;
 use crate::gas::{FlowParameters, GasSystem, Mix};
 use crate::scs::RigidBody;
 use crate::units;
+use engine_sim_maths::Maths;
 
 // ------------------------------------------------------------------ piston
 
@@ -186,8 +187,8 @@ impl ConnectingRod {
     pub fn rod_journal_position_local(&self, i: usize) -> (f64, f64) {
         let journal_angle = self.rod_journal_angle(i);
         (
-            journal_angle.cos() * self.slave_throw,
-            journal_angle.sin() * self.slave_throw + self.big_end_local(),
+            Maths::cos(journal_angle) * self.slave_throw,
+            Maths::sin(journal_angle) * self.slave_throw + self.big_end_local(),
         )
     }
 
@@ -197,8 +198,8 @@ impl ConnectingRod {
 
         let body = &bodies[self.body.get()];
         let angle = body.theta;
-        let dx = angle.cos();
-        let dy = angle.sin();
+        let dx = Maths::cos(angle);
+        let dy = Maths::sin(angle);
 
         (dx * lx - dy * ly + body.p_x, dy * lx + dx * ly + body.p_y)
     }
@@ -263,7 +264,7 @@ impl Crankshaft {
     /// `Crankshaft::getRodJournalPositionLocal`
     pub fn rod_journal_position_local(&self, i: usize) -> (f64, f64) {
         let theta = self.rod_journal_angles[i];
-        (theta.cos() * self.crank_throw, theta.sin() * self.crank_throw)
+        (Maths::cos(theta) * self.crank_throw, Maths::sin(theta) * self.crank_throw)
     }
 
     /// `Crankshaft::getRodJournalPositionGlobal`
@@ -343,8 +344,8 @@ impl CylinderBank {
             display_depth: params.display_depth,
             cylinder_count: params.cylinder_count,
             index: params.index,
-            dx: (params.angle + constants::PI / 2.0).cos(),
-            dy: (params.angle + constants::PI / 2.0).sin(),
+            dx: Maths::cos(params.angle + constants::PI / 2.0),
+            dy: Maths::sin(params.angle + constants::PI / 2.0),
             x: params.position_x,
             y: params.position_y,
         }
@@ -828,7 +829,7 @@ impl Intake {
         let fuel_mix = Mix::new(1.0 - p_idle_air, p_idle_air * 0.75, p_idle_air * 0.25);
 
         let throttle = self.throttle_plate_position();
-        let flow_attenuation = (throttle * constants::PI / 2.0).cos();
+        let flow_attenuation = Maths::cos(throttle * constants::PI / 2.0);
 
         let mut flow_params = FlowParameters {
             cross_section_area_0: units::area(10.0, units::M2),
@@ -1038,7 +1039,7 @@ impl DirectThrottleLinkage {
 impl Throttle for DirectThrottleLinkage {
     fn set_speed_control(&mut self, s: f64) {
         self.speed_control = s;
-        self.throttle_position = 1.0 - s.powf(self.gamma);
+        self.throttle_position = 1.0 - Maths::powf(s, self.gamma);
     }
 
     fn speed_control(&self) -> f64 {

@@ -6,6 +6,8 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+source "$HERE/oracle_maths.sh"
 RUST_DIR="$(cd "$HERE/../.." && pwd)"
 REPO_ROOT="$(cd "$RUST_DIR/.." && pwd)"
 WORK="${WORK:-/tmp/engine-sim-dsp-parity}"
@@ -25,14 +27,14 @@ echo "== building reference (C++) =="
 
 # `Synthesizer::renderAudio` calls `rand()`, so this TU must be compiled with the
 # same substitution the core harness uses.
-g++ -std=c++14 -O2 -fpermissive -D__forceinline=inline \
+gxx -std=c++14 -O2 -fpermissive -D__forceinline=inline \
     -include cmath -include cstdlib -include cstring \
     -include "$HERE/parity_rand.h" \
     -I "$REF_CORE/include" \
     -I "$REF_CORE/dependencies/submodules/simple-2d-constraint-solver/include" \
     -I "$REF_CORE/dependencies/submodules/csv-io/include" \
     -c "$REF_CORE/src/synthesizer.cpp" -o "$WORK/synthesizer_parity.o"
-g++ -std=c++14 -O2 -fpermissive -D__forceinline=inline \
+gxx -std=c++14 -O2 -fpermissive -D__forceinline=inline \
     -include cmath -include cstdlib -include cstring \
     -include "$HERE/parity_rand.h" \
     -I "$REF_CORE/include" \
@@ -41,7 +43,10 @@ g++ -std=c++14 -O2 -fpermissive -D__forceinline=inline \
     -I "$REF_CORE/dependencies/submodules/csv-io/include" \
     -Wl,--allow-multiple-definition \
     "$HERE/dsp_reference.cpp" "$HERE/parity_rand.cpp" \
-    "$WORK/synthesizer_parity.o" "$REF_CORE/librefcore.a" -o "$WORK/dsp_reference"
+    "$WORK/synthesizer_parity.o" "$REF_CORE/librefcore.a" \
+    $(oracle_maths_libs "$RUST_DIR") -o "$WORK/dsp_reference"
+
+oracle_maths_check "$WORK/dsp_reference"
 
 echo "== building rust =="
 (cd "$RUST_DIR" && cargo build --release --quiet --example dsp_trace)

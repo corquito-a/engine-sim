@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# One set of maths, on both sides of every gate.
+#
+# The oracle is C++ and calls `sin`, `cos`, `pow` and friends through `<cmath>`.
+# Left alone it gets the C library of the machine running the gate -- which is
+# glibc here, UCRT on Windows, and a different glibc on a different runner. The
+# port gets `engine-sim-maths`, the pure-Rust musl port at
+# `rust/vendor/libm-0.2.11`. Two libraries, two sets of bits, and 44 508 samples
+# of audio turn one ULP into a different engine (`docs/toolchain-performance.md`
+# §9).
+#
+# So the oracle is linked against the archive built from `engine-sim-maths`, and
+# its `sin` *is* the port's `sin` -- not an argument, the same object code. Two
+# flags make that true rather than nearly true:
+#
+#   -fno-builtin-sin/cos/sincos/...  GCC turns `std::sin(x)`, `std::cos(x)` into
+#                                    one `sincos` call at -O2. That is glibc's
+#                                    function, and it would slip past the archive.
+#   -ffp-contract=off                no `a*b + c` into FMA: the original's
+#                                    operation order is the specification, and
+#                                    contraction would change both sides' bits
+#                                    in ways that only show up as divergence.
+#
+# Both are set here rather than in each script so that a new harness cannot
+# forget them, and `oracle_maths_check` fails a build whose binary does not
+# provably contain them.
+
+ORACLE_MATHS_FLAGS=(
+    -fno-builtin-sin -fno-builtin-cos -fno-builtin-sincos
+    -fno-builtin-tan -fno-builtin-exp -fno-builtin-pow
+    -fno-builtin-tanh -fno-builtin-acos
+    -fno-builtin-sinf -fno-builtin-cosf -fno-builtin-sincosf
+    -fno-builtin-tanf -fno-builtin-expf -fno-builtin-powf
+    -fno-builtin-tanhf -fno-builtin-acosf
+    -ffp-contract=off
+)
+
+# The oracle's compiler.
+gxx() {
+    g++ "${ORACLE_MATHS_FLAGS[@]}" "$@"
+}
+
+# Build (once) and echo the archive the oracle is linked against.
+oracle_maths_archive() {
+    local rust_dir="$1"
+    local cargo="${CARGO:-cargo}"
+
+    "$cargo" build --release --quiet --manifest-path "$rust_dir/Cargo.toml" \
+        -p engine-sim-maths >/dev/null || {
+        echo "FAIL: could not build engine-sim-maths" >&2
+        return 1
+    }
+
+    echo "$rust_dir/target/release/libengine_sim_maths.a"
+}
+
+# Everything the archive needs from the platform to link.
+#
+#   $1  rust directory
+oracle_maths_libs() {
+    echo "$(oracle_maths_archive "$1") -lpthread -ldl -lm"
+}
+
+# Fail unless `$1` resolves its maths through the archive.
+#
+# `sin` and the fused `sincos` must both be defined in the binary: GCC turns
+# `std::sin(x); std::cos(x)` into one `sincos` call at -O2, and for `float` no
+# builtin flag prevents it, so the archive exports the fused form too.
+oracle_maths_check() {
+    local binary="$1"
+
+    # `sin` is referenced by every translation unit that does geometry, so its
+    # presence is the cheap proof that the archive was linked at all. The fused
+    # and float forms only appear if some call site uses them; when they do, the
+    # plt check below catches a platform call.
+    if ! nm "$binary" 2>/dev/null | grep -q ' T sin$'; then
+        echo "FAIL: $binary was not linked against engine-sim-maths" >&2
+        return 1
+    fi
+
+    if objdump -d "$binary" 2>/dev/null | grep -qE '(sincos|sin|cos|tan|exp|pow|tanh|acos)f?@plt'; then
+        echo "FAIL: $binary still calls the platform's maths:" >&2
+        objdump -d "$binary" | grep -oE '(sincos|sin|cos|tan|exp|pow|tanh|acos)f?@plt' | sort -u >&2
+        return 1
+    fi
+}

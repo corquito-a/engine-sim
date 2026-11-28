@@ -19,6 +19,7 @@ use crate::parts::{
 };
 use crate::scs::RigidBody;
 use crate::units;
+use engine_sim_maths::Maths;
 
 /// `placeRod` — solves for the piston position given a crankshaft angle.
 ///
@@ -63,8 +64,8 @@ pub fn place_rod(
         l_y = ly;
     }
 
-    let dx = theta_0.cos();
-    let dy = theta_0.sin();
+    let dx = Maths::cos(theta_0);
+    let dy = Maths::sin(theta_0);
     let p_x = p_x_0 + (dx * l_x - dy * l_y);
     let p_y = p_y_0 + (dy * l_x + dx * l_y);
 
@@ -92,9 +93,9 @@ pub fn place_rod(
     let ddy = (bank.y() + bank.dy() * s) - p_y;
 
     let theta = if ddy > 0.0 {
-        ddx.acos()
+        Maths::acos(ddx)
     } else {
-        -ddx.acos()
+        -Maths::acos(ddx)
     };
 
     Some((p_x, p_y, theta, s))

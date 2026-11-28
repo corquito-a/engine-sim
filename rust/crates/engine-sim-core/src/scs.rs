@@ -17,6 +17,8 @@
 //! are *not* ported yet; the engine always constructs the optimized system with
 //! the Gauss–Seidel solver, and `SystemType::Generic` is a debug path.
 
+use engine_sim_maths::Maths;
+
 // ---------------------------------------------------------------- matrix
 
 /// Dense matrix, row-major, indexed as `(column, row)` exactly like the C++
@@ -368,8 +370,8 @@ impl RigidBody {
     }
 
     pub fn local_to_world(&self, x: f64, y: f64) -> (f64, f64) {
-        let cos_theta = self.theta.cos();
-        let sin_theta = self.theta.sin();
+        let cos_theta = Maths::cos(self.theta);
+        let sin_theta = Maths::sin(self.theta);
         (
             cos_theta * x - sin_theta * y + self.p_x,
             sin_theta * x + cos_theta * y + self.p_y,
@@ -377,8 +379,8 @@ impl RigidBody {
     }
 
     pub fn world_to_local(&self, x: f64, y: f64) -> (f64, f64) {
-        let cos_theta = self.theta.cos();
-        let sin_theta = self.theta.sin();
+        let cos_theta = Maths::cos(self.theta);
+        let sin_theta = Maths::sin(self.theta);
         (
             cos_theta * (x - self.p_x) + sin_theta * (y - self.p_y),
             -sin_theta * (x - self.p_x) + cos_theta * (y - self.p_y),
@@ -458,8 +460,8 @@ impl SystemState {
         let y0 = self.p_y[body];
         let theta = self.theta[body];
 
-        let cos_theta = theta.cos();
-        let sin_theta = theta.sin();
+        let cos_theta = Maths::cos(theta);
+        let sin_theta = Maths::sin(theta);
 
         (cos_theta * x - sin_theta * y + x0, sin_theta * x + cos_theta * y + y0)
     }
@@ -1073,8 +1075,8 @@ impl Constraint for FixedPositionConstraint {
         let q3 = state.theta[body];
         let q3_dot = state.v_theta[body];
 
-        let cos_q3 = q3.cos();
-        let sin_q3 = q3.sin();
+        let cos_q3 = Maths::cos(q3);
+        let sin_q3 = Maths::sin(q3);
 
         let current_x = q1 + cos_q3 * self.local_x - sin_q3 * self.local_y;
         let current_y = q2 + sin_q3 * self.local_x + cos_q3 * self.local_y;
@@ -1187,8 +1189,8 @@ impl Constraint for LineConstraint {
         let q3 = state.theta[body];
         let q3_dot = state.v_theta[body];
 
-        let cos_q3 = q3.cos();
-        let sin_q3 = q3.sin();
+        let cos_q3 = Maths::cos(q3);
+        let sin_q3 = Maths::sin(q3);
 
         let body_x = q1 + cos_q3 * self.local_x - sin_q3 * self.local_y;
         let body_y = q2 + sin_q3 * self.local_x + cos_q3 * self.local_y;
@@ -1312,11 +1314,11 @@ impl Constraint for LinkConstraint {
         let q3_dot = state.v_theta[body];
         let q6_dot = state.v_theta[linked_body];
 
-        let cos_q3 = q3.cos();
-        let sin_q3 = q3.sin();
+        let cos_q3 = Maths::cos(q3);
+        let sin_q3 = Maths::sin(q3);
 
-        let cos_q6 = q6.cos();
-        let sin_q6 = q6.sin();
+        let cos_q6 = Maths::cos(q6);
+        let sin_q6 = Maths::sin(q6);
 
         let body_x = q1 + cos_q3 * self.local_x_1 - sin_q3 * self.local_y_1;
         let body_y = q2 + sin_q3 * self.local_x_1 + cos_q3 * self.local_y_1;
