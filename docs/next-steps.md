@@ -181,7 +181,14 @@ Three answers:
   of the reference formula instead of a recording of one libm. **Recommended.**
 - **Deterministic maths**: own `tan`/`exp`/`pow`, which makes results portable in
   every direction — and also makes the port differ from the (unmodified)
-  original everywhere, so the oracle comparison has to move with it.
+  original everywhere, so the oracle comparison has to move with it. This used to
+  be priced as "expensive"; it is not. The engine makes **5 446–18 442 libm calls
+  per second of audio**, which is 0.1% of the frame time, so a portable
+  implementation costs at most a fraction of a percent
+  ([`toolchain-performance.md`](toolchain-performance.md) §8). Because the Rust
+  `libm` crate is a port of musl's C, the oracle can call the same sources and
+  both sides stay bit-identical — the only option here that lets a Windows build
+  claim the word "exact" too.
 
 Until that is decided, the `gates` job cannot be required for merge on a runner
 other than the one that recorded the fixtures, which is precisely the situation

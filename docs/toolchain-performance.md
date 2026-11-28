@@ -193,3 +193,51 @@ This feeds Phase 1 (`docs/next-steps.md` §1) and adds five requirements:
    that can verify Windows at all (§4). If PGO is adopted, the job needs
    `llvm-tools` for the pinned compiler and must replay the corpus exactly, or the
    profile is not reproducible and the numbers are not comparable.
+
+## 8. Maths libraries, and what determinism would cost
+
+The question that prompted this: is there a library that is both faster and gives
+the same numbers on every platform?
+
+**The performance half is already answered, and the answer is no.** Counting the
+libm calls the engine actually makes — an `LD_PRELOAD` shim that increments a
+counter and returns a cheap value, on the pinned build, one second of audio each:
+
+| asset | `sin`/`cos`/`tan`/`exp`/`log`/`pow` calls per second of audio |
+|---|---|
+| radial_9 | 18 442 |
+| merlin_v12 | 13 549 |
+| ferrari_f136_v8 | 9 733 |
+| main.mr | 5 446 |
+
+At a generous 60 ns per call — glibc's `sin` is nearer 20 ns — the busiest asset
+spends about **1.1 ms of 970 ms, or 0.1%**, inside the maths library. A library
+ten times slower than glibc would cost under 1%. There is nothing here for a
+vectorising library to win: the time is in the multiply–add chains (gas dynamics,
+convolution), and the transcendentals are per-frame parameters, not per-sample
+work. That also explains why the `target-cpu=native` builds moved nothing (§1).
+
+**The determinism half is real, cheap, and a different decision.** The bits differ
+across platforms because each platform supplies its own implementation, and even
+versions of the same implementation disagree (CI found Ubuntu 24.04 and Debian 12
+rounding `tanf` a ulp apart). Options:
+
+| option | same bits everywhere? | speed here | note |
+|---|---|---|---|
+| system libm (today) | no — not even across glibc versions | baseline | what the reference uses too |
+| **`libm` crate** (musl's implementations in Rust) | **yes** — pure source, no ISA dispatch | −0.1 to −0.5% | archived into `compiler-builtins`; still published |
+| SLEEF / SVML / LLVM vector library | no — the answer depends on which SIMD path the CPU takes | would be faster *if* the calls were hot | they are not |
+| own polynomials | yes, if written without FMA sniffing | roughly `libm`'s cost | more code to gate |
+
+The structural catch: changing only the *port* breaks parity with the original.
+Determinism needs both sides on the same algorithms — and since the `libm` crate
+is a port of musl's **C** sources, the C++ oracle can call those same sources
+directly. Both sides would then produce identical bits on Linux, Windows, and any
+future machine, which is a stronger promise than the per-platform one in §4 and
+would make the two CI failures of `next-steps.md` §1.7 impossible rather than
+worked around.
+
+It is not free, but at 0.1–0.5% it is affordable, and it is the only option on
+this list that turns "exact" into something a Windows build can also claim.
+Whichever way it goes, pin the implementation and its flags: with a last-bit
+contract, the library is part of the contract.
