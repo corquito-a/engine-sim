@@ -11,7 +11,7 @@ sections further down are the specification each step has to meet.
 
 | step | what | state | evidence |
 |---|---|---|---|
-| 1 | portable maths: one library, both sides | done | `e591928` |
+| 1 | portable maths: one library, both sides | in review | `e591928`; gates green except the displacement line (open decision, below) |
 | 1b | memoise the constant powers (step 1's own bill) | not started | next in the queue |
 | 2 | the measuring stick: audio parity + performance record | not started | — |
 | 3 | bounds checks and the linearised shift register | not started | — |
@@ -168,6 +168,44 @@ reduced to this one cause — paths and CRLF are fixed); all gates pass; the 39-
 audio matrix recorded and committed; the per-call maths comparison gate present and
 passing; and the divergence table above reproduced into
 `docs/toolchain-performance.md` §8 so the cost of the decision is on the record.
+
+### Open decision: the displacement line
+
+The ENGINE gate compares a 98-line header, and one of those lines is
+`E,displacement`. It is the only number there that is *computed* rather than
+declared: `Engine::calculateDisplacement` sweeps 1 000 crank angles and calls
+`placeRod`, which returns early whenever the discriminant goes negative — which
+is exactly what happens at the dead centres, where the rod is collinear.
+
+Three builds of the same original, three answers:
+
+| build | `E,displacement` |
+|---|---|
+| this tree's port, with the scan actually run | 2.457 l = **2 457 cc** |
+| the original built by the CI runner's g++ | 775 cc |
+| the original built by g++ 12 locally | 0 |
+
+2 457 cc is the physical displacement of the engine `assets/main.mr` builds
+(99.5 mm bore, 79 mm stroke, four cylinders), so the port is right and the
+original's own answer is a property of which compiler built it.
+
+This was invisible until now: the port reported `0` (it never called
+`calculateDisplacement` at all in `--engine` mode) and the oracle reported `0` on
+g++ 12, so the gate agreed on a number that meant "the scan failed".
+
+Two ways to settle it, both defensible, neither taken yet:
+
+1. **Clamp the discriminant.** Treat `det` within rounding distance of zero as
+   zero in both the port and the staged original (`reference.patch`), and record
+   it as a deliberate divergence like the CRLF one. Deterministic everywhere, and
+   both sides then say 2 457 cc.
+2. **Take the line out of the gate.** Leave the original varying with its
+   compiler, compare the other 97 lines, and pin the port's own value with a unit
+   test.
+
+Option 1 is the one that matches item 4's premise — a number that changes with
+the build machine cannot be part of a reproducible engine — but it edits the
+original's arithmetic, so it is a decision rather than a cleanup.
 
 ## 1b. Memoise the constant powers
 
