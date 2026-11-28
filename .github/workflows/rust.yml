@@ -100,8 +100,11 @@ jobs:
         shell: bash
         working-directory: rust
     steps:
+      # Full history: `check_plan.py` proves that a `done` row cites a commit
+      # that is actually on the branch, and a shallow clone cannot answer that.
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           submodules: recursive
 
       - name: Install the pinned toolchain
@@ -127,11 +130,12 @@ jobs:
           if [ -n "$base" ] && ! git cat-file -e "$base^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$base" 2>/dev/null || true
           fi
+          set -o pipefail
           if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
-            python3 rust/tools/plan/check_plan.py --against "$base"
+            python3 rust/tools/plan/check_plan.py --against "$base" 2>&1 | tee rust/plan.log
           else
             echo "::warning::the branch point is not in this clone; checking the document only"
-            python3 rust/tools/plan/check_plan.py
+            python3 rust/tools/plan/check_plan.py 2>&1 | tee rust/plan.log
           fi
 
       - name: Parity gates
@@ -159,7 +163,7 @@ jobs:
           {
             echo "### \`parity gates (ubuntu)\` failed"
             echo ""
-            for log in script-parity dsp-parity core-parity; do
+            for log in plan script-parity dsp-parity core-parity; do
               if [ -f "rust/$log.log" ]; then
                 echo "<details><summary>$log.log</summary>"
                 echo ""

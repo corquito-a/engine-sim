@@ -64,16 +64,32 @@ VERIFIED = re.compile(
 )
 
 failures = []
+warnings = []
 
 
 def fail(message):
     failures.append(message)
 
 
+def warn(message):
+    warnings.append(message)
+
+
 def git(*arguments):
     return subprocess.run(
         ["git", *arguments], capture_output=True, text=True
     )
+
+
+def is_shallow():
+    """Whether this clone carries truncated history.
+
+    A shallow clone cannot answer "does this commit exist" about anything older
+    than its boundary, so the evidence checks have to say "cannot verify" rather
+    than "no" -- otherwise CI, which checkouts shallow by default, would fail the
+    document for a fact it simply cannot see.
+    """
+    return git("rev-parse", "--is-shallow-repository").stdout.strip() == "true"
 
 
 def has_commit(sha):
@@ -115,7 +131,10 @@ def check_document(text):
                 fail(f"step {step} is done but cites no commit")
                 continue
             if not has_commit(sha.group(0)):
-                fail(f"step {step} cites {sha.group(0)}, which is not a commit")
+                if is_shallow():
+                    warn(f"step {step} cites {sha.group(0)}: not in this shallow clone")
+                else:
+                    fail(f"step {step} cites {sha.group(0)}, which is not a commit")
             elif not is_ancestor(sha.group(0)):
                 fail(f"step {step} cites {sha.group(0)}, which is not on this branch")
         elif state in ("in progress", "in review") and evidence in ("", "—", "-"):
@@ -131,7 +150,10 @@ def check_document(text):
         except ValueError:
             fail(f"'Last verified' has the date '{date}', which is not YYYY-MM-DD")
         if not has_commit(sha):
-            fail(f"'Last verified' cites {sha}, which is not a commit")
+            if is_shallow():
+                warn(f"'Last verified' cites {sha}: not in this shallow clone")
+            else:
+                fail(f"'Last verified' cites {sha}, which is not a commit")
         elif not is_ancestor(sha):
             fail(f"'Last verified' cites {sha}, which is not on this branch")
 
@@ -201,6 +223,9 @@ def main():
 
     check_document(text)
     check_ownership(changed)
+
+    for message in warnings:
+        print(f"note: {message}")
 
     if failures:
         for message in failures:
