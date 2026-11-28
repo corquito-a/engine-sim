@@ -14,7 +14,7 @@ use crate::program::Program;
 use crate::parser::{parse_unit, ParseError};
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
 pub enum LoadError {
@@ -99,6 +99,39 @@ pub fn load_graph(root: &str, search_paths: &[&str]) -> Result<LoadedGraph, Load
     Ok(LoadedGraph { units, imports })
 }
 
+/// `fs::canonicalize`, minus Windows' `\\?\` verbatim prefix.
+///
+/// `canonicalize` returns `\\?\D:\...` on Windows. A verbatim path is handed to
+/// the OS with *no* normalisation: `/` stops being a separator there, and the
+/// string will not `strip_prefix` against (or compare equal to) the ordinary
+/// `D:\...` form that `current_dir` and the dumps use. Every lexical join under
+/// one then names a file that does not exist -- which is how `import` failed on
+/// Windows while every individual helper was behaving reasonably.
+///
+/// The reference has no such prefix, so it is removed here. Only the drive form
+/// is rewritten: `\\?\UNC\server\share` becomes `\\server\share`, the same path
+/// spelled the ordinary way.
+fn canonicalize(path: &Path) -> std::io::Result<PathBuf> {
+    let canonical = std::fs::canonicalize(path)?;
+
+    #[cfg(windows)]
+    {
+        let text = canonical.to_string_lossy();
+
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            if let Some(unc) = rest.strip_prefix(r"UNC\") {
+                return Ok(PathBuf::from(format!(r"\\{}", unc)));
+            }
+
+            if rest.as_bytes().get(1) == Some(&b':') {
+                return Ok(PathBuf::from(rest.to_string()));
+            }
+        }
+    }
+
+    Ok(canonical)
+}
+
 fn analyze(
     path: &str,
     search_paths: &[&str],
@@ -110,7 +143,7 @@ fn analyze(
     // `es/objects/objects.mr` and `es/actions/../objects/objects.mr` are one
     // unit. Canonicalising here reproduces that (and keeps the recorded paths
     // readable, instead of growing a `..` chain per import cycle).
-    let canonical = std::fs::canonicalize(path).map_err(|error| LoadError::Read {
+    let canonical = canonicalize(Path::new(path)).map_err(|error| LoadError::Read {
         path: path.to_string(),
         error,
     })?;
@@ -179,7 +212,7 @@ fn analyze(
     // can match an import to a unit by path.
     let resolved: Vec<String> = resolved
         .into_iter()
-        .map(|path| match std::fs::canonicalize(&path) {
+        .map(|path| match canonicalize(Path::new(&path)) {
             Ok(canonical) => canonical.to_string_lossy().into_owned(),
             Err(_) => path,
         })
