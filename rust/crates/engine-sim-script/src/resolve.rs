@@ -37,34 +37,18 @@ impl std::fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
-/// `std::filesystem::path::operator/`
+/// `std::filesystem::path::operator/`, `/` and `\` alike -- see [`crate::seps`].
 pub fn join(base: &str, path: &str) -> String {
-    if is_absolute(path) {
-        return path.to_string();
-    }
-
-    if base.is_empty() {
-        return path.to_string();
-    }
-
-    if base.ends_with('/') {
-        return format!("{}{}", base, path);
-    }
-
-    format!("{}/{}", base, path)
+    crate::seps::join(base, path)
 }
 
 pub fn is_absolute(path: &str) -> bool {
-    path.starts_with('/')
+    crate::seps::is_absolute(path)
 }
 
-/// `std::filesystem::path::parent_path()`
+/// `std::filesystem::path::parent_path()`, `/` and `\` alike.
 pub fn parent(path: &str) -> String {
-    match path.rfind('/') {
-        None => String::new(),
-        Some(0) => "/".to_string(),
-        Some(index) => path[..index].to_string(),
-    }
+    crate::seps::parent(path)
 }
 
 /// Reads a script and every unit it transitively imports.

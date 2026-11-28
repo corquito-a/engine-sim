@@ -18,7 +18,7 @@
 /// (`IrParserStructure::getParentUnit()->getPath()`); the engine's own units are
 /// absolute, since the loader hands the parser resolved paths.
 pub fn resolve(unit_path: Option<&str>, filename: &str) -> String {
-    if filename.starts_with('/') {
+    if crate::seps::is_absolute(filename) {
         return filename.to_string();
     }
 
@@ -29,22 +29,18 @@ pub fn resolve(unit_path: Option<&str>, filename: &str) -> String {
 }
 
 /// `boost::filesystem::path::parent_path`, which is `""` for a bare filename.
+///
+/// Delegates to [`crate::seps::parent`] so that `\` is a separator too; the
+/// original is a Windows application and its `boost::filesystem::path` accepts
+/// either.
 fn parent(path: &str) -> String {
-    match path.rfind('/') {
-        Some(0) => "/".to_string(),
-        Some(index) => path[..index].to_string(),
-        None => String::new(),
-    }
+    crate::seps::parent(path)
 }
 
 /// `boost::filesystem::path::operator/`: one separator between the two, unless
 /// the left side already ends in one.
 fn join(directory: &str, filename: &str) -> String {
-    if directory.ends_with('/') {
-        format!("{}{}", directory, filename)
-    } else {
-        format!("{}/{}", directory, filename)
-    }
+    crate::seps::join(directory, filename)
 }
 
 /// A path as a dump prints it: relative to the deepest directory containing the
@@ -72,9 +68,12 @@ pub fn display(path: &str) -> String {
             continue;
         }
 
-        let prefix = format!("{}/", ancestor);
-        if let Some(rest) = path.strip_prefix(&prefix) {
-            return rest.to_string();
+        // `\` on Windows, `/` everywhere else: both are separators to the
+        // reference, so both are here.
+        if let Some(rest) = crate::seps::strip_prefix(path, ancestor) {
+            if !rest.is_empty() {
+                return rest;
+            }
         }
     }
 
