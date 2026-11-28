@@ -39,7 +39,7 @@ OWNERS = {
     "rust/crates/engine-sim-core/src/synth.rs": {4, 5},
     "rust/crates/engine-sim-core/src/simulator.rs": {5, 6},
     "rust/crates/engine-sim-core/src/chamber.rs": {6},
-    "rust/crates/engine-sim-core/src/gas.rs": {6},
+    "rust/crates/engine-sim-core/src/gas.rs": {6, "1b"},
     "rust/Cargo.toml": {1},
     "rust/tools/parity/run_audio_parity.sh": {2},
     "rust/tools/parity/audio_baseline.txt": {2},
@@ -47,16 +47,17 @@ OWNERS = {
 }
 
 STEP_NAMES = {
-    1: "portable maths",
-    2: "the measuring stick",
-    3: "bounds checks and the linearised shift register",
-    4: "SIMD across output samples",
-    5: "threads across channels",
-    6: "SIMD across chambers",
+    "1": "portable maths",
+    "1b": "memoise the constant powers",
+    "2": "the measuring stick",
+    "3": "bounds checks and the linearised shift register",
+    "4": "SIMD across output samples",
+    "5": "threads across channels",
+    "6": "SIMD across chambers",
 }
 
 ROW = re.compile(
-    r"^\|\s*(\d)\s*\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|\s*$"
+    r"^\|\s*(\d+[a-z]?)\s*\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|\s*$"
 )
 VERIFIED = re.compile(
     r"^Last verified:\s*(\d{4}-\d{2}-\d{2})\s+at\s+`?([0-9a-f]{7,40})`?",
@@ -109,7 +110,6 @@ def check_document(text):
         if not match:
             continue
         step, _what, state, evidence = match.groups()
-        step = int(step)
         if step in rows:
             fail(f"step {step} appears twice in the status table")
         if state not in STATES:

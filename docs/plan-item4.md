@@ -3,7 +3,7 @@
 Six steps. Every one of them owes the same three things, and the order below is
 the order they can be paid in without any step having to be redone.
 
-Last verified: 2026-11-28 at `c66ba57`
+Last verified: 2026-11-28 at `e591928`
 
 **This file is the tracker.** It is the only place the state of item 4 lives — no
 issue tracker, no spreadsheet, no memory. The table below is the summary; the
@@ -11,8 +11,9 @@ sections further down are the specification each step has to meet.
 
 | step | what | state | evidence |
 |---|---|---|---|
-| 1 | portable maths: one library, both sides | not started | next in the queue |
-| 2 | the measuring stick: audio parity + performance record | not started | blocked by 1 |
+| 1 | portable maths: one library, both sides | done | `e591928` |
+| 1b | memoise the constant powers (step 1's own bill) | not started | next in the queue |
+| 2 | the measuring stick: audio parity + performance record | not started | — |
 | 3 | bounds checks and the linearised shift register | not started | — |
 | 4 | SIMD across output samples | not started | — |
 | 5 | threads across channels | not started | — |
@@ -167,6 +168,28 @@ reduced to this one cause — paths and CRLF are fixed); all gates pass; the 39-
 audio matrix recorded and committed; the per-call maths comparison gate present and
 passing; and the divergence table above reproduced into
 `docs/toolchain-performance.md` §8 so the cost of the decision is on the record.
+
+## 1b. Memoise the constant powers
+
+Step 1 made the arithmetic portable and cost 10-15 % doing it
+(`toolchain-performance.md` §10). Most of that is `pow`: musl's is 50.9 ns against
+glibc's 18.8, and the gas dynamics call it in the inner loop — inside the eight
+sub-steps, per chamber, per step.
+
+Most of those calls are the same expression on a value that does not change:
+`(2 / (hcr + 1))` raised to a fixed exponent, where `hcr` is the mixture's ratio
+of specific heats. Hoisted into the gas object once per state, the call
+disappears.
+
+Why exact: memoising a pure function of a fixed input returns the same double. It
+is a change of *when*, not of *what* — provided the hoisted value is recomputed
+whenever `hcr` changes, which the gate will say loudly if it is not.
+
+Expected: most of the 10-15 % back, which would leave step 1 costing low single
+digits instead of double.
+
+Accept: the contract; the audio manifest unchanged; the four-asset timing table
+moving back toward its pre-step-1 column, recorded in §10.
 
 ## 2. The measuring stick: audio parity + performance record
 
