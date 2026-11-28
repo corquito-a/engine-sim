@@ -1,0 +1,185 @@
+# Item 4: faster, not different
+
+Six steps. Every one of them owes the same three things, and the order below is
+the order they can be paid in without any step having to be redone.
+
+This file is the plan of record. Each `##` section is one issue, ready to file:
+
+```sh
+gh issue create --title "…" --body-file <(sed -n '/^## 1\./,/^## 2\./p' docs/plan-item4.md)
+```
+
+## The contract every step signs
+
+1. **An argument** for why no output bit can move, written before the code.
+2. **A gate that would catch it** — the strip of the diff that would break the
+   argument if someone changed it tomorrow.
+3. **Before and after numbers**, same machine, same method, both recorded. The
+   before numbers come from the commit the work starts on, not from memory.
+4. **Identical audio**, sample for sample, across the engine sweep matrix (below)
+   — not just "the tests pass". A change that is bit-identical in the filter but
+   shifts one sample of the synthesizer is a failure, and the matrix is what
+   notices.
+5. **Docs updated in the same PR** that changes the numbers.
+
+Gates that must be green at the end of each step, on both platforms:
+
+- `tools/parity/run_script_parity.sh` — 13 gates, 0 FAIL
+- `tools/parity/run_dsp_parity.sh`, `tools/parity/run_core_parity.sh`
+- `cargo test --release --locked --all-targets` — 192 tests, 0 fail
+- `tools/parity/run_audio_parity.sh` (arrives in step 2)
+
+## The audio sweep matrix
+
+Thirteen engines, chosen for cylinder count, bank layout, and firing pattern, from
+the assets already used by the gates and the timing table:
+
+| engine | layout |
+|---|---|
+| `atg-video-1/01_honda_trx520.mr` | single |
+| `atg-video-1/02_kohler_ch750.mr` | single |
+| `atg-video-1/03_harley_davidson_shovelhead.mr` | V-twin |
+| `atg-video-1/04_hayabusa.mr` | inline-4 |
+| `atg-video-1/05_honda_vtec.mr` | inline-4, variable valve timing |
+| `atg-video-1/06_subaru_ej25.mr` | flat-4, uneven firing |
+| `atg-video-1/07_audi_i5.mr` | inline-5 |
+| `atg-video-1/08_radial_5.mr` | radial-5 |
+| `atg-video-2/01_subaru_ej25_eh.mr` | flat-4, even firing |
+| `atg-video-2/04_60_degree_v6.mr` | V6 |
+| `atg-video-2/08_ferrari_f136_v8.mr` | V8, flat-plane |
+| `atg-video-2/09_radial_9.mr` | radial-9 |
+| `atg-video-2/11_merlin_v12.mr` | V12 |
+
+Two modes per engine, because they stress different things:
+
+- **pull** — `--throttle 1 --seconds 2` from starter release. Rpm traverses the
+  whole range, so every filter coefficient region and every part of the impulse
+  response is visited, in motion.
+- **ladder** — `--dyno <rpm> --seconds 0.5` at eight points from idle to limiter
+  (per-engine values recorded in the manifest). Steady state at each point, so a
+  difference cannot hide inside a transient.
+
+26 renders per run. Both the WAV bytes and a per-second sample hash are recorded,
+so a failure points at a second of audio rather than at a file.
+
+## 1. Portable maths: one library, both sides, one set of recorded bits
+
+**Blocks everything.** The three red CI checks are one cause: recorded numbers
+that depend on which C library computed them. Ubuntu's glibc and the runner's
+differ; Windows' CRT differs from both.
+
+Do: vendor the musl-derived `libm` sources (Rust port for the port, the original
+C for the reference) so sine, cosine, exponential, power and the filter
+coefficients come from one implementation on every platform. Re-record the
+fixtures in the same PR, with the hash diff in the PR body as the evidence that
+only the expected files moved.
+
+Why it is first: it is the only step that legitimately changes bits, and it
+changes them on both sides at once. After it, the matrix in step 2 records a
+baseline that later steps must reproduce exactly. Before it, every later step
+would be measured against a floor that is still moving.
+
+Cost, already measured (`docs/toolchain-performance.md` §8): 5 446–18 442 maths
+calls per second of audio, i.e. ~1.1 ms of ~970 ms = **0.1 %**, and under 1 %
+even for a library ten times slower.
+
+Accept: ubuntu and windows CI green (the Windows `tests` job has already been
+reduced to this one cause — paths and CRLF are fixed); all gates pass; audio
+matrix recorded and committed.
+
+## 2. The measuring stick: audio parity + performance record
+
+**Blocks steps 3–6.** Without it "the same audio" is a claim, not a check.
+
+Do:
+
+- extend `tools/parity/script_reference.cpp --run` to emit the synthesizer's
+  samples (`A,<frame>,<index>,<i16>`), which it currently renders but discards
+  outside `--bench`;
+- add `tools/parity/run_audio_parity.sh` — the matrix above, both modes, compared
+  three ways: port vs reference (exact i16), port vs the committed manifest
+  (`tools/parity/audio_baseline.txt`, one sha256 per engine/mode), and per-second
+  sample hashes so a failure names the second;
+- add `--record` to regenerate the manifest, and make it refuse to run without an
+  explicit `--reason "…"` so a baseline can never be refreshed casually;
+- extend `tools/parity/measure_performance.sh` to emit a machine-readable table
+  (engine, audio seconds, loop seconds, real-time factor, samples/s) and store the
+  run under `tools/parity/perf/<git-sha>.tsv`.
+
+The PR template gains two blocks: **before/after**, and **audio hashes unchanged**.
+
+Accept: the harness runs clean on the current tree; the reference and the port
+agree on all 26 renders; a deliberately perturbed build fails the gate (test the
+gate, not just the code).
+
+## 3. Bounds checks and the linearised shift register
+
+Cheapest of the four kernels. Bookkeeping only: no arithmetic is reordered.
+
+Do: give the convolution a doubled sample buffer so reads are contiguous rather
+than wrapping, and replace the bounds-checked indexing in the inner loop with
+iterator/`zip` forms over fixed-size chunks.
+
+Why exact: the same products are added in the same order; only how the next
+address is computed changes.
+
+Expected: 5–15 % on the filter loop, and the loads that step 4 wants.
+
+Measured today (`pair_bench`, 5 636 taps, 1.21 ns/tap):
+
+| variant | ns/tap | G mac/s |
+|---|---|---|
+| `f` (current) | 1.21 | 0.83 |
+| 4 independent chains | 1.21 | 3.31 |
+
+Accept: contract above; audio manifest byte-identical.
+
+## 4. SIMD across output samples
+
+The main win. 2/4/8 lanes, one *output sample* per lane, broadcast tap.
+
+Why exact: each lane sums its own taps in the same order. Nothing is
+reassociated — the lanes are different sums, which is exactly the distinction
+that rules out FMA and partial sums but permits this.
+
+Expected: 2.5–4× on the filter; ~10–15 % end-to-end on audio-heavy assets (the
+filter is ~0.2 s of a ~0.97 s render at 5 636 taps).
+
+Accept: contract above; audio manifest byte-identical; the kernel bench shows the
+predicted multiple or the PR explains the shortfall.
+
+## 5. Threads across channels
+
+Two channels, two workers. Independent chains, so still exact.
+
+Risk is not arithmetic but scheduling: it is the first change that touches how a
+pass is issued, so it lands after the kernels are settled. Thread count must not
+influence results, and the gate must prove that at 1, 2, and 4 threads.
+
+Expected: up to 2× on the synthesizer.
+
+Accept: contract above; audio manifest byte-identical at every thread count.
+
+## 6. SIMD across chambers (gas dynamics)
+
+Last, though it is the biggest win for simulation-heavy assets. Eight chambers,
+one per lane, eight sub-steps of coupled state each — the hardest exactness
+argument on the list, and the one most likely to need more than one attempt.
+
+Why exact: chambers are independent systems; the sub-steps within a chamber stay
+ordered.
+
+Expected: the gas path's version of step 4's multiple; measure before promising.
+
+Accept: contract above; audio manifest byte-identical; `run_core_parity.sh`
+checkpoints bit-identical at 2 000 and 20 000 steps.
+
+## What is not on this list, and why
+
+Rejected on exactness grounds, not revisited: FMA contraction, reassociation into
+multiple partial sums or wider accumulators, `powf(x, k)` as repeated
+multiplication, fewer than 8 fluid sub-steps, a shorter impulse response, `f32` in
+the gas path, FFT/Winograd convolution.
+
+Also out: `-C target-cpu=native` for release builds — the software ships on Linux
+and Windows x64, so codegen cannot assume the machine that built it.
