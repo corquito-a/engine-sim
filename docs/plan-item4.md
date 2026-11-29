@@ -11,7 +11,7 @@ sections further down are the specification each step has to meet.
 
 | step | what | state | evidence |
 |---|---|---|---|
-| 1 | portable maths: one library, both sides | in review | `e591928`; gates green except the displacement line (open decision, below) |
+| 1 | portable maths: one library, both sides | done | `e591928`; all script-parity gates green, displacement line resolved (below) |
 | 1b | get step 1's 10 % back | in review | `pow` ported from ARM optimized-routines: 2.8x, bit-identical to the C; gate and unit tests in place |
 | 2 | the measuring stick: audio parity + performance record | not started | — |
 | 3 | bounds checks and the linearised shift register | not started | — |
@@ -169,43 +169,45 @@ audio matrix recorded and committed; the per-call maths comparison gate present 
 passing; and the divergence table above reproduced into
 `docs/toolchain-performance.md` §8 so the cost of the decision is on the record.
 
-### Open decision: the displacement line
+### Resolved: the displacement line
 
 The ENGINE gate compares a 98-line header, and one of those lines is
-`E,displacement`. It is the only number there that is *computed* rather than
-declared: `Engine::calculateDisplacement` sweeps 1 000 crank angles and calls
-`placeRod`, which returns early whenever the discriminant goes negative — which
-is exactly what happens at the dead centres, where the rod is collinear.
+`E,displacement` -- the only *computed* value in it (`0.002457101660827648`,
+i.e. 2457.1 cc, written as IEEE-754 bits). The port said 2457 and the original
+said 0, and this was carried here as an open decision between clamping the
+original's discriminant and dropping the line from the gate.
 
-Three builds of the same original, three answers:
+**Neither was needed. The original was never asked.** `--engine` in
+`script_reference` built the engine, executed the script and dumped the header
+without calling `Engine::calculateDisplacement()`, which the application calls
+once the objects exist (`engine_sim_application.cpp:480`). The field was
+therefore still at its default and the dump reported a 0 no application would
+ever show. The port's `--engine` builds a simulator first, so it reported the
+computed value: same engine, described at two different moments.
 
-| build | `E,displacement` |
-|---|---|
-| this tree's port, with the scan actually run | 2.457 l = **2 457 cc** |
-| the original built by the CI runner's g++ | 775 cc |
-| the original built by g++ 12 locally | 0 |
+The earlier explanation here -- that `placeRod`'s discriminant goes negative at
+the dead centres and the scan silently fails -- **was wrong**, and measurement is
+what killed it. With the call in place the original reports
 
-2 457 cc is the physical displacement of the engine `assets/main.mr` builds
-(99.5 mm bore, 79 mm stroke, four cylinders), so the port is right and the
-original's own answer is a property of which compiler built it.
+```
+cyl 0: ok=1000 fail=0  min_s=0.091106800000000016  max_s=0.17010680000000003
+```
 
-This was invisible until now: the port reported `0` (it never called
-`calculateDisplacement` at all in `--engine` mode) and the oracle reported `0` on
-g++ 12, so the gate agreed on a number that meant "the scan failed".
+4000 placements across 1000 angles and 4 cylinders, none rejected, and
+`max_s - min_s = 0.079 m`, the 79 mm stroke, exactly. Nothing knife-edge about the
+discriminant for a bank through the crank centre; it only gets that way for
+offset banks and master rods.
 
-Two ways to settle it, both defensible, neither taken yet:
+**The fix** is one line in the harness -- `engine->calculateDisplacement()` before
+`dumpEngine` in `--engine` mode -- plus the fixture re-recorded, which is ours to
+record. Nothing in the original's arithmetic changes, so there is no divergence to
+declare, and the gate keeps all 98 lines instead of 97. With it, the original
+prints `3f6420ea68d6a5a5`: the port's value, bit for bit, and the whole gate run
+is green.
 
-1. **Clamp the discriminant.** Treat `det` within rounding distance of zero as
-   zero in both the port and the staged original (`reference.patch`), and record
-   it as a deliberate divergence like the CRLF one. Deterministic everywhere, and
-   both sides then say 2 457 cc.
-2. **Take the line out of the gate.** Leave the original varying with its
-   compiler, compare the other 97 lines, and pin the port's own value with a unit
-   test.
-
-Option 1 is the one that matches item 4's premise — a number that changes with
-the build machine cannot be part of a reproducible engine — but it edits the
-original's arithmetic, so it is a decision rather than a cleanup.
+Not explained, and recorded as such: the `775 cc` one CI run reported for this
+line. It came from an older revision of the recorded fixture and cannot arise
+now that both sides compute, but no cause was found for it.
 
 ## 1b. Get step 1's 10 % back
 

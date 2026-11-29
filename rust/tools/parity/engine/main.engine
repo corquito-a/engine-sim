@@ -4,7 +4,7 @@ E,cylinder_count,4
 E,crankshaft_count,1
 E,exhaust_system_count,1
 E,intake_count,1
-E,displacement,0000000000000000
+E,displacement,3f6420ea68d6a5a5
 E,redline,4085456d60e94ee3
 E,starter_torque,4057ba0fec872751
 E,starter_speed,404a2e107746887a

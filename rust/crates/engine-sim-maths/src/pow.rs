@@ -243,6 +243,10 @@ fn exp_inline(x: f64, xtail: f64, sign_bias: u32) -> f64 {
 
 /// `x` to the power `y`, 0.54 ULP worst case.
 pub fn pow(x: f64, y: f64) -> f64 {
+    // Assigned in the `zeroinfnan(ix)` branch below exactly as the C does, even
+    // though nothing reads it afterwards (the divzero path that would is gated on
+    // WANT_ERRNO, which is 0). Kept so the port stays a literal transcription.
+    #[allow(unused_assignments)]
     let mut sign_bias: u32 = 0;
     let mut ix = x.to_bits();
     let mut topx = top12(x);
