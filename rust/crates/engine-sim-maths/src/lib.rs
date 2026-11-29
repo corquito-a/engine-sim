@@ -33,7 +33,11 @@
 // library cannot carry either without one of them fighting the port's own. The
 // port links the `rlib`, so nothing extra reaches it; only the archive handed to
 // the C++ oracle pays for the standard library, and it is built once per gate.
-pub use libm::{acos, cos, exp, pow, sin, tan, tanh};
+pub use libm::{acos, cos, exp, sin, tan, tanh};
+
+mod pow;
+mod pow_data;
+pub use pow::pow;
 
 /// The seven functions, as methods, for code that is generic over the width.
 ///
@@ -71,7 +75,7 @@ impl Maths for f64 {
         libm::exp(self)
     }
     fn powf(self, exponent: Self) -> Self {
-        libm::pow(self, exponent)
+        crate::pow(self, exponent)
     }
 }
 
@@ -150,7 +154,7 @@ pub mod c {
 
     #[no_mangle]
     pub extern "C" fn pow(x: f64, y: f64) -> f64 {
-        libm::pow(x, y)
+        crate::pow(x, y)
     }
 
     // `std::sin(x); std::cos(x)` on the same argument becomes one call to the C

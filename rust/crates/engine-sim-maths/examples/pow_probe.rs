@@ -1,10 +1,15 @@
-//! How fast could a portable `pow` be, and how accurate does it have to be?
+//! How fast is each `pow`, and how far do its answers move?
 //!
-//! Three candidates over the domain the engine uses, same 4 M arguments:
+//! Four rows over the domain the engine uses, same 4 M arguments:
 //!
-//!   libm      today's `pow` (fdlibm arithmetic, no FMA, portable)
-//!   exp2*log2 `exp2(y * log2(x))` -- the obvious shortcut
-//!   floor     a 5 ns lowerr bound nobody would ship, to size the gap
+//!   musl      the fdlibm port the project used before (libm::pow)
+//!   ours      the ARM optimized-routines port now in engine-sim-maths
+//!   exp2*log2 `exp2(y * log2(x))` -- the obvious shortcut, for the record
+//!   floor     a deliberately wrong `pow`, to size the gap
+//!
+//! The second question matters as much as the first: `ours` is allowed to be
+//! faster only because it is a different function, and the recorded fixtures
+//! have to be re-recorded once, deliberately.
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -33,43 +38,52 @@ fn main() {
         args.push((base, exponent));
     }
 
-    // `libm` first, and keep its answers as the reference.
+    // The musl port first, and keep its answers as the reference.
     let mut reference = Vec::with_capacity(N);
     let start = Instant::now();
     for &(x, y) in &args {
-        reference.push(black_box(engine_sim_maths::pow(black_box(x), black_box(y))));
+        reference.push(black_box(libm::pow(black_box(x), black_box(y))));
     }
-    let libm_ns = start.elapsed().as_nanos() as f64 / N as f64;
+    let musl_ns = start.elapsed().as_nanos() as f64 / N as f64;
+
+    // The new one, measured on its own and then compared against musl.
+    let mut values = Vec::with_capacity(N);
+    let start = Instant::now();
+    for &(x, y) in &args {
+        values.push(black_box(engine_sim_maths::pow(black_box(x), black_box(y))));
+    }
+    let ours_ns = start.elapsed().as_nanos() as f64 / N as f64;
+    let worst = values.iter().zip(&reference).map(|(&a, &b)| ulp(b, a)).max().unwrap_or(0);
 
     // `exp2(y * log2 x)`, written against the platform's log2/exp2 so the number
     // is about the algorithm, not about who wrote the polynomial.
-    let mut worst = 0u32;
-    let mut over_two = 0usize;
     let start = Instant::now();
+    for &(x, y) in &args {
+        black_box(black_box(black_box(y) * black_box(x.log2())).exp2());
+    }
+    let shortcut_ns = start.elapsed().as_nanos() as f64 / N as f64;
+    let mut shortcut_worst = 0u32;
+    let mut over_two = 0usize;
     for (i, &(x, y)) in args.iter().enumerate() {
-        let value = black_box(black_box(y) * black_box(x.log2())).exp2();
-        let error = ulp(reference[i], value);
-        worst = worst.max(error);
+        let error = ulp(reference[i], (y * x.log2()).exp2());
+        shortcut_worst = shortcut_worst.max(error);
         if error > 2 {
             over_two += 1;
         }
     }
-    let shortcut_ns = start.elapsed().as_nanos() as f64 / N as f64;
 
     // A deliberately wrong `pow` that costs almost nothing: the gap between this
-    // and `libm` is what a real implementation could at best recover.
+    // and musl is what a real implementation could at best recover.
     let start = Instant::now();
-    let mut sink = 0.0;
     for &(x, y) in &args {
-        let p = black_box(y) * black_box(x.log2());
-        let bits = ((p * 4503599627370496.0) as i64 + 1023) << 52;
-        sink += f64::from_bits(bits as u64);
+        black_box(black_box(x) * black_box(y));
     }
     let floor_ns = start.elapsed().as_nanos() as f64 / N as f64;
 
-    println!("libm pow            {:6.1} ns/call", libm_ns);
-    println!("exp2(y*log2 x)      {:6.1} ns/call   worst {:3} ULP, {:+.2}% over 2 ULP",
-        shortcut_ns, worst, 100.0 * over_two as f64 / N as f64);
-    println!("floor (wrong answer){:6.1} ns/call   ({:.3e} sanity)", floor_ns, sink);
-    println!("speedup available   {:6.2}x", libm_ns / floor_ns);
+    println!("{:<10} {:>7.1} ns/call", "musl", musl_ns);
+    println!("{:<10} {:>7.1} ns/call   ({:.2}x faster, {worst} ULP from musl at worst)",
+             "ours", ours_ns, musl_ns / ours_ns);
+    println!("{:<10} {:>7.1} ns/call   ({shortcut_worst} ULP worst, {:.0}% of calls over 2 ULP)",
+             "exp2*log2", shortcut_ns, 100.0 * over_two as f64 / N as f64);
+    println!("{:<10} {:>7.1} ns/call   (wrong on purpose: the floor)", "multiply", floor_ns);
 }

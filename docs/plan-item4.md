@@ -12,7 +12,7 @@ sections further down are the specification each step has to meet.
 | step | what | state | evidence |
 |---|---|---|---|
 | 1 | portable maths: one library, both sides | in review | `e591928`; gates green except the displacement line (open decision, below) |
-| 1b | get step 1's 10 % back | not started | memoising measured and rejected; a faster `pow` is the remaining candidate |
+| 1b | get step 1's 10 % back | in review | `pow` ported from ARM optimized-routines: 2.8x, bit-identical to the C; gate and unit tests in place |
 | 2 | the measuring stick: audio parity + performance record | not started | — |
 | 3 | bounds checks and the linearised shift register | not started | — |
 | 4 | SIMD across output samples | not started | — |
@@ -236,29 +236,51 @@ machine, same accumulated result (so the same answers):
 
 | implementation | ns/call | accuracy | FMA needed | licence |
 |---|---|---|---|---|
-| musl port (today) | 58.3 | ~0.5 ULP | no | MIT |
-| `exp2(y * log2 x)` | 16.4 | **85 ULP** | no | -- |
+| musl port (before) | 54.4 | ~0.5 ULP | no | MIT |
+| `exp2(y * log2 x)` | 10.1 | **85 ULP** | no | -- |
 | glibc's `pow` | 13.2 | 0.52 ULP | no | LGPL (not usable) |
-| **ARM optimized-routines** | **15.4** | **0.54 ULP** | **no** | **MIT / Apache-2.0** |
+| **ARM optimized-routines** | **19.4** | **0.54 ULP** | **no** | **MIT / Apache-2.0** |
 
-`ARM-software/optimized-routines`, `math/scalar/ha/pow.c` is the implementation
-glibc adopted. Permissive, portable -- it carries an explicit no-FMA path, 0.511
-ULP -- and 3.8x faster than what the port uses today. Reached by `fetch_page`:
-the sandbox blocks plain `curl` to gitlab, but the tool sees it, which is how
-CORE-MATH was priced too (its correctly-rounded `pow` is MIT-ish but leans on
-`__builtin_fma`, so it needs Haswell or newer; ARM's does not).
+`ARM-software/optimized-routines`, `math/pow.c` is the implementation glibc
+adopted: permissive, portable, with an explicit no-FMA path (0.511 ULP for the
+exp part).
 
-**The work.** Port ~380 lines of C and a 128-entry table to Rust in
-`engine-sim-maths`, then earn it:
+### Built: `pow` is ours now
 
-- a gate that compiles the *C original* into the harness and compares the Rust
-  port against it bit for bit over the engine's arguments -- the parity scripts
-  already build C, so this one is nearly free;
-- one more re-record (a different `pow` is a different recording);
-- the four-asset timing table re-measured, and §10 updated with it.
+`engine-sim-maths/src/pow.rs`, a literal port of the C, plus
+`pow_data.rs` generated from the C tables by
+`rust/tools/parity/arm-pow/gen_pow_data.py` -- 128 entries, never transcribed by
+hand. The vendored C sits in `rust/tools/parity/arm-pow/` (v26.07, MIT/Apache,
+nothing compiled into the product) for one reason: to be an independent
+reference.
 
-Expected: `pow` 58 -> ~15 ns, which is the whole 10 % and then some, at *better*
-accuracy than musl's.
+**The gate.** `rust/tools/parity/run_pow_parity.sh` builds that C with
+`-ffp-contract=off`, feeds the same arguments through both, and diffs the bits:
+
+| arguments | result |
+|---|---|
+| 1 125 900 (engine domain, random bit patterns, zeros, infinities, NaNs, subnormals, negative bases, bases within 1e-9 of 1) | identical |
+
+That is the claim the port needs: not "accurate", but "the same function". The
+`-ffp-contract=off` is load-bearing -- a fused multiply-add on one side only
+would make the comparison meaningless.
+
+**The guard.** `cargo test -p engine-sim-maths` pins a fingerprint of 20 000
+results and asserts the distance from musl stays at 1 ULP, so an edit to the port
+is caught without a C compiler.
+
+### What it did to the engine
+
+Nothing. `run_tests` (400 frames of the recorded trace, compared bit for bit) and
+`engine_tests` and `corpus_tests` all pass unchanged: the 1 ULP difference never
+lands on an argument this engine produces. The re-record this section expected to
+need is not needed, and the recorded fixtures stay as they were.
+
+### Still to measure
+
+The four-asset real-time factor (`measure_performance.sh`) and the audio gate
+both build the C++ original, which is the next run; until it is made, the claim
+here is "`pow` is 2.8x faster", not yet "the render is 10 % faster".
 
 ## 2. The measuring stick: audio parity + performance record
 

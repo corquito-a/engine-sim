@@ -369,3 +369,37 @@ CORE-MATH -- correctly rounded, MIT-ish -- was the other candidate and is
 reachable through `fetch_page` even though the sandbox blocks `curl` to GitLab.
 Its `pow` leans on `__builtin_fma`, which would mean requiring Haswell or newer,
 so it loses on reach rather than accuracy.
+
+## 11. The `pow` port
+
+Step 1 traded 10-15 % for portability because the musl `pow` costs 54 ns against
+glibc's 13. The fix was not to write one: it was to port the implementation glibc
+itself adopted, from ARM software/optimized-routines (MIT/Apache, no FMA).
+
+`engine-sim-maths/src/pow.rs` is a literal port; `pow_data.rs` is generated from
+the C tables rather than transcribed. Both are checked by
+`rust/tools/parity/run_pow_parity.sh`, which compiles the vendored C with
+`-ffp-contract=off` and compares the two bit for bit:
+
+| arguments | result |
+|---|---|
+| 1 125 900 across the engine's domain, random bit patterns, zeros, infinities, NaNs, subnormals, negative bases, and bases within 1e-9 of 1 | identical |
+
+In isolation, same 4 M arguments (`examples/pow_probe.rs`):
+
+| `pow` | ns/call | ULP from musl |
+| --- | --- | --- |
+| musl (before) | 54.4 | -- |
+| ours (now) | 19.4 | 1 at worst |
+
+2.8x on the function, and a cheaper one than the C, which measures 17.4 ns: the
+difference is call overhead and the measurement's own bookkeeping, not the
+algorithm.
+
+What it did *not* do is move the engine: the 400-frame recorded trace, the engine
+and the corpus gates all pass unchanged, so the fixtures did not need re-recording
+after all.
+
+What is not yet measured is the end of the chain: the four-asset real-time factor
+and the audio gate both need the staged C++ original, so "10-15 % recovered" is
+still an expectation rather than a number in this file.
