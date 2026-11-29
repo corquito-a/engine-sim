@@ -205,6 +205,12 @@ declare, and the gate keeps all 98 lines instead of 97. With it, the original
 prints `3f6420ea68d6a5a5`: the port's value, bit for bit, and the whole gate run
 is green.
 
+The unit test now pins the distinction rather than hiding it: the recorded
+header has to match `dump_with_displacement(simulator.engine.displacement)` byte
+for byte, and `dump()` -- the header before the application's call -- has to match
+the same fixture with that one line zeroed. Nothing else may differ, so the next
+person cannot accidentally make the gate agree by moving a second line.
+
 Not explained, and recorded as such: the `775 cc` one CI run reported for this
 line. It came from an older revision of the recorded fixture and cannot arise
 now that both sides compute, but no cause was found for it.
