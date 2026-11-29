@@ -449,3 +449,49 @@ best-of-three, which is why the TSV names its CPU and its commit):
 
 21 assets, 2 s of audio each; the port renders 0.77× real time to the original's
 0.65× on this run, and every asset clears the 0.25× floor.
+
+## 13. The linearised shift register (item 4, step 3)
+
+The convolution kept its history in a ring and split every tap loop at the wrap,
+so each tap paid a bounds check and the loop carried a branch. The register is
+now stored twice and a sample is written to both copies, so the window is one
+contiguous slice and every tap loop is a `zip` of two slices. Same products, same
+order, same bits (`docs/plan-item4.md` §3.2) — and `pair_bench`, best of six to
+eight runs of each build with the builds alternating:
+
+| variant | 5 636 taps | 10 000 taps |
+| --- | --- | --- |
+| `f` (one chain) | 0.710 → 0.700 (−1.4 %) | 0.710 → 0.710 (0 %) |
+| `f_two` | 1.600 → 0.860 (−46 %) | 1.670 → 0.870 (−48 %) |
+| `f_pair` | 1.390 → 0.840 (−40 %) | 1.490 → 0.710 (−52 %) |
+| `f_pair_two` | 0.870 → 0.720 (−17 %) | 0.870 → 0.780 (−10 %) |
+
+ns/tap. `f` does not move because it is one dependent add per tap: it was never
+waiting on the index arithmetic. The interleaved variants were.
+
+At the frame level the same change is invisible, and the measurement is what says
+so. Two independent before/after pairs, best of three runs per asset:
+
+| | port | original (unchanged binary) | net |
+| --- | --- | --- | --- |
+| pair 1 | −9.3 % | −6.4 % | −3.1 % |
+| pair 2 | +1.0 % | +0.5 % | +0.5 % |
+
+The second column is the same binary measured next to the port, so it is the
+session's own drift: six percent between two runs an hour apart. Divide it out
+and the change is somewhere between −3 % and +1 % — below what three repeats can
+resolve, because the convolution is a fraction of the frame.
+
+Two things came out of that, and they belong to the harness rather than to the
+kernel:
+
+- `measure_performance.sh` takes `PERF_REPEAT` (best of N). One run per asset
+  swings about 10 %, which is wider than any of steps 3-6 is expected to make.
+- The TSV carries `port_over_orig`: the port's loop time over the original's on
+  the same asset in the same run. Comparing that column across commits cancels
+  the drift, because both sides were measured next to each other. Absolute loop
+  times from different sessions do not compare, and a table that pretends
+  otherwise is the most durable kind of wrong.
+
+`perf/e44a516.tsv` is this step's before, `perf/fbc3ef2.tsv` its after.
+
