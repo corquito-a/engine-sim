@@ -231,21 +231,32 @@ What different engines would need, had it worked, is a table keyed on the
 argument, not on the engine: several chambers, several fuels, no shared state.
 That mechanism is sound; the repetition is missing.
 
-**What is left.** `pow` is 2.7x slower in musl than glibc (50.9 ns against
-18.8 ns), and about half of a render's maths time is `pow`. Two honest options:
+**What is left: a faster `pow`.** Measured with `examples/pow_probe.rs`
+(4 M arguments over the engine's domain; today's `pow` is 58.3 ns a call):
 
-1. **A faster portable `pow`.** Ours, in `engine-sim-maths`, tuned for the domain
-   the engine uses (positive bases, moderate exponents). It would be a new
-   function, not a rearranged old one, so the audio would move again — one more
-   re-record — and its accuracy would have to be measured against musl's ULP for
-   ULP over the whole domain before it were allowed in. Cost: a real piece of
-   numerical work. Gain: most of the 10 %.
-2. **Leave it.** 10 % of render time, against a recording that means the same
-   thing on every machine. Steps 3-6 are each worth more than 10 % and none of
-   them re-opens the arithmetic.
+| candidate | ns/call | worst error | calls over 2 ULP |
+|---|---|---|---|
+| musl port (today) | 58.3 | exact by definition | 0 % |
+| `exp2(y * log2 x)` | 16.4 | 85 ULP | 73 % |
+| do-nothing lower bound | 6.5 | wrong | 100 % |
 
-Not decided. Option 2 is the sensible default; option 1 is the only route back
-that does not break exactness.
+The speed is there -- 3.5x for the obvious shortcut -- and the accuracy is not:
+`log2` in double is accurate to 1e-16 relative, multiplying by an exponent of 4
+makes that absolute error 1e-15, and `exp2` turns it straight into tens of ULP.
+The textbook fix is a table of `2^(j/32)` carried as (hi, lo) pairs plus a short
+polynomial, which keeps the product exact enough to land within an ULP or two,
+and should come in near 20-30 ns.
+
+That is real numerical work with a real payoff, and it needs its own gate before
+it is allowed in:
+
+- a ULP envelope over the arguments the engine actually produces, not a uniform
+  sweep, printed and pinned;
+- bit-identity between port and oracle, which the shared archive gives by
+  construction;
+- one more re-record, and the four-asset timing table measured again.
+
+Not started. Until then, step 1 costs 10-15 %.
 
 ## 2. The measuring stick: audio parity + performance record
 

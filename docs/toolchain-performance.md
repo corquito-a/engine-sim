@@ -330,3 +330,21 @@ At 2.3 M calls per second of audio, `pow` is where the 10 % lives — and the
 arguments are pressure and temperature ratios that change on every call. There is
 nothing to memoise. The measured repeat rate is the whole argument, and it cost
 one instrumented run to get it.
+
+### Could a faster `pow` get it back?
+
+`examples/pow_probe.rs`, 4 M arguments over the engine's domain, same machine:
+
+| candidate | ns/call | worst error | over 2 ULP |
+|---|---|---|---|
+| musl port (today) | 58.3 | -- | -- |
+| `exp2(y * log2 x)` | 16.4 | 85 ULP | 73 % |
+| do-nothing lower bound | 6.5 | wrong | 100 % |
+
+The speed is there and the accuracy is not, for a structural reason: `log2` in
+double is accurate to ~1e-16 *relative*, and multiplying by an exponent of 4 on a
+base of 1e6 makes the absolute error in the exponent ~1e-15, which `exp2` turns
+into tens of ULP. The fix is the standard one -- carry `log2` as (hi, lo) with a
+`2^(j/32)` reduction table and a short polynomial -- and it should land near
+20-30 ns at one or two ULP. That is 2-3x on `pow`, i.e. 5-9 % of a render, for a
+new implementation plus a ULP gate and one more re-record.
