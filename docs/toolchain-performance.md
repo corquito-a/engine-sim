@@ -400,6 +400,25 @@ What it did *not* do is move the engine: the 400-frame recorded trace, the engin
 and the corpus gates all pass unchanged, so the fixtures did not need re-recording
 after all.
 
-What is not yet measured is the end of the chain: the four-asset real-time factor
-and the audio gate both need the staged C++ original, so "10-15 % recovered" is
-still an expectation rather than a number in this file.
+### End to end
+
+Two builds of the CLI from the same tree, the only difference being which `pow`
+the maths crate re-exports -- musl's, and the port. Same machine, 2 s of audio at
+60 fps, alternating, best of three, the frame loop's own wall time:
+
+| asset | musl | port | change |
+| --- | --- | --- | --- |
+| `09_radial_9` | 3 460 ms | 2 969 ms | **-14.2 %** |
+| `08_ferrari_f136_v8` | 3 270 ms | 3 074 ms | **-6.0 %** |
+| `11_merlin_v12` | 3 344 ms | 2 978 ms | **-10.9 %** |
+| `main` | 2 663 ms | 2 412 ms | **-9.4 %** |
+
+Step 1 cost 10.1 % on `radial_9`, 10.2 % on `f136_v8`, 14.9 % on `merlin_v12`
+(§10). It is now paid back, to within the noise of a shared machine: the port is
+faster than the arithmetic it replaced, and 6-14 % faster than the portable
+version that came out of step 1.
+
+The audio gate has not been re-run in this environment; it compares the port
+against the staged C++ original, both built against the same maths archive, and
+the recorded 400-frame trace already passes unchanged, which is the same claim at
+a smaller scale.

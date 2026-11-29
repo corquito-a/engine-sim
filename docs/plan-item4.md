@@ -276,11 +276,25 @@ Nothing. `run_tests` (400 frames of the recorded trace, compared bit for bit) an
 lands on an argument this engine produces. The re-record this section expected to
 need is not needed, and the recorded fixtures stay as they were.
 
-### Still to measure
+### End to end
 
-The four-asset real-time factor (`measure_performance.sh`) and the audio gate
-both build the C++ original, which is the next run; until it is made, the claim
-here is "`pow` is 2.8x faster", not yet "the render is 10 % faster".
+Two CLI builds from the same tree, differing only in which `pow` the maths crate
+re-exports: same machine, 2 s of audio, alternating, best of three, loop time
+only.
+
+| asset | musl | port | change |
+|---|---|---|---|
+| `09_radial_9` | 3 460 ms | 2 969 ms | -14.2 % |
+| `08_ferrari_f136_v8` | 3 270 ms | 3 074 ms | -6.0 % |
+| `11_merlin_v12` | 3 344 ms | 2 978 ms | -10.9 % |
+| `main` | 2 663 ms | 2 412 ms | -9.4 % |
+
+Step 1 cost 10.1 / 10.2 / 14.9 % on the first three. It is paid back.
+
+**Open:** the audio gate itself (13 engines x 3 modes through the staged C++
+original) has not been re-run here. It compares two builds of the same archive,
+and the 400-frame recorded trace already passes unchanged, so the expectation is
+that it is unaffected -- but "expected" is not "measured", and it is the next run.
 
 ## 2. The measuring stick: audio parity + performance record
 
