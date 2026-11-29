@@ -3,7 +3,7 @@
 Six steps. Every one of them owes the same three things, and the order below is
 the order they can be paid in without any step having to be redone.
 
-Last verified: 2026-11-28 at `e591928`
+Last verified: 2026-11-29 at `8dfa0b4`
 
 **This file is the tracker.** It is the only place the state of item 4 lives — no
 issue tracker, no spreadsheet, no memory. The table below is the summary; the
@@ -13,7 +13,7 @@ sections further down are the specification each step has to meet.
 |---|---|---|---|
 | 1 | portable maths: one library, both sides | done | `e591928`; all script-parity gates green, displacement line resolved (below) |
 | 1b | get step 1's 10 % back | in review | `pow` ported from ARM optimized-routines: 2.8x, bit-identical to the C; gate and unit tests in place |
-| 2 | the measuring stick: audio parity + performance record | in review | `run_audio_parity.sh` + `audio_baseline.txt` (39 renders); the perf TSV; a gap it found (§2.3) |
+| 2 | the measuring stick: audio parity + performance record | in review | `8dfa0b4`: 39 renders, 39 baseline hashes, the perf TSV pair; one gap found (§2.3) |
 | 3 | bounds checks and the linearised shift register | not started | — |
 | 4 | SIMD across output samples | not started | — |
 | 5 | threads across channels | not started | — |
@@ -466,12 +466,20 @@ factors and samples per second — plus a header naming the CPU and the commit
 of every later step: the numbers are quoted from it, and each step's PR quotes
 the row before and the row after.
 
-Step 2 records two of them, and they are the same measurement: `perf/51300e3.tsv`
-(the master this step starts from) and the file named for this step's own commit.
-They agree within the noise of a shared machine because step 2 changes no engine
-code — which is itself the claim a measuring stick has to make before anyone
-trusts it to measure. The before file: 21 assets, 2 s of audio each, port
-0.77× real time against the original's 0.65×, slowest asset 0.60×.
+Step 2 records two of them: `perf/51300e3.tsv` (the master this step starts from)
+and `perf/8dfa0b4.tsv` (this step's commit). No engine code changed between
+them, and that is what makes the pair useful — it measures the *noise*:
+
+| | mean port RTF | port loop, `main.mr` | radial_9 | merlin_v12 |
+|---|---|---|---|---|
+| `51300e3` | 0.796 | 2 323 ms | 3 069 ms | 3 066 ms |
+| `8dfa0b4` | 0.768 | 2 442 ms | 3 204 ms | 2 804 ms |
+
+−3.5 % on the mean, up to ±9 % on one asset, with nothing changed. That is the
+floor every before/after table in steps 3–6 has to clear before it means
+anything: a change that lands inside ±9 % on a single asset of a single run has
+not been measured, it has been sampled. Both runs: 21 assets, 2 s of audio each,
+port ~0.76× real time against the original's ~0.64×, slowest asset 0.59×.
 
 ## 3. Bounds checks and the linearised shift register
 
