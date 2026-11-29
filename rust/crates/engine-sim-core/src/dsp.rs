@@ -410,12 +410,49 @@ impl DelayFilter {
 // ---------------------------------------------------------------------------
 
 /// `ConvolutionFilter`
+///
+/// The shift register is stored **twice**, back to back. A sample is written at
+/// `offset` and again at `offset + count`, so the `count` samples the next output
+/// is built from are one contiguous run — `register[offset..offset + count]` — and
+/// neither the tap loop nor the offset arithmetic has to know where the register
+/// wraps: reading past the wrap is reading the second copy.
+///
+/// That is the whole of step 3's change here. Every tap `i` still contributes
+/// `h[i] * x[s-i]`, still added ascending, so all four entry points stay
+/// bit-identical to the versions that split their loops at the wrap
+/// (`paired_convolution_*` and `paired_two_samples_*` assert it, down to `-0.0`),
+/// and the pass over the register becomes a `zip` of two slices whose lengths the
+/// bounds checker can see agree — no `%` in the index, no second loop, no check
+/// inside it.
 #[derive(Clone, Debug, Default)]
 pub struct ConvolutionFilter {
     shift_register: Vec<f32>,
     shift_offset: usize,
     impulse_response: Vec<f32>,
     sample_count: usize,
+}
+
+/// The register position one sample older than `offset`, wrapped.
+#[inline]
+fn older(offset: usize, count: usize) -> usize {
+    if offset == 0 {
+        count - 1
+    }
+    else {
+        offset - 1
+    }
+}
+
+/// `h[i] * w[i]`, summed ascending: one chain, in `f`'s own order.
+#[inline]
+fn taps(response: &[f32], window: &[f32]) -> f32 {
+    let mut sum = 0.0f32;
+
+    for (h, w) in response.iter().zip(window) {
+        sum += h * w;
+    }
+
+    sum
 }
 
 impl ConvolutionFilter {
@@ -427,7 +464,8 @@ impl ConvolutionFilter {
     pub fn initialize(&mut self, samples: usize) {
         self.sample_count = samples;
         self.shift_offset = 0;
-        self.shift_register = vec![0.0; samples];
+        // Two copies, so the window never wraps (see the struct's comment).
+        self.shift_register = vec![0.0; 2 * samples];
         self.impulse_response = vec![0.0; samples];
     }
 
@@ -442,19 +480,16 @@ impl ConvolutionFilter {
 
     /// `ConvolutionFilter::f`
     pub fn f(&mut self, sample: f32) -> f32 {
-        self.shift_register[self.shift_offset] = sample;
+        let count = self.sample_count;
+        let offset = self.shift_offset;
 
-        let mut result = 0.0f32;
-        for i in 0..self.sample_count - self.shift_offset {
-            result += self.impulse_response[i] * self.shift_register[i + self.shift_offset];
-        }
+        self.shift_register[offset] = sample;
+        self.shift_register[offset + count] = sample;
 
-        for i in self.sample_count - self.shift_offset..self.sample_count {
-            result += self.impulse_response[i]
-                * self.shift_register[i - (self.sample_count - self.shift_offset)];
-        }
+        let result =
+            taps(&self.impulse_response, &self.shift_register[offset..offset + count]);
 
-        self.shift_offset = (self.shift_offset + self.sample_count - 1) % self.sample_count;
+        self.shift_offset = older(offset, count);
 
         result
     }
@@ -467,56 +502,48 @@ impl ConvolutionFilter {
     /// are two independent chains:
     ///
     /// ```text
-    /// out(s)   = sum h[i]   * R[(o+i) mod n]              i = 0 .. n-1
-    /// out(s+1) = h[0] * y + sum h[i+1] * R[(o+i) mod n]   i = 0 .. n-2
+    /// out(s)   = sum h[i]   * x[s-i]              i = 0 .. n-1
+    /// out(s+1) = h[0] * y + sum h[i+1] * x[s-i]   i = 0 .. n-2
     /// ```
     ///
-    /// because `R[(o+k) mod n]` holds `x[s-k]` and `y` is `x[s+1]`. Every term is
-    /// the same product the single-sample path would form, added in the same
-    /// order -- `out(s+1)`'s leading `h[0]*y` is its first term, exactly as `f`
-    /// would add it. Nothing is reassociated, so both results are bit-identical to
-    /// two `f` calls; `paired_convolution_in_one_filter_is_bit_identical` proves
-    /// it, down to `-0.0`.
+    /// because `w[i]` holds `x[s-i]` and `y` is `x[s+1]`. Every term is the same
+    /// product the single-sample path would form, added in the same order --
+    /// `out(s+1)`'s leading `h[0]*y` is its first term, exactly as `f` would add
+    /// it. Nothing is reassociated, so both results are bit-identical to two `f`
+    /// calls; `paired_convolution_in_one_filter_is_bit_identical` proves it, down
+    /// to `-0.0`.
     ///
-    /// Measured at 1.99x `f` on a 5 636-tap response (three samples per pass buys
-    /// another 4%, and two chains already saturate the machine's add throughput:
-    /// `docs/performance-options.md` §2).
+    /// Measured at 1.99x `f` on a 5 636-tap response before the register was
+    /// linearised (three samples per pass buys another 4%, and two chains already
+    /// saturate the machine's add throughput: `docs/performance-options.md` §2).
     pub fn f_two(&mut self, x: f32, y: f32) -> (f32, f32) {
-        let n = self.sample_count;
+        let count = self.sample_count;
+        let offset = self.shift_offset;
 
-        // Nothing to interleave: fall back to the one-sample path.
-        if n < 2 || self.shift_offset == 0 {
+        // Nothing to interleave: fall back to the one-sample path. `offset == 0`
+        // used to be the second case here, because `y` had to go just before the
+        // ring's start; the doubled register makes that position ordinary.
+        if count < 2 {
             return (self.f(x), self.f(y));
         }
 
-        let o = self.shift_offset;
-        self.shift_register[o] = x;
+        self.shift_register[offset] = x;
+        self.shift_register[offset + count] = x;
 
-        let h = &self.impulse_response;
-        let r = &self.shift_register;
-        let boundary = n - o;
+        let response = &self.impulse_response;
+        let window = &self.shift_register[offset..offset + count];
 
-        let mut first = 0.0f32;
-        let mut second = h[0] * y;
+        let first = taps(response, window);
 
-        // Taps that sit before the wrap in the shift register ...
-        for i in 0..boundary {
-            let v = r[o + i];
-            first += h[i] * v;
-            second += h[i + 1] * v;
+        let mut second = response[0] * y;
+        for (h, w) in response[1..].iter().zip(window) {
+            second += h * w;
         }
 
-        // ... then the ones after it. `first` gets the last tap on its own,
-        // because `second` has already taken `y` as its newest sample.
-        for i in boundary..n - 1 {
-            let v = r[i - boundary];
-            first += h[i] * v;
-            second += h[i + 1] * v;
-        }
-        first += h[n - 1] * r[o - 1];
-
-        self.shift_register[o - 1] = y;
-        self.shift_offset = (o + n - 2) % n;
+        let newest = older(offset, count);
+        self.shift_register[newest] = y;
+        self.shift_register[newest + count] = y;
+        self.shift_offset = older(newest, count);
 
         (first, second)
     }
@@ -537,69 +564,43 @@ impl ConvolutionFilter {
     /// additions -- a wider accumulator, a partitioned FFT, four partial sums --
     /// would not be.
     pub fn f_pair(a: &mut Self, x: f32, b: &mut Self, y: f32) -> (f32, f32) {
-        a.shift_register[a.shift_offset] = x;
-        b.shift_register[b.shift_offset] = y;
+        let (count_a, offset_a) = (a.sample_count, a.shift_offset);
+        let (count_b, offset_b) = (b.sample_count, b.shift_offset);
 
-        let (na, oa) = (a.sample_count, a.shift_offset);
-        let (nb, ob) = (b.sample_count, b.shift_offset);
-        let (la, lb) = (na - oa, nb - ob);
+        a.shift_register[offset_a] = x;
+        a.shift_register[offset_a + count_a] = x;
+        b.shift_register[offset_b] = y;
+        b.shift_register[offset_b + count_b] = y;
+
+        let response_a = &a.impulse_response;
+        let window_a = &a.shift_register[offset_a..offset_a + count_a];
+        let response_b = &b.impulse_response;
+        let window_b = &b.shift_register[offset_b..offset_b + count_b];
 
         let mut result_a = 0.0f32;
         let mut result_b = 0.0f32;
 
-        if na == nb && oa == ob {
-            // The usual case: both channels were initialised together and have
-            // been stepped together, so the registers wrap at the same index and
-            // the two chains can share the loop bounds exactly.
-            let shift_a = &a.shift_register;
-            let shift_b = &b.shift_register;
-            let response_a = &a.impulse_response;
-            let response_b = &b.impulse_response;
-
-            for i in 0..la {
-                result_a += response_a[i] * shift_a[i + oa];
-                result_b += response_b[i] * shift_b[i + oa];
-            }
-
-            for i in la..na {
-                let j = i - la;
-                result_a += response_a[i] * shift_a[j];
-                result_b += response_b[i] * shift_b[j];
-            }
-        } else {
-            // Different lengths or offsets: run the tails separately. Still
-            // interleaved over the overlap, and each chain still in its own order.
-            let overlap = la.min(lb);
-            for i in 0..overlap {
-                result_a += a.impulse_response[i] * a.shift_register[i + oa];
-                result_b += b.impulse_response[i] * b.shift_register[i + ob];
-            }
-
-            for i in overlap..la {
-                result_a += a.impulse_response[i] * a.shift_register[i + oa];
-            }
-
-            for i in overlap..lb {
-                result_b += b.impulse_response[i] * b.shift_register[i + ob];
-            }
-
-            if la < na {
-                for i in la..na {
-                    let j = i - la;
-                    result_a += a.impulse_response[i] * a.shift_register[j];
-                }
-            }
-
-            if lb < nb {
-                for i in lb..nb {
-                    let j = i - lb;
-                    result_b += b.impulse_response[i] * b.shift_register[j];
-                }
+        if count_a == count_b {
+            // The usual case: both channels were initialised together, so both
+            // windows are the same length and the two chains share one loop. They
+            // still accumulate independently, each in its own order.
+            for ((h_a, w_a), (h_b, w_b)) in
+                response_a.iter().zip(window_a).zip(response_b.iter().zip(window_b))
+            {
+                result_a += h_a * w_a;
+                result_b += h_b * w_b;
             }
         }
+        else {
+            // Different lengths: the same two chains, each to its own end. The
+            // order inside each chain is unchanged, so the results are unchanged;
+            // only the interleaving is lost.
+            result_a = taps(response_a, window_a);
+            result_b = taps(response_b, window_b);
+        }
 
-        a.shift_offset = (oa + na - 1) % na;
-        b.shift_offset = (ob + nb - 1) % nb;
+        a.shift_offset = older(offset_a, count_a);
+        b.shift_offset = older(offset_b, count_b);
 
         (result_a, result_b)
     }
@@ -630,82 +631,67 @@ impl ConvolutionFilter {
         x_b: f32,
         y_b: f32,
     ) -> (f32, f32, f32, f32) {
-        let (na, oa) = (a.sample_count, a.shift_offset);
-        let (nb, ob) = (b.sample_count, b.shift_offset);
+        let (count_a, offset_a) = (a.sample_count, a.shift_offset);
+        let (count_b, offset_b) = (b.sample_count, b.shift_offset);
 
         // The interleaved loop reads one register position for both channels, so
         // it needs them to agree. They always do in the synthesizer (both filters
         // are initialised together), and when they do not, two `f_pair` calls are
         // exactly what `render_audio` would have done anyway.
-        if na != nb || oa != ob || na < 2 {
+        if count_a != count_b || offset_a != offset_b || count_a < 2 {
             let (p, q) = Self::f_pair(a, x_a, b, x_b);
             let (r, s) = Self::f_pair(a, y_a, b, y_b);
             return (p, r, q, s);
         }
 
-        let n = na;
-        let o = oa;
-        let boundary = n - o;
-        a.shift_register[o] = x_a;
-        b.shift_register[o] = x_b;
+        let count = count_a;
+        let offset = offset_a;
 
-        let mut a0 = 0.0f32;
-        let mut a1 = a.impulse_response[0] * y_a;
-        let mut b0 = 0.0f32;
-        let mut b1 = b.impulse_response[0] * y_b;
+        a.shift_register[offset] = x_a;
+        a.shift_register[offset + count] = x_a;
+        b.shift_register[offset] = x_b;
+        b.shift_register[offset + count] = x_b;
 
-        // Taps that sit before the wrap in the shift register ...
+        let response_a = &a.impulse_response;
+        let window_a = &a.shift_register[offset..offset + count];
+        let response_b = &b.impulse_response;
+        let window_b = &b.shift_register[offset..offset + count];
+
+        // `a[s+1]` and `b[s+1]` take `y` as their newest sample, which is why
+        // their chains start with `h[0] * y` and then walk one tap behind.
+        let mut a_0 = 0.0f32;
+        let mut a_1 = response_a[0] * y_a;
+        let mut b_0 = 0.0f32;
+        let mut b_1 = response_b[0] * y_b;
+
+        // `i = 0 .. count - 2`: four chains, two taps of each response per step.
+        // `response[1..]` is one shorter than `response`, so the zip stops exactly
+        // where the second sample's chain has to stop.
+        let chains_a = response_a.iter().zip(response_a[1..].iter());
+        let chains_b = response_b.iter().zip(response_b[1..].iter());
+
+        for (((h_0, h_1), (k_0, k_1)), (w_a, w_b)) in
+            chains_a.zip(chains_b).zip(window_a.iter().zip(window_b))
         {
-            let ra = &a.shift_register[o..];
-            let rb = &b.shift_register[o..];
-            let ha = &a.impulse_response;
-            let hb = &b.impulse_response;
-
-            for i in 0..boundary.min(n - 1) {
-                let va = ra[i];
-                let vb = rb[i];
-                a0 += ha[i] * va;
-                a1 += ha[i + 1] * va;
-                b0 += hb[i] * vb;
-                b1 += hb[i + 1] * vb;
-            }
+            a_0 += h_0 * w_a;
+            a_1 += h_1 * w_a;
+            b_0 += k_0 * w_b;
+            b_1 += k_1 * w_b;
         }
 
-        // ... then the ones after it. `a0` and `b0` get the last tap on their
-        // own, because the second sample has already taken `y` as its newest.
-        if o > 0 {
-            let last_a = a.shift_register[o - 1];
-            let last_b = b.shift_register[o - 1];
-            {
-                let ra = &a.shift_register[..o];
-                let rb = &b.shift_register[..o];
-                let ha = &a.impulse_response;
-                let hb = &b.impulse_response;
+        a_0 += response_a[count - 1] * window_a[count - 1];
+        b_0 += response_b[count - 1] * window_b[count - 1];
 
-                for i in boundary..n - 1 {
-                    let va = ra[i - boundary];
-                    let vb = rb[i - boundary];
-                    a0 += ha[i] * va;
-                    a1 += ha[i + 1] * va;
-                    b0 += hb[i] * vb;
-                    b1 += hb[i + 1] * vb;
-                }
-            }
-            a0 += a.impulse_response[n - 1] * last_a;
-            b0 += b.impulse_response[n - 1] * last_b;
-        } else {
-            let last_a = a.shift_register[n - 1];
-            let last_b = b.shift_register[n - 1];
-            a0 += a.impulse_response[n - 1] * last_a;
-            b0 += b.impulse_response[n - 1] * last_b;
-        }
+        let newest = older(offset, count);
+        a.shift_register[newest] = y_a;
+        a.shift_register[newest + count] = y_a;
+        b.shift_register[newest] = y_b;
+        b.shift_register[newest + count] = y_b;
 
-        a.shift_register[(o + n - 1) % n] = y_a;
-        b.shift_register[(o + n - 1) % n] = y_b;
-        a.shift_offset = (o + n - 2) % n;
-        b.shift_offset = (o + n - 2) % n;
+        a.shift_offset = older(newest, count);
+        b.shift_offset = older(newest, count);
 
-        (a0, a1, b0, b1)
+        (a_0, a_1, b_0, b_1)
     }
 }
 

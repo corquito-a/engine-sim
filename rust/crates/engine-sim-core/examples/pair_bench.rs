@@ -117,6 +117,19 @@ fn main() {
     }
     report("f_pair: 1 sample, 2 channels", t.elapsed().as_secs_f64(), (2 * taps * samples) as f64, (taps * samples) as f64);
 
+    let mut c = ConvolutionFilter::new();
+    let mut d = ConvolutionFilter::new();
+    c.initialize(taps);
+    d.initialize(taps);
+    fill(c.impulse_response_mut());
+    fill(d.impulse_response_mut());
+    let t = Instant::now();
+    for _ in 0..samples / 2 {
+        let (p, q, r, s) = ConvolutionFilter::f_pair_two(&mut c, x, -x, &mut d, -x, x);
+        acc += p + q + r + s;
+    }
+    report("f_pair_two: 2 samples, 2 channels", t.elapsed().as_secs_f64(), (4 * taps * (samples / 2)) as f64, (taps * samples) as f64);
+
     // --- the shape of a K-sample pass ------------------------------------------
     let h: Vec<f32> = (0..taps).map(|i| ((i % 97) as f32 - 48.0) / 1000.0).collect();
     let r: Vec<f32> = (0..taps).map(|i| (i as f32 * 0.001) - 3.0).collect();
