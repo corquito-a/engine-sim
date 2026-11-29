@@ -418,7 +418,34 @@ Step 1 cost 10.1 % on `radial_9`, 10.2 % on `f136_v8`, 14.9 % on `merlin_v12`
 faster than the arithmetic it replaced, and 6-14 % faster than the portable
 version that came out of step 1.
 
-The audio gate has not been re-run in this environment; it compares the port
-against the staged C++ original, both built against the same maths archive, and
-the recorded 400-frame trace already passes unchanged, which is the same claim at
-a smaller scale.
+The audio gate exists now (§2 of the item 4 plan): 13 engines, three drives, 39
+renders, the port against the staged C++ original and against a recorded
+baseline of every sample. It agrees on 12 of the 13 engines and names the one it
+does not (the Kohler — the port does not light its cylinder in the trace
+harness), which is the same claim at a scale the fixtures never reached: two
+seconds of a firing engine at the application's own frame pacing, not 400
+simulation steps.
+
+## 12. The record every later step quotes
+
+`rust/tools/parity/measure_performance.sh` writes `rust/tools/parity/perf/<sha>.tsv`
+now — one row per asset with the engine seconds, the audio seconds, both loops,
+both real-time factors and samples per second, headed by the commit and the CPU.
+The first file is `perf/51300e3.tsv`, recorded at the commit step 2 starts from;
+the step-2 pull request adds `perf/<its own sha>.tsv` beside it, and the two
+differ only by the noise of a shared machine, because step 2 changes no engine
+code. Every step after this one quotes both files rather than a remembered
+number.
+
+What the numbers look like (`51300e3`, one run each, this Xeon under the loads of
+the day — the absolute real-time factors are lower than §10's alternating
+best-of-three, which is why the TSV names its CPU and its commit):
+
+| asset | port loop | orig loop | port RTF | samples/s |
+| --- | --- | --- | --- | --- |
+| `main.mr` | 2 323 ms | 2 817 ms | 0.86 | 37 971 |
+| `atg-video-2/09_radial_9` | 3 069 ms | 4 420 ms | 0.65 | 28 819 |
+| `atg-video-2/08_ferrari_f136_v8` | 3 360 ms | 4 098 ms | 0.60 | 26 324 |
+
+21 assets, 2 s of audio each; the port renders 0.77× real time to the original's
+0.65× on this run, and every asset clears the 0.25× floor.

@@ -66,6 +66,8 @@ usage: engine-sim-cli <script.mr> [options]
   --shift <s>        select the gear after <s> seconds       (default 0)
   --clutch <0..1>    clutch pressure                        (default 1)
   --starter <s>      hold the starter for <s> seconds   (default 1)
+  --lift <s>         release the throttle to zero after <s> seconds, for
+                     the overrun path                 (default: never)
   --no-starter       do not spin the starter at all
   --no-ignition      leave the ignition disabled (the engine will not fire)
   --search <dir>     add an import search path          (default: ../../es/, ../es/, es/)
@@ -106,6 +108,8 @@ struct Options {
     shift_seconds: f64,
     clutch: f64,
     starter_seconds: f64,
+    /// Engine time after which the throttle drops to zero, or `None` to never.
+    lift_seconds: Option<f64>,
     ignition: bool,
     search: Vec<String>,
     quiet: bool,
@@ -126,6 +130,7 @@ impl Default for Options {
             shift_seconds: 0.0,
             clutch: 1.0,
             starter_seconds: 1.0,
+            lift_seconds: None,
             ignition: true,
             search: vec![
                 "../../es/".to_string(),
@@ -181,6 +186,7 @@ impl Options {
                 }
                 "--clutch" => options.clutch = number(&value()?, "--clutch")?,
                 "--shift" => options.shift_seconds = number(&value()?, "--shift")?,
+                "--lift" => options.lift_seconds = Some(number(&value()?, "--lift")?),
                 "--starter" => options.starter_seconds = number(&value()?, "--starter")?,
                 "--no-starter" => options.starter_seconds = 0.0,
                 "--no-ignition" => options.ignition = false,
@@ -435,6 +441,18 @@ fn simulate(simulator: &mut Simulator, options: &Options) -> Run {
     while run.audio.len() < target_samples {
         if frame >= max_frames {
             break;
+        }
+
+        // `--lift <s>`: the overrun path. The throttle is held where the command
+        // line put it until that engine time, then released to zero, so the
+        // engine coasts back through every coefficient region in reverse, under
+        // closed-throttle load. Both channels the setup set are released, for the
+        // same reason both were set.
+        if let Some(lift) = options.lift_seconds {
+            if run.engine_time >= lift {
+                simulator.engine.set_speed_control(0.0);
+                simulator.engine.set_throttle(1.0);
+            }
         }
 
         if starting && run.engine_time >= options.starter_seconds {
