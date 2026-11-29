@@ -12,7 +12,7 @@ sections further down are the specification each step has to meet.
 | step | what | state | evidence |
 |---|---|---|---|
 | 1 | portable maths: one library, both sides | in review | `e591928`; gates green except the displacement line (open decision, below) |
-| 1b | memoise the constant powers (step 1's own bill) | not started | next in the queue |
+| 1b | get step 1's 10 % back | not started | memoising measured and rejected; a faster `pow` is the remaining candidate |
 | 2 | the measuring stick: audio parity + performance record | not started | — |
 | 3 | bounds checks and the linearised shift register | not started | — |
 | 4 | SIMD across output samples | not started | — |
@@ -207,27 +207,45 @@ Option 1 is the one that matches item 4's premise — a number that changes with
 the build machine cannot be part of a reproducible engine — but it edits the
 original's arithmetic, so it is a decision rather than a cleanup.
 
-## 1b. Memoise the constant powers
+## 1b. Get step 1's 10 % back
 
 Step 1 made the arithmetic portable and cost 10-15 % doing it
-(`toolchain-performance.md` §10). Most of that is `pow`: musl's is 50.9 ns against
-glibc's 18.8, and the gas dynamics call it in the inner loop — inside the eight
-sub-steps, per chamber, per step.
+(`toolchain-performance.md` §10). The obvious way to take it back is to stop
+asking the same question twice — so I measured how often the question repeats,
+before writing any code.
 
-Most of those calls are the same expression on a value that does not change:
-`(2 / (hcr + 1))` raised to a fixed exponent, where `hcr` is the mixture's ratio
-of specific heats. Hoisted into the gas object once per state, the call
-disappears.
+**Memoising does not work.** Instrumented run, `pow` arguments recorded by value:
 
-Why exact: memoising a pure function of a fixed input returns the same double. It
-is a change of *when*, not of *what* — provided the hoisted value is recomputed
-whenever `hcr` changes, which the gate will say loudly if it is not.
+| engine | `pow` calls (0.2 s of audio) | distinct arguments | repeats |
+|---|---|---|---|
+| `09_radial_9` | 461 895 | 460 963 | 0.2 % |
+| `11_merlin_v12` | 565 810 | 565 538 | 0.05 % |
+| `01_honda_trx520` | 389 237 | 305 802 | 21 % |
 
-Expected: most of the 10-15 % back, which would leave step 1 costing low single
-digits instead of double.
+The arguments are pressure ratios, turbulence ratios and temperatures: they move
+every step, and they move by a little. A cache keyed on the argument would be a
+lookup that misses, and a per-engine table has nothing to hold — different engines
+do not need different values, the *same* engine needs different values every time.
 
-Accept: the contract; the audio manifest unchanged; the four-asset timing table
-moving back toward its pre-step-1 column, recorded in §10.
+What different engines would need, had it worked, is a table keyed on the
+argument, not on the engine: several chambers, several fuels, no shared state.
+That mechanism is sound; the repetition is missing.
+
+**What is left.** `pow` is 2.7x slower in musl than glibc (50.9 ns against
+18.8 ns), and about half of a render's maths time is `pow`. Two honest options:
+
+1. **A faster portable `pow`.** Ours, in `engine-sim-maths`, tuned for the domain
+   the engine uses (positive bases, moderate exponents). It would be a new
+   function, not a rearranged old one, so the audio would move again — one more
+   re-record — and its accuracy would have to be measured against musl's ULP for
+   ULP over the whole domain before it were allowed in. Cost: a real piece of
+   numerical work. Gain: most of the 10 %.
+2. **Leave it.** 10 % of render time, against a recording that means the same
+   thing on every machine. Steps 3-6 are each worth more than 10 % and none of
+   them re-opens the arithmetic.
+
+Not decided. Option 2 is the sensible default; option 1 is the only route back
+that does not break exactness.
 
 ## 2. The measuring stick: audio parity + performance record
 

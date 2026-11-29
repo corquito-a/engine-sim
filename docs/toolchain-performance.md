@@ -314,3 +314,19 @@ a fixed exponent, where `hcr` is the gas mixture's ratio of specific heats. Hois
 those into the gas object once per state and the calls disappear without changing
 a bit, because memoising a pure function of a fixed input returns the same
 double — that is an optimisation of *when* it is computed, not of *what*.
+
+### Why caching was the obvious answer and the wrong one
+
+Before writing a cache, count the repeats. Instrumented `pow`, counting distinct
+(base, exponent) pairs by value, over 0.2 s of audio:
+
+| engine | calls | distinct | repeats |
+|---|---|---|---|
+| `09_radial_9` | 461 895 | 460 963 | 0.2 % |
+| `11_merlin_v12` | 565 810 | 565 538 | 0.05 % |
+| `01_honda_trx520` | 389 237 | 305 802 | 21 % |
+
+At 2.3 M calls per second of audio, `pow` is where the 10 % lives — and the
+arguments are pressure and temperature ratios that change on every call. There is
+nothing to memoise. The measured repeat rate is the whole argument, and it cost
+one instrumented run to get it.
