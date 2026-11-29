@@ -3,7 +3,7 @@
 Six steps. Every one of them owes the same three things, and the order below is
 the order they can be paid in without any step having to be redone.
 
-Last verified: 2026-11-29 at `8dfa0b4`
+Last verified: 2026-11-29 at `fbc3ef2`
 
 **This file is the tracker.** It is the only place the state of item 4 lives — no
 issue tracker, no spreadsheet, no memory. The table below is the summary; the
@@ -14,7 +14,7 @@ sections further down are the specification each step has to meet.
 | 1 | portable maths: one library, both sides | done | `e591928`; all script-parity gates green, displacement line resolved (below) |
 | 1b | get step 1's 10 % back | in review | `pow` ported from ARM optimized-routines: 2.8x, bit-identical to the C; gate and unit tests in place |
 | 2 | the measuring stick: audio parity + performance record | in review | `8dfa0b4`: 39 renders, 39 baseline hashes, the perf TSV pair; one gap found (§2.3) |
-| 3 | bounds checks and the linearised shift register | not started | — |
+| 3 | bounds checks and the linearised shift register | in review | `fbc3ef2`: `f_pair_two` −17 % per tap at 5 636 taps, 39/39 renders unchanged; frame-level change inside the noise (§3.3) |
 | 4 | SIMD across output samples | not started | — |
 | 5 | threads across channels | not started | — |
 | 6 | SIMD across chambers | not started | — |
@@ -483,25 +483,95 @@ port ~0.76× real time against the original's ~0.64×, slowest asset 0.59×.
 
 ## 3. Bounds checks and the linearised shift register
 
-Cheapest of the four kernels. Bookkeeping only: no arithmetic is reordered.
+**State:** `in review` (`fbc3ef2`). Cheapest of the four kernels; bookkeeping
+only, no arithmetic reordered.
 
-Do: give the convolution a doubled sample buffer so reads are contiguous rather
-than wrapping, and replace the bounds-checked indexing in the inner loop with
-iterator/`zip` forms over fixed-size chunks.
+### 3.1 What changed
 
-Why exact: the same products are added in the same order; only how the next
-address is computed changes.
+The convolution kept its history in a ring of `sample_count` and walked it with a
+split loop: taps before the wrap read `register[offset + i]`, taps after it read
+`register[i - (count - offset)]`. Every read was bounds-checked, the split was a
+branch in the middle of the hot loop, and the offset update was a `%`.
 
-Expected: 5–15 % on the filter loop, and the loads that step 4 wants.
+The register is now stored **twice**, back to back. A sample is written at
+`offset` and again at `offset + count`, so the `count` samples the next output
+needs are one contiguous run, `register[offset..offset + count]`, and:
 
-Measured today (`pair_bench`, 5 636 taps, 1.21 ns/tap):
+- every tap loop is `response.iter().zip(window)` — two slices whose lengths the
+  bounds checker can see agree, so there is no check inside the loop;
+- there is no second loop and no branch at the wrap;
+- the offset update is `offset - 1`, wrapped by a comparison rather than a `%`;
+- `f_two`'s `offset == 0` fallback disappears: `y` used to have to go to
+  `count - 1`, which a ring can only express as "just before zero".
 
-| variant | ns/tap | G mac/s |
-|---|---|---|
-| `f` (current) | 1.21 | 0.83 |
-| 4 independent chains | 1.21 | 3.31 |
+Cost: 4 bytes a tap, so 80 KB per filter at the 10 000-tap clip the engine
+imposes, and the register's footprint doubles (two copies are live at once).
 
-Accept: contract above; audio manifest byte-identical.
+### 3.2 Why no output bit can move
+
+Every tap `i` still contributes `h[i] * x[s-i]`, and each accumulator still adds
+its terms ascending, starting where it started before: `f`'s single chain is
+`taps()`; `f_two`'s and `f_pair_two`'s second-sample chains still take `h[0] * y`
+first and then walk one tap behind (`response[1..].iter().zip(window)` stops
+exactly one tap early); `f_pair`'s two chains still accumulate independently and
+each still runs to its own end. Nothing is reassociated, nothing is widened,
+nothing is fused into an FMA.
+
+The `paired_*` unit tests assert bit equality against the single-sample path for
+every wrap phase of every length 2..=40 and over the 5 636-tap response
+`assets/main.mr` installs, down to `-0.0`. And at the top: `run_audio_parity.sh`
+on this commit, all 39 renders —
+
+```
+PASS: every render matches the reference, row for row
+PASS: 39 renders match the baseline, every sample
+```
+
+### 3.3 Measured
+
+`pair_bench`, best of 6-8 runs of each build, builds alternating, this Xeon:
+
+| taps | variant | before | after | change |
+|---|---|---|---|---|
+| 5 636 | `f` (one chain) | 0.710 | 0.700 | −1.4 % |
+| 5 636 | `f_two` | 1.600 | 0.860 | −46 % |
+| 5 636 | `f_pair` | 1.390 | 0.840 | −40 % |
+| 5 636 | `f_pair_two` (the stereo path) | 0.870 | 0.720 | −17 % |
+| 10 000 | `f_two` | 1.670 | 0.870 | −48 % |
+| 10 000 | `f_pair` | 1.490 | 0.710 | −52 % |
+| 10 000 | `f_pair_two` | 0.870 | 0.780 | −10 % |
+
+`f`'s own chain does not move, which is the expected reading: it is one
+dependent add per tap, so the register access was never what it was waiting for.
+The interleaved variants are the ones that were paying for the checks and the
+split, and at 10 000 taps `f_pair_two` was already fast enough that a tenth is
+all the bookkeeping was worth.
+
+**End to end the change is inside the noise, and that is a result too.** Two
+independent before/after pairs, each side best of three runs per asset:
+
+| | port total | original total (control) | ratio-of-ratios | mean `port_over_orig` |
+|---|---|---|---|---|
+| pair 1 | −9.3 % | −6.4 % | **−3.1 %** | — |
+| pair 2 | +1.0 % | +0.5 % | **+0.5 %** | 0.8520 → 0.8574 |
+
+The original is the same binary in both runs, so the second column is the
+machine's drift during the session — six percent between two runs an hour apart.
+Read against it, the port moved by −3.1 % and then by +0.5 %: the honest summary
+is "not resolvable with this method", not "3 % faster". The filter loop says
+10-17 % on `f_pair_two`; the frame says nothing at three repeats, because the
+convolution is a fraction of it and the method's resolution is about ±5 %.
+
+That is why `measure_performance.sh` grew two things in this step: `PERF_REPEAT`
+(best of N — one run per asset swings ~10 %, wider than any change steps 3-6 is
+expected to make) and the `port_over_orig` column (the port's loop over the
+original's, measured next to each other, which cancels the drift). Steps 4-6
+quote that column, and a change that moves it by less than a few percent is not
+measured yet, whatever it does in a microbenchmark.
+
+Accept: contract above, audio manifest byte-identical — met
+(`paired_*` unit tests, 39/39 renders against both the reference and the
+baseline).
 
 ## 4. SIMD across output samples
 

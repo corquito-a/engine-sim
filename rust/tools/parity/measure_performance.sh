@@ -37,6 +37,12 @@ PERF_DIR="${PERF_DIR:-$HERE/perf}"
 
 SECONDS_TO_RENDER="${PERF_SECONDS:-2}"
 PERF_FLOOR="${PERF_FLOOR:-0.25}"
+# One run per asset swings about 10% on a shared machine, which is wider than any
+# change steps 3-6 are expected to make. `PERF_REPEAT` runs each asset that many
+# times and keeps the best: a minimum is the estimator that survives a noisy
+# neighbour, and it is written into the file so nobody has to guess what the
+# number means.
+PERF_REPEAT="${PERF_REPEAT:-1}"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -104,8 +110,8 @@ measure_reference() {
     echo "$loop_ms $(( total - loop_ms )) $samples"
 }
 
-printf '%-44s %10s %10s %10s %10s %8s %8s\n' \
-    "asset" "port loop" "orig loop" "port setup" "orig setup" "port RTF" "orig RTF"
+printf '%-44s %10s %10s %10s %10s %8s %8s %8s\n' \
+    "asset" "port loop" "orig loop" "port setup" "orig setup" "port RTF" "orig RTF" "port/orig"
 
 worst_asset=""
 worst_rtf=99
@@ -123,34 +129,51 @@ count=0
 cpu=$(awk -F': ' '/^model name/ { print $2; exit }' /proc/cpuinfo 2>/dev/null || echo unknown)
 
 {
-    printf '# %s\n' "measure_performance.sh: ${SECONDS_TO_RENDER}s of audio per asset, alternate order, one run each"
+    printf '# %s\n' "measure_performance.sh: ${SECONDS_TO_RENDER}s of audio per asset, best of ${PERF_REPEAT} run(s) each"
     printf '# %s\n' "recorded $(date -u +%Y-%m-%dT%H:%M:%SZ) at $PERF_TAG on $cpu"
     printf 'asset\tengine_s\taudio_s\tport_loop_s\torig_loop_s\tport_rtf\torig_rtf\tport_samples_per_s\torig_samples_per_s\n'
 } > "$PERF_FILE"
 
 for script in "${scripts[@]}"; do
-    read -r port_ms port_setup_ms port_samples <<< "$(measure_port "$script")"
-    read -r reference_ms reference_setup_ms reference_samples <<< "$(measure_reference "$script" "$WORK/bench.ir")"
+    port_ms=0
+    reference_ms=0
+    port_setup_ms=0
+    reference_setup_ms=0
+    port_samples=0
+    reference_samples=0
 
-    if [ "${port_ms:-0}" -eq 0 ]; then port_ms=1; fi
-    if [ "${reference_ms:-0}" -eq 0 ]; then reference_ms=1; fi
+    for (( repeat = 0; repeat < PERF_REPEAT; repeat++ )); do
+        read -r run_ms run_setup run_samples <<< "$(measure_port "$script")"
+        if [ "${run_ms:-0}" -eq 0 ]; then run_ms=1; fi
+        if [ "$port_ms" -eq 0 ] || [ "$run_ms" -lt "$port_ms" ]; then
+            port_ms="$run_ms"; port_setup_ms="$run_setup"; port_samples="$run_samples"
+        fi
+
+        read -r run_ms run_setup run_samples <<< "$(measure_reference "$script" "$WORK/bench.ir")"
+        if [ "${run_ms:-0}" -eq 0 ]; then run_ms=1; fi
+        if [ "$reference_ms" -eq 0 ] || [ "$run_ms" -lt "$reference_ms" ]; then
+            reference_ms="$run_ms"; reference_setup_ms="$run_setup"; reference_samples="$run_samples"
+        fi
+    done
 
     port_rtf=$(awk -v s="$SECONDS_TO_RENDER" -v ms="$port_ms" 'BEGIN { printf "%.2f", s * 1000.0 / ms }')
     reference_rtf=$(awk -v s="$SECONDS_TO_RENDER" -v ms="$reference_ms" 'BEGIN { printf "%.2f", s * 1000.0 / ms }')
 
-    printf '%-44s %9sms %9sms %9sms %9sms %8s %8s\n' \
+    printf '%-44s %9sms %9sms %9sms %9sms %8s %8s %8s\n' \
         "$(basename "$script")" "$port_ms" "$reference_ms" \
-        "$port_setup_ms" "$reference_setup_ms" "$port_rtf" "$reference_rtf"
+        "$port_setup_ms" "$reference_setup_ms" "$port_rtf" "$reference_rtf" \
+        "$(awk -v p="$port_ms" -v r="$reference_ms" 'BEGIN { printf "%.3f", p / r }')"
 
     awk -v asset="$(basename "$script")" -v engine="$SECONDS_TO_RENDER" \
         -v pms="$port_ms" -v rms="$reference_ms" \
         -v ps="$port_samples" -v rs="$reference_samples" 'BEGIN {
-            printf "%s\t%s\t%.3f\t%.6f\t%.6f\t%.3f\t%.3f\t%.0f\t%.0f\n",
+            printf "%s\t%s\t%.3f\t%.6f\t%.6f\t%.3f\t%.3f\t%.0f\t%.0f\t%.4f\n",
                 asset, engine, ps / 44100.0, pms / 1000.0, rms / 1000.0,
                 (ps > 0) ? engine * 1000.0 / pms : 0.0,
                 (rs > 0) ? engine * 1000.0 / rms : 0.0,
                 (pms > 0) ? ps * 1000.0 / pms : 0.0,
-                (rms > 0) ? rs * 1000.0 / rms : 0.0
+                (rms > 0) ? rs * 1000.0 / rms : 0.0,
+                (rms > 0) ? pms / rms : 0.0
         }' >> "$PERF_FILE"
 
     total_port=$((total_port + port_ms))
