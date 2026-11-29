@@ -217,7 +217,16 @@ the arithmetic: `E,exhaust0_impulse_response` renders with `\` on Windows and `/
 on Linux, because it is a path and that is what each filesystem calls the
 separator. The fixture is recorded on Linux.
 
-Decision, the same shape as the CRLF one: **compare through a normaliser**. The
+Under that was a real portability bug, also hidden until now: every dumped path
+goes through `paths::display`, which makes it repository-relative by stripping the
+working directory -- and on Windows `std::fs::canonicalize` returns an
+extended-length path (`\\?\D:\...`) that the working directory does not carry,
+so nothing stripped and `--resolved` printed `D:\a\engine-sim\...` into 701 rows.
+`display` now strips the verbatim prefix first, with the Windows shapes tested
+from any host.
+
+Decision on the fixtures, the same shape as the CRLF one: **compare through a
+normaliser**. The
 recorded header claims *which file* an exhaust resolved, not which character
 joined it, so `tests/support::normalise` maps `\` to `/` on both sides in every
 test that compares a live dump against a fixture. The dump itself still prints
