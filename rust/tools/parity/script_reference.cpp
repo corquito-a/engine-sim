@@ -1630,6 +1630,14 @@ static void loadEngineAndTrace(Engine *engine, int stepCount) {
         options.throttle = std::atof(throttle);
     }
 
+    if (const char *frame = std::getenv("PARITY_FRAME_SECONDS")) {
+        options.frame_seconds = std::atof(frame);
+    }
+
+    if (const char *lift = std::getenv("PARITY_LIFT_SECONDS")) {
+        options.lift_seconds = std::atof(lift);
+    }
+
     if (const char *starter = std::getenv("PARITY_STARTER_SECONDS")) {
         options.starter_seconds = std::atof(starter);
     }

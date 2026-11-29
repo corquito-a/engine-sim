@@ -75,6 +75,14 @@ jobs:
           set -o pipefail
           cargo test --release --all-targets --locked 2>&1 | tee tests.log
 
+      - name: Audio parity and the performance record
+        env:
+          WORK: ${{ runner.temp }}/parity
+        run: |
+          set -o pipefail
+          bash tools/parity/run_audio_parity.sh 2>&1 | tee audio-parity.log
+          bash tools/parity/measure_performance.sh 2>&1 | tee performance.log
+
       - name: Report failure in the pull request
         if: failure() && github.event_name == 'pull_request'
         continue-on-error: true
@@ -163,7 +171,7 @@ jobs:
           {
             echo "### \`parity gates (ubuntu)\` failed"
             echo ""
-            for log in plan script-parity dsp-parity core-parity; do
+            for log in plan script-parity audio-parity performance dsp-parity core-parity; do
               if [ -f "rust/$log.log" ]; then
                 echo "<details><summary>$log.log</summary>"
                 echo ""

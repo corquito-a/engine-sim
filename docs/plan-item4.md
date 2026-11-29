@@ -13,7 +13,7 @@ sections further down are the specification each step has to meet.
 |---|---|---|---|
 | 1 | portable maths: one library, both sides | done | `e591928`; all script-parity gates green, displacement line resolved (below) |
 | 1b | get step 1's 10 % back | in review | `pow` ported from ARM optimized-routines: 2.8x, bit-identical to the C; gate and unit tests in place |
-| 2 | the measuring stick: audio parity + performance record | not started | — |
+| 2 | the measuring stick: audio parity + performance record | in review | `run_audio_parity.sh` + `audio_baseline.txt` (39 renders); the perf TSV; a gap it found (§2.3) |
 | 3 | bounds checks and the linearised shift register | not started | — |
 | 4 | SIMD across output samples | not started | — |
 | 5 | threads across channels | not started | — |
@@ -67,7 +67,8 @@ Gates that must be green at the end of each step, on both platforms:
 - `tools/parity/run_script_parity.sh` — 13 gates, 0 FAIL
 - `tools/parity/run_dsp_parity.sh`, `tools/parity/run_core_parity.sh`
 - `cargo test --release --locked --all-targets` — 192 tests, 0 fail
-- `tools/parity/run_audio_parity.sh` (arrives in step 2)
+- `tools/parity/run_audio_parity.sh` — 39 renders, 0 FAIL, and the baseline
+  unchanged unless the pull request says why
 
 ## The audio sweep matrix
 
@@ -90,7 +91,7 @@ the assets already used by the gates and the timing table:
 | `atg-video-2/09_radial_9.mr` | radial-9 |
 | `atg-video-2/11_merlin_v12.mr` | V12 |
 
-Two modes per engine, because they stress different things:
+Three modes per engine, because they stress different things:
 
 - **pull** — `--throttle 1 --seconds 2` from starter release. Rpm traverses the
   whole range, so every filter coefficient region and every part of the impulse
@@ -105,13 +106,14 @@ Two modes per engine, because they stress different things:
   it, and a filter bug that only shows up under negative load would sit there
   unnoticed.
 
-The decay needs a throttle schedule, which the CLI does not have: add
-`--lift <s>` (throttle to zero after `s` seconds) to `engine-sim-cli`, and the
-same schedule to `script_reference --run`, so both sides are asked the same
-question. This is issue 2's work, not a kernel's.
+The decay needs a throttle schedule, which neither side had: `--lift <s>` in
+`engine-sim-cli`, and `PARITY_LIFT_SECONDS` in the two trace harnesses, release
+the throttle to zero after `s` seconds of engine time. Same expression, same
+seconds on both sides, so the release lands on the same frame.
 
-39 renders per run. Both the WAV bytes and a per-second sample hash are recorded,
-so a failure points at a second of audio rather than at a file.
+39 renders per run, 130 runs of each side (the ladder is eight renders per
+engine). The samples are compared as i16, hashed whole and per second, so a
+failure points at a second of audio rather than at a file.
 
 ## 1. Portable maths: one library, both sides, one set of recorded bits
 
@@ -337,26 +339,139 @@ that it is unaffected -- but "expected" is not "measured", and it is the next ru
 
 **Blocks steps 3–6.** Without it "the same audio" is a claim, not a check.
 
-Do:
+State: `rust/tools/parity/run_audio_parity.sh` and `audio_baseline.txt` (39
+renders recorded and checked), `audio_hash.py` and `audio_baseline.py` behind
+them, `--lift` on both harnesses, and `measure_performance.sh` writing a TSV per
+commit. What the gate found while being built is in §2.3.
 
-- extend `tools/parity/script_reference.cpp --run` to emit the synthesizer's
-  samples (`A,<frame>,<index>,<i16>`), which it currently renders but discards
-  outside `--bench`;
-- add `tools/parity/run_audio_parity.sh` — the matrix above, both modes, compared
-  three ways: port vs reference (exact i16), port vs the committed manifest
-  (`tools/parity/audio_baseline.txt`, one sha256 per engine/mode), and per-second
-  sample hashes so a failure names the second;
-- add `--record` to regenerate the manifest, and make it refuse to run without an
-  explicit `--reason "…"` so a baseline can never be refreshed casually;
-- extend `tools/parity/measure_performance.sh` to emit a machine-readable table
-  (engine, audio seconds, loop seconds, real-time factor, samples/s) and store the
-  run under `tools/parity/perf/<git-sha>.tsv`.
+### 2.1 What the plan expected, and what was already there
 
-The PR template gains two blocks: **before/after**, and **audio hashes unchanged**.
+The plan said to extend `script_reference --run` to emit the synthesizer's
+samples. It already does: `traceFrames` writes one `audio<i>` row per rendered
+sample — the i16 widened to a double, so the RUN gate has been comparing audio
+since before this plan existed. The gate reuses those rows. A separate `A,…` line
+would have been a second spelling of the same bytes and one more thing to keep
+in step.
 
-Accept: the harness runs clean on the current tree; the reference and the port
-agree on all 39 renders; a deliberately perturbed build fails the gate (test the
-gate, not just the code).
+Two things did have to be added:
+
+- **`--lift <s>`.** The CLI takes it, `script_reference` and `script_trace` take
+  `PARITY_LIFT_SECONDS`. The throttle is held where the command line put it until
+  that engine time, then released to zero, and both sides evaluate the same
+  `step * frame_seconds >= lift` to decide. The application sets two channels
+  (the speed control and the plate's position), so the CLI releases both.
+- **A frame is a sixtieth of a second.** The trace harnesses advance one
+  simulation step per frame, which is what makes the fixtures exact and what the
+  RUN and DRIVEN gates rely on — but at that pacing 2 s of engine time renders
+  44 101 samples where the application renders 88 207, and `renderAudio` works on
+  four-sample blocks instead of the ~735 it sees at playback. `PARITY_FRAME_SECONDS`
+  sets the frame on both sides (default: unchanged), and the audio gate runs at
+  the application's own 1/60 s. The step 4 kernels vectorise across *output
+  samples*; a gate that never gives them a block would not be measuring them.
+
+The ladder's eight speeds are the script's own: `dyno_min_speed` and
+`dyno_max_speed` read out of the engine header, eight points between them.
+
+### 2.2 The gate
+
+| | |
+|---|---|
+| renders | 13 engines × {pull, decay, 8-point ladder} = **39** |
+| runs | 130 per side (the ladder is eight renders per engine) |
+| samples | 5 056 230 per side, over the matrix (13 × 8 s of engine time) |
+| cost | 16 min 15 s to record (includes the oracle's build); 13 min to check |
+
+Each render is compared three ways:
+
+1. **port against the reference**, line for line — the whole trace, not only its
+   audio. A change that moves the sound usually moves what led to it, and the
+   first differing line says more than a hash.
+2. **the port's samples against `audio_baseline.txt`**, one sha256 per render.
+   This is the promise: the comparison that survives both sides changing
+   together, and the one a step 3–6 change has to keep passing.
+3. **per-second sha256s** (44 100-sample windows), so a failure names the second
+   of audio that moved instead of saying that a two-second render differs.
+
+The baseline is only rewritten by `--record`, and `--record` refuses to run
+without `--reason "…"`; the reason and the commit are written into the file's
+header. A refresh therefore arrives as a diff with a sentence attached to it.
+
+Three of the thirteen never fire inside the pull's two seconds — the Merlin and
+the radial-9 are heavier than the starter, the Kohler turns over without
+catching — so on those three `pull` and `decay` record the *same* stream, and it
+is the ladder, where the dynamometer pins the speed and the ignition brings the
+cylinder in, that exercises them. The baseline shows it: identical sha256 for the
+two modes on those three, different on the other ten.
+
+### 2.3 The gap the gate found
+
+The reference and the port disagree on one of the thirteen engines,
+`atg-video-1/02_kohler_ch750`, in all three drives — and the shape of it says
+where to look:
+
+| run | first differing row | pacing |
+|---|---|---|
+| Kohler, pull, 2 s | frame 53 (`intake_pressure`) | 1/60 s frames |
+| Kohler, pull, 2 s | frame 30 074 (`runner_pressure`) | one step per frame |
+| Kohler, pull, 2 s, `PARITY_IGNITION=0` | **none: identical** | both |
+| Kohler, pull, 2 s, starter never released, ignition on | differs | 1/60 s frames |
+| the other twelve engines, all three drives | none: identical | both |
+
+The mechanism is visible in the trace: on the Kohler the **reference lights
+cylinder 0 at frame 15** and the engine runs up to 2 349 rpm, while the port's
+`chamber_lit` stays zero for the whole two seconds and it reaches 1 419 rpm — the
+port is motoring an engine the original is running. In the application's own path
+the port does fire it (`engine-sim-cli … --throttle 1 --seconds 2` reaches
+4 605 rpm), which is the shape of a bug in how the harness's single channel —
+`setSpeedControl` alone, exactly what `traceFrames` drives — reaches the throttle
+on this engine's linkage. That is the follow-up's first question.
+
+Ignition off and the two sides are identical for two seconds; ignition on and
+they part company within about a second of the first cylinder firing, at either
+frame pacing. So the difference is in combustion — the one path the existing
+gates only ever entered for half a second of cranking, and never with a firing
+engine at the application's pacing. It is older than this gate and is **not**
+fixed here: the gate lists the engine in `KNOWN_PARITY_GAPS`, still renders it,
+still hashes it and still fails if its samples move, and fails the other way
+too — if the engine starts matching the reference, the gate fails and says to
+take the entry out. A follow-up step settles which side is right.
+
+### 2.4 The gate was tested against a build that is wrong
+
+A gate nobody has seen fail is a guess. The synthesizer was perturbed by one
+least-significant bit on **one sample**, 60 000 samples into the stream (~1.36 s),
+and the gate was run on one engine:
+
+```
+   atg-video-1_06_subaru_ej25 pull (pull): 45 rows differ, the first:
+FAIL: atg-video-1_06_subaru_ej25 differs from the reference in 2 of 3 drives
+FAIL: atg-video-1_06_subaru_ej25 pull: audio differs in second 1 (samples 44100..88199)
+FAIL: atg-video-1_06_subaru_ej25 decay: audio differs in second 1 (samples 44100..88199)
+```
+
+Both halves fire — the row-for-row comparison against the reference, and the
+baseline comparison — and the second half names the second of audio, not just the
+file. Reverted, the same run is clean again. An earlier accident made the same
+point by chance: a stale oracle that had linked the platform's `sin` instead of
+the archive differed from the port in the last bits of `crank_v_theta` at frame 0,
+and the gate caught that too, which is why it now refuses a `script_reference` it
+can prove is not linked against `engine-sim-maths`.
+
+### 2.5 The performance record
+
+`measure_performance.sh` now writes `tools/parity/perf/<git-sha>.tsv` — one row
+per asset, with engine seconds, audio seconds, both loops, both real-time
+factors and samples per second — plus a header naming the CPU and the commit
+(`-dirty` appended if the tree was dirty when it ran). That file is the "before"
+of every later step: the numbers are quoted from it, and each step's PR quotes
+the row before and the row after.
+
+Step 2 records two of them, and they are the same measurement: `perf/51300e3.tsv`
+(the master this step starts from) and the file named for this step's own commit.
+They agree within the noise of a shared machine because step 2 changes no engine
+code — which is itself the claim a measuring stick has to make before anyone
+trusts it to measure. The before file: 21 assets, 2 s of audio each, port
+0.77× real time against the original's 0.65×, slowest asset 0.60×.
 
 ## 3. Bounds checks and the linearised shift register
 

@@ -12,10 +12,17 @@
 //!     script_trace <root.mr> [search-path...]
 //!
 //! `PARITY_STEPS` sets the frame count (400, the fixture's), and
-//! `PARITY_THROTTLE`, `PARITY_STARTER_SECONDS`, `PARITY_IGNITION`,
-//! `PARITY_DYNO_RPM`, `PARITY_CLUTCH` and `PARITY_GEAR` drive the run the way the
-//! reference harness's `TraceOptions` does -- by default the starter is held and nothing else is touched, which is
-//! what every gate compares.
+//! `PARITY_THROTTLE`, `PARITY_LIFT_SECONDS`, `PARITY_STARTER_SECONDS`,
+//! `PARITY_IGNITION`, `PARITY_DYNO_RPM`, `PARITY_CLUTCH` and `PARITY_GEAR` drive
+//! the run the way the reference harness's `TraceOptions` does -- by default the
+//! starter is held and nothing else is touched, which is what every gate compares.
+//!
+//! `PARITY_FRAME_SECONDS` is the one that changes what a frame *is*. Left unset,
+//! a frame asks `startFrame` for a tenth of a timestep and gets exactly one
+//! simulation step, which is what makes the fixtures exact. Set to `1/60`, a
+//! frame is a sixtieth of a second of simulation -- the application's own frame
+//! -- and the synthesizer renders the ~735-sample blocks it renders at playback.
+//! `run_audio_parity.sh` is the caller that sets it.
 
 use engine_sim_script::build;
 use engine_sim_script::engine_dump;
@@ -55,6 +62,8 @@ fn main() {
     let drive = trace::Drive {
         throttle: number("PARITY_THROTTLE"),
         starter_seconds: number("PARITY_STARTER_SECONDS"),
+        lift_seconds: number("PARITY_LIFT_SECONDS"),
+        frame_seconds: number("PARITY_FRAME_SECONDS"),
         ignition: number("PARITY_IGNITION").map(|value| value != 0.0),
         dyno_rpm: number("PARITY_DYNO_RPM"),
         clutch: number("PARITY_CLUTCH"),

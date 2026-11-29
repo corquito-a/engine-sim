@@ -25,6 +25,15 @@ pub struct Drive {
     /// way the application applies its keys (`position = 1 - speed_control^gamma`).
     pub throttle: Option<f64>,
 
+    /// Engine time each frame advances, or `None` for the trace fixture's one
+    /// simulation step per frame. The audio gate sets a 60th of a second, the
+    /// application's own frame, so the synthesizer renders a real sample stream.
+    pub frame_seconds: Option<f64>,
+
+    /// Engine time after which the throttle is released to zero, for the overrun
+    /// path: held open to the limiter, then shut and left to coast back to idle.
+    pub lift_seconds: Option<f64>,
+
     /// Engine time after which the starter is released. Without it the starter's
     /// velocity constraint holds the crankshaft at the starter's speed forever.
     pub starter_seconds: Option<f64>,
@@ -63,7 +72,8 @@ impl Drive {
             // drive: the engine's linkage turns it into a plate position
             // (`1 - control^gamma`), so a control of one is wide open. The
             // reference harness does exactly this much.
-            sim.engine.set_speed_control(throttle);
+            let lifted = matches!(self.lift_seconds, Some(lift) if time >= lift);
+            sim.engine.set_speed_control(if lifted { 0.0 } else { throttle });
         }
 
         if let Some(seconds) = self.starter_seconds {
@@ -96,6 +106,13 @@ pub fn frames_driven(sim: &mut Simulator, steps: usize, drive: &Drive) -> String
     let mut out = String::new();
     let timestep = sim.get_timestep();
 
+    // The clock the drive schedule is on, and the `dt` each frame asks for: the
+    // timestep, except that a frame asks for a tenth of one, which `start_frame`
+    // turns into exactly one simulation step. `frame_seconds` sets both to a
+    // whole frame of simulation, the way the application advances.
+    let drive_seconds = drive.frame_seconds.unwrap_or(timestep);
+    let frame_seconds = drive.frame_seconds.unwrap_or(timestep * 0.1);
+
     drive.engage(sim);
 
     for step in 0..steps {
@@ -103,11 +120,11 @@ pub fn frames_driven(sim: &mut Simulator, steps: usize, drive: &Drive) -> String
             sim.engine.ignition.enabled = ignition;
         }
 
-        drive.apply(sim, step as f64 * timestep);
+        drive.apply(sim, step as f64 * drive_seconds);
 
         // `startFrame` with a sub-half-timestep `dt` yields exactly one
         // simulation step per frame, matching the reference harness.
-        sim.start_frame(timestep * 0.1);
+        sim.start_frame(frame_seconds);
         while sim.simulate_step() {}
         sim.end_frame();
 

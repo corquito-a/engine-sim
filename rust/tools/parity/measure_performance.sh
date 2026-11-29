@@ -21,12 +21,19 @@
 # This is a measurement, not a benchmark: it fails only below `PERF_FLOOR` (a
 # three-or-more-times regression), because a shared machine's wall clock is not
 # something a gate should be strict about.
+#
+# The table it prints is also written as a TSV, one row per asset, under
+# `tools/parity/perf/<git-sha>.tsv` (`PERF_TAG` overrides the name, `PERF_DIR`
+# the directory). That is the record every later step quotes: the before numbers
+# are the file recorded at the commit before the change, the after numbers the
+# file recorded at the commit after it, and the plan carries both.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUST_DIR="$(cd "$HERE/../.." && pwd)"
 REPO_ROOT="$(cd "$RUST_DIR/.." && pwd)"
 WORK="${WORK:-/tmp/engine-sim-performance}"
+PERF_DIR="${PERF_DIR:-$HERE/perf}"
 
 SECONDS_TO_RENDER="${PERF_SECONDS:-2}"
 PERF_FLOOR="${PERF_FLOOR:-0.25}"
@@ -49,7 +56,16 @@ IR_DUMP="$RUST_DIR/target/release/examples/ir_dump"
 WORK="$WORK" bash "$HERE/build_script_reference.sh" > /dev/null
 REFERENCE="$WORK/script_reference"
 
-mkdir -p "$WORK"
+mkdir -p "$WORK" "$PERF_DIR"
+
+if [ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]; then
+    PERF_SUFFIX="-dirty"
+else
+    PERF_SUFFIX=""
+fi
+
+PERF_TAG="${PERF_TAG:-$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)$PERF_SUFFIX}"
+PERF_FILE="$PERF_DIR/$PERF_TAG.tsv"
 
 now_ms() { date +%s%N; }
 
@@ -66,8 +82,10 @@ measure_port() {
     end=$(now_ms)
     total=$(( (end - start) / 1000000 ))
     loop_ms=$(echo "$output" | awk -F, '/^timing,/ { printf "%d", $4 * 1000 }')
+    samples=$(echo "$output" | awk -F, '/^timing,/ { printf "%d", $3 }')
     if [ -z "$loop_ms" ]; then loop_ms=0; fi
-    echo "$loop_ms $(( total - loop_ms ))"
+    if [ -z "$samples" ]; then samples=0; fi
+    echo "$loop_ms $(( total - loop_ms )) $samples"
 }
 
 # `bench,<frames>,<samples>,<wall seconds>`: the same numbers, from the original.
@@ -80,8 +98,10 @@ measure_reference() {
     end=$(now_ms)
     total=$(( (end - start) / 1000000 ))
     loop_ms=$(echo "$output" | awk -F, '/^bench,/ { printf "%d", $4 * 1000 }')
+    samples=$(echo "$output" | awk -F, '/^bench,/ { printf "%d", $3 }')
     if [ -z "$loop_ms" ]; then loop_ms=0; fi
-    echo "$loop_ms $(( total - loop_ms ))"
+    if [ -z "$samples" ]; then samples=0; fi
+    echo "$loop_ms $(( total - loop_ms )) $samples"
 }
 
 printf '%-44s %10s %10s %10s %10s %8s %8s\n' \
@@ -98,9 +118,19 @@ total_port=0
 total_reference=0
 count=0
 
+# The machine is part of the measurement: a Xeon at 2.60 GHz and a laptop are not
+# comparable, so the model is written into the file rather than remembered.
+cpu=$(awk -F': ' '/^model name/ { print $2; exit }' /proc/cpuinfo 2>/dev/null || echo unknown)
+
+{
+    printf '# %s\n' "measure_performance.sh: ${SECONDS_TO_RENDER}s of audio per asset, alternate order, one run each"
+    printf '# %s\n' "recorded $(date -u +%Y-%m-%dT%H:%M:%SZ) at $PERF_TAG on $cpu"
+    printf 'asset\tengine_s\taudio_s\tport_loop_s\torig_loop_s\tport_rtf\torig_rtf\tport_samples_per_s\torig_samples_per_s\n'
+} > "$PERF_FILE"
+
 for script in "${scripts[@]}"; do
-    read -r port_ms port_setup_ms <<< "$(measure_port "$script")"
-    read -r reference_ms reference_setup_ms <<< "$(measure_reference "$script" "$WORK/bench.ir")"
+    read -r port_ms port_setup_ms port_samples <<< "$(measure_port "$script")"
+    read -r reference_ms reference_setup_ms reference_samples <<< "$(measure_reference "$script" "$WORK/bench.ir")"
 
     if [ "${port_ms:-0}" -eq 0 ]; then port_ms=1; fi
     if [ "${reference_ms:-0}" -eq 0 ]; then reference_ms=1; fi
@@ -111,6 +141,17 @@ for script in "${scripts[@]}"; do
     printf '%-44s %9sms %9sms %9sms %9sms %8s %8s\n' \
         "$(basename "$script")" "$port_ms" "$reference_ms" \
         "$port_setup_ms" "$reference_setup_ms" "$port_rtf" "$reference_rtf"
+
+    awk -v asset="$(basename "$script")" -v engine="$SECONDS_TO_RENDER" \
+        -v pms="$port_ms" -v rms="$reference_ms" \
+        -v ps="$port_samples" -v rs="$reference_samples" 'BEGIN {
+            printf "%s\t%s\t%.3f\t%.6f\t%.6f\t%.3f\t%.3f\t%.0f\t%.0f\n",
+                asset, engine, ps / 44100.0, pms / 1000.0, rms / 1000.0,
+                (ps > 0) ? engine * 1000.0 / pms : 0.0,
+                (rs > 0) ? engine * 1000.0 / rms : 0.0,
+                (pms > 0) ? ps * 1000.0 / pms : 0.0,
+                (rms > 0) ? rs * 1000.0 / rms : 0.0
+        }' >> "$PERF_FILE"
 
     total_port=$((total_port + port_ms))
     total_reference=$((total_reference + reference_ms))
@@ -138,3 +179,4 @@ if awk -v a="$worst_rtf" -v f="$PERF_FLOOR" 'BEGIN { exit !(a < f) }'; then
 fi
 
 echo "PASS: every asset renders at or above $PERF_FLOOR x real time"
+echo "-- recorded $PERF_FILE"

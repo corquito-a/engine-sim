@@ -212,6 +212,16 @@ static void install_impulse_response(PhysicsSimulator *simulator, Engine *engine
 struct TraceOptions {
     double throttle = -1.0;
     double starter_seconds = -1.0;
+
+    /// Engine time each frame advances, or `-1` for the trace fixture's one
+    /// simulation step per frame. The audio gate sets it to a 60th of a second,
+    /// which is what the application uses and what makes the synthesizer render
+    /// a real sample stream instead of a trickle of it.
+    double frame_seconds = -1.0;
+
+    /// Engine time after which the throttle drops to zero, for the overrun path:
+    /// held open to the limiter, then shut and left to coast. `-1` never lifts.
+    double lift_seconds = -1.0;
     double dyno_rpm = -1.0;
     int ignition = -1;
     double clutch = -1.0;
@@ -238,13 +248,25 @@ static void traceFrames(
 
     const double timestep = simulator->getTimestep();
 
+    // The clock the drive schedule is on, and the `dt` each frame is asked for.
+    // Both are the timestep by default, except that a frame is asked for a tenth
+    // of one (`startFrame` then runs exactly one step, the fixture's shape).
+    const double drive_seconds = (options.frame_seconds >= 0.0)
+        ? options.frame_seconds
+        : timestep;
+    const double frame_seconds = (options.frame_seconds >= 0.0)
+        ? options.frame_seconds
+        : timestep * 0.1;
+
     for (int step = 0; step < stepCount; ++step) {
         if (step == 0 && options.gear >= 0) {
             simulator->getTransmission()->changeGear(options.gear - 1);
         }
 
         if (options.throttle >= 0.0) {
-            engine->setSpeedControl(options.throttle);
+            const bool lifted = options.lift_seconds >= 0.0
+                && step * drive_seconds >= options.lift_seconds;
+            engine->setSpeedControl(lifted ? 0.0 : options.throttle);
         }
 
         if (options.clutch >= 0.0) {
@@ -256,7 +278,7 @@ static void traceFrames(
         }
 
         if (options.starter_seconds >= 0.0 &&
-            step * timestep >= options.starter_seconds) {
+            step * drive_seconds >= options.starter_seconds) {
             simulator->m_starterMotor.m_enabled = false;
         }
 
@@ -269,8 +291,9 @@ static void traceFrames(
 
         // `startFrame` with a sub-half-timestep `dt` yields exactly one
         // simulation step per frame (the latency heuristic then bumps a
-        // zero-step frame to one).
-        simulator->startFrame(timestep * 0.1);
+        // zero-step frame to one). With `frame_seconds` set it is a whole frame
+        // of simulation, the way the application advances.
+        simulator->startFrame(frame_seconds);
         while (simulator->simulateStep()) { /* run the frame */ }
         simulator->endFrame();
 
