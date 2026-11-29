@@ -14,7 +14,7 @@ mod support;
 use engine_sim_script::engine_dump;
 use engine_sim_script::{build, trace};
 
-use support::{build_program, repo_root};
+use support::{build_program, normalise, repo_root};
 
 #[test]
 fn the_scripts_engine_simulates_like_the_original() {
@@ -39,7 +39,9 @@ fn the_scripts_engine_simulates_like_the_original() {
     )
     .expect("the recorded trace is missing");
 
-    if actual != expected {
+    // The header this trace starts with names the exhaust's impulse response, so it
+    // is compared through `normalise`: the separator is the host's, the file is not.
+    if normalise(&actual) != normalise(&expected) {
         let actual: Vec<&str> = actual.lines().collect();
         let expected: Vec<&str> = expected.lines().collect();
 

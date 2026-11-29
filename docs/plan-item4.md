@@ -211,6 +211,19 @@ for byte, and `dump()` -- the header before the application's call -- has to mat
 the same fixture with that one line zeroed. Nothing else may differ, so the next
 person cannot accidentally make the gate agree by moving a second line.
 
+**The next line Windows found.** Fixing this let the Windows job get past the
+displacement line for the first time, and it immediately failed on the line after
+the arithmetic: `E,exhaust0_impulse_response` renders with `\` on Windows and `/`
+on Linux, because it is a path and that is what each filesystem calls the
+separator. The fixture is recorded on Linux.
+
+Decision, the same shape as the CRLF one: **compare through a normaliser**. The
+recorded header claims *which file* an exhaust resolved, not which character
+joined it, so `tests/support::normalise` maps `\` to `/` on both sides in every
+test that compares a live dump against a fixture. The dump itself still prints
+what the host says, so it stays a faithful echo of the original; only the
+comparison is made portable.
+
 Not explained, and recorded as such: the `775 cc` one CI run reported for this
 line. It came from an older revision of the recorded fixture and cannot arise
 now that both sides compute, but no cause was found for it.

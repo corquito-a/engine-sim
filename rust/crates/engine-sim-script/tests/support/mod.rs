@@ -36,3 +36,13 @@ pub fn build_program(script: &Path) -> Program {
 
     Program::new(arena.build_graph())
 }
+
+/// A recorded fixture compared against a live run, with the one thing that legitimately
+/// differs between hosts normalised away: a *path* inside a dumped record renders with
+/// `\` on Windows and `/` elsewhere, because that is what each filesystem calls the
+/// separator. The fixtures are recorded on Linux and the claim they make is which file
+/// was resolved, not which character joined it. The same rule `corpus_tests` applies to
+/// unit paths.
+pub fn normalise(text: &str) -> String {
+    text.replace('\\', "/")
+}

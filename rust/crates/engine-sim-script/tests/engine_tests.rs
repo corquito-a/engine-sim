@@ -15,7 +15,7 @@ use engine_sim_script::{build, engine_dump};
 
 use std::path::Path;
 
-use support::{build_program, parity_dir, repo_root};
+use support::{build_program, normalise, parity_dir, repo_root};
 
 #[test]
 fn the_engine_main_mr_configures_matches_the_recorded_header() {
@@ -39,7 +39,9 @@ fn the_engine_main_mr_configures_matches_the_recorded_header() {
         .map(|line| format!("{}\n", line))
         .collect();
 
-    assert_eq!(actual, expected, "the engine header differs");
+    // One line in the header is a *path* -- the impulse response an exhaust
+    // names -- so it is compared through `normalise`; see `support`.
+    assert_eq!(normalise(&actual), normalise(&expected), "the engine header differs");
 
     // The parts of it that are easy to lose track of.
     let lines: Vec<&str> = actual.lines().collect();
@@ -61,8 +63,11 @@ fn the_engine_main_mr_configures_matches_the_recorded_header() {
         .map(|line| format!("{}\n", line))
         .collect();
     assert_eq!(
-        before_the_call,
-        expected.replace("E,displacement,3f6420ea68d6a5a5", "E,displacement,0000000000000000"),
+        normalise(&before_the_call),
+        normalise(&expected.replace(
+            "E,displacement,3f6420ea68d6a5a5",
+            "E,displacement,0000000000000000"
+        )),
         "only the displacement line should depend on calculateDisplacement"
     );
 
