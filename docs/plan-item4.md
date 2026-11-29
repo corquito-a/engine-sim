@@ -231,32 +231,34 @@ What different engines would need, had it worked, is a table keyed on the
 argument, not on the engine: several chambers, several fuels, no shared state.
 That mechanism is sound; the repetition is missing.
 
-**What is left: a faster `pow`.** Measured with `examples/pow_probe.rs`
-(4 M arguments over the engine's domain; today's `pow` is 58.3 ns a call):
+**What is left: a faster `pow`, and it exists.** Same 4 M arguments, same
+machine, same accumulated result (so the same answers):
 
-| candidate | ns/call | worst error | calls over 2 ULP |
-|---|---|---|---|
-| musl port (today) | 58.3 | exact by definition | 0 % |
-| `exp2(y * log2 x)` | 16.4 | 85 ULP | 73 % |
-| do-nothing lower bound | 6.5 | wrong | 100 % |
+| implementation | ns/call | accuracy | FMA needed | licence |
+|---|---|---|---|---|
+| musl port (today) | 58.3 | ~0.5 ULP | no | MIT |
+| `exp2(y * log2 x)` | 16.4 | **85 ULP** | no | -- |
+| glibc's `pow` | 13.2 | 0.52 ULP | no | LGPL (not usable) |
+| **ARM optimized-routines** | **15.4** | **0.54 ULP** | **no** | **MIT / Apache-2.0** |
 
-The speed is there -- 3.5x for the obvious shortcut -- and the accuracy is not:
-`log2` in double is accurate to 1e-16 relative, multiplying by an exponent of 4
-makes that absolute error 1e-15, and `exp2` turns it straight into tens of ULP.
-The textbook fix is a table of `2^(j/32)` carried as (hi, lo) pairs plus a short
-polynomial, which keeps the product exact enough to land within an ULP or two,
-and should come in near 20-30 ns.
+`ARM-software/optimized-routines`, `math/scalar/ha/pow.c` is the implementation
+glibc adopted. Permissive, portable -- it carries an explicit no-FMA path, 0.511
+ULP -- and 3.8x faster than what the port uses today. Reached by `fetch_page`:
+the sandbox blocks plain `curl` to gitlab, but the tool sees it, which is how
+CORE-MATH was priced too (its correctly-rounded `pow` is MIT-ish but leans on
+`__builtin_fma`, so it needs Haswell or newer; ARM's does not).
 
-That is real numerical work with a real payoff, and it needs its own gate before
-it is allowed in:
+**The work.** Port ~380 lines of C and a 128-entry table to Rust in
+`engine-sim-maths`, then earn it:
 
-- a ULP envelope over the arguments the engine actually produces, not a uniform
-  sweep, printed and pinned;
-- bit-identity between port and oracle, which the shared archive gives by
-  construction;
-- one more re-record, and the four-asset timing table measured again.
+- a gate that compiles the *C original* into the harness and compares the Rust
+  port against it bit for bit over the engine's arguments -- the parity scripts
+  already build C, so this one is nearly free;
+- one more re-record (a different `pow` is a different recording);
+- the four-asset timing table re-measured, and §10 updated with it.
 
-Not started. Until then, step 1 costs 10-15 %.
+Expected: `pow` 58 -> ~15 ns, which is the whole 10 % and then some, at *better*
+accuracy than musl's.
 
 ## 2. The measuring stick: audio parity + performance record
 

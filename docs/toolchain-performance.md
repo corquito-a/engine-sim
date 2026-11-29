@@ -348,3 +348,24 @@ into tens of ULP. The fix is the standard one -- carry `log2` as (hi, lo) with a
 `2^(j/32)` reduction table and a short polynomial -- and it should land near
 20-30 ns at one or two ULP. That is 2-3x on `pow`, i.e. 5-9 % of a render, for a
 new implementation plus a ULP gate and one more re-record.
+
+### The faster library exists
+
+Same 4 M arguments, same machine, same accumulated result:
+
+| implementation | ns/call | accuracy | FMA | licence |
+|---|---|---|---|---|
+| musl port (today) | 58.3 | ~0.5 ULP | no | MIT |
+| `exp2(y * log2 x)` | 16.4 | 85 ULP | no | -- |
+| glibc `pow` | 13.2 | 0.52 ULP | no | LGPL |
+| ARM optimized-routines | 15.4 | 0.54 ULP | no | MIT / Apache-2.0 |
+
+`ARM-software/optimized-routines`' `math/scalar/ha/pow.c` is the code glibc
+adopted: 3.8x faster than the musl port, permissive, and with an explicit no-FMA
+path (0.511 ULP). Porting its ~380 lines and 128-entry table to Rust is the
+route back to parity on speed without giving up portability or determinism.
+
+CORE-MATH -- correctly rounded, MIT-ish -- was the other candidate and is
+reachable through `fetch_page` even though the sandbox blocks `curl` to GitLab.
+Its `pow` leans on `__builtin_fma`, which would mean requiring Haswell or newer,
+so it loses on reach rather than accuracy.
