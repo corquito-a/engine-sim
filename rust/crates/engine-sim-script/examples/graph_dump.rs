@@ -161,7 +161,17 @@ fn main() {
             std::process::exit(1);
         }
 
-        for line in engine_sim_script::engine_dump::dump(&mut program) {
+        // The header's displacement fields are what `Engine::calculateDisplacement`
+        // filled in, so the engine has to have been through it -- which is what
+        // building a simulator does, and what `script_reference --engine` does
+        // before printing the same lines. Leaving it at zero is not "not yet
+        // simulated": it is a wrong number that only agreed with the oracle while
+        // the oracle's own geometry scan happened to fail.
+        let displacement = engine_sim_script::build::simulator(&mut program)
+            .map(|simulator| simulator.engine.displacement)
+            .unwrap_or(0.0);
+
+        for line in engine_sim_script::engine_dump::dump_with_displacement(&mut program, displacement) {
             println!("{}", line);
         }
 

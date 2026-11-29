@@ -11,6 +11,7 @@ use crate::scs::{
 };
 use crate::units;
 use crate::utilities::clamp;
+use engine_sim_maths::Maths;
 
 // ------------------------------------------------------------ dynamometer
 
@@ -608,6 +609,6 @@ impl Throttle for Governor {
         self.current_throttle += self.velocity * dt;
         self.current_throttle = clamp(self.current_throttle, 0.0, 1.0);
 
-        Some(1.0 - (1.0 - self.current_throttle).powf(self.gamma))
+        Some(1.0 - Maths::powf(1.0 - self.current_throttle, self.gamma))
     }
 }

@@ -12,6 +12,10 @@ use engine_sim_script::resolved::resolved_rows;
 
 use std::path::{Path, PathBuf};
 
+mod support;
+
+use support::normalise;
+
 fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
@@ -69,7 +73,9 @@ fn check(entry: &str, fixture: &str) {
         .iter()
         .zip(reference.iter())
         .enumerate()
-        .filter(|(_, (left, right))| left != right)
+        // Every row starts with the unit's path, so the separator is compared
+        // through `normalise` -- the fixtures are recorded on Linux.
+        .filter(|(_, (left, right))| normalise(left) != normalise(right))
         .map(|(index, (left, right))| (index, left, right))
         .collect();
 

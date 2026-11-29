@@ -15,6 +15,7 @@ use crate::parts::{CylinderBank, CylinderHead, ExhaustSystem, Intake};
 use crate::scs::{ForceGenerator, RigidBody, SystemState};
 use crate::units;
 use crate::utilities::clamp01;
+use engine_sim_maths::Maths;
 
 /// `CombustionChamber::FlameEvent`
 #[derive(Clone, Copy, Debug, Default)]
@@ -604,8 +605,8 @@ impl CombustionChamber {
 
         let f_0 = constants::ROOT_2 * constants::E * (f_brk - f_coul);
         let f_1 = v / v_st;
-        let f_2 = (-f_1 * f_1).exp() * f_1;
-        let f_3 = f_coul * (v / v_coul).tanh();
+        let f_2 = Maths::exp(-f_1 * f_1) * f_1;
+        let f_3 = f_coul * Maths::tanh(v / v_coul);
         let f_4 = self.friction_model.viscous_friction_coefficient * v;
 
         f_0 * f_2 + f_3 + f_4

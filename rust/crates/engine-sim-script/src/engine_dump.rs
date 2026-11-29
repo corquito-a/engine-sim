@@ -3,9 +3,10 @@
 //!
 //! This is the first half of M4. The values are the engine's *parameters* --
 //! names, counts, curves and part geometry -- not its behaviour: nothing has been
-//! simulated when the header is produced, which is why the displacement fields
-//! are zero (`Engine::calculateDisplacement` is the application's call, after the
-//! script). The behaviour gate is the `RUN` trace, and it needs the port's own
+//! simulated when the header is produced. The displacement fields are the one
+//! exception: `Engine::calculateDisplacement` is the application's call after the
+//! script, so the caller passes the result in -- `dump` reports zero, and
+//! `dump_with_displacement` is what the gates use. The behaviour gate is the `RUN` trace, and it needs the port's own
 //! engine to step.
 //!
 //! One order is the original's, not the script's: `buildEngine` iterates the

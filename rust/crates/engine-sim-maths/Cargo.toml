@@ -1,0 +1,15 @@
+[package]
+name = "engine-sim-maths"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+# `rlib` for the port. `staticlib` so the C++ oracle can be linked against the
+# very same object code -- see the module docs in `src/lib.rs`.
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+libm = { path = "../../vendor/libm-0.2.11" }

@@ -18,6 +18,7 @@
 //! port.
 
 use crate::constants;
+use engine_sim_maths::Maths;
 
 // ---------------------------------------------------------------------------
 // ring_buffer.h
@@ -268,15 +269,15 @@ macro_rules! butterworth_filter {
             /// every coefficient by ~1 ulp and the resulting noise floor by
             /// enough to change audio samples.
             pub fn set_cutoff_frequency(&mut self, f_c: $real, sample_rate: $real) {
-                let f: $real = (constants::PI as $real * f_c / sample_rate).tan();
+                let f: $real = Maths::tan((constants::PI as $real * f_c / sample_rate));
                 let f_2: $real = f * f;
                 let f_3: $real = f_2 * f;
                 let f_4: $real = f_2 * f_2;
 
                 let m: $real =
-                    (-2.0 as $wide * (5.0 as $wide * constants::PI as $wide / 8.0).cos()) as $real;
+                    (-2.0 as $wide * Maths::cos((5.0 as $wide * constants::PI as $wide / 8.0))) as $real;
                 let n: $real =
-                    (-2.0 as $wide * (7.0 as $wide * constants::PI as $wide / 8.0).cos()) as $real;
+                    (-2.0 as $wide * Maths::cos((7.0 as $wide * constants::PI as $wide / 8.0))) as $real;
 
                 let m_n_sum: $real = m + n;
                 // `m * n` is a float multiply in the reference; only the `2.0 +`
@@ -968,8 +969,8 @@ mod tests {
 
         for i in 0..44100 {
             let t = i as f32 / 44100.0;
-            let slow = (2.0 * std::f32::consts::PI * 50.0 * t).sin();
-            let fast = (2.0 * std::f32::consts::PI * 10000.0 * t).sin();
+            let slow = Maths::sin((2.0 * std::f32::consts::PI * 50.0 * t));
+            let fast = Maths::sin((2.0 * std::f32::consts::PI * 10000.0 * t));
             low_sum += low.fast_f(slow).abs();
             high_sum += high.fast_f(fast).abs();
         }
@@ -991,7 +992,7 @@ mod tests {
         let mut diverged = false;
         for i in 0..44100 {
             let t = i as f32 / 44100.0;
-            let y = filter.fast_f((2.0 * std::f32::consts::PI * 50.0 * t).sin());
+            let y = filter.fast_f(Maths::sin((2.0 * std::f32::consts::PI * 50.0 * t)));
             if !y.is_finite() {
                 diverged = true;
                 break;

@@ -12,6 +12,7 @@ path = "src/lib.rs"
 # Deliberately dependency-free: the core is pure scalar math and must stay
 # buildable offline and verifiable bit-for-bit against the C++ original.
 [dependencies]
+engine-sim-maths = { path = "../engine-sim-maths" }
 
 [[example]]
 name = "gas_trace"

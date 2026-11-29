@@ -23,6 +23,7 @@ use crate::scs::{
     LinkConstraint, RigidBody, RigidBodySystem, RotationFrictionConstraint,
 };
 use crate::units;
+use engine_sim_maths::Maths;
 
 /// `Simulator::DynoTorqueSamples`
 pub const DYNO_TORQUE_SAMPLES: usize = 512;
@@ -241,8 +242,8 @@ impl Simulator {
                 )
             };
 
-            let dx = (bank.angle() + constants::PI / 2.0).cos();
-            let dy = (bank.angle() + constants::PI / 2.0).sin();
+            let dx = Maths::cos(bank.angle() + constants::PI / 2.0);
+            let dy = Maths::sin(bank.angle() + constants::PI / 2.0);
 
 
             let mut little_end = LinkConstraint::default();
@@ -418,9 +419,9 @@ impl Simulator {
         let e_y = s * bank.dy() + bank.y();
 
         let theta = if (e_y - p_y) > 0.0 {
-            ((e_x - p_x) / rod.length).acos()
+            Maths::acos((e_x - p_x) / rod.length)
         } else {
-            2.0 * constants::PI - ((e_x - p_x) / rod.length).acos()
+            2.0 * constants::PI - Maths::acos((e_x - p_x) / rod.length)
         };
 
         let rod_body = rod.body.get();

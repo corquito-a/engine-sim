@@ -5,16 +5,17 @@
 //! on `assets/main.mr` -- the only script that builds an engine. `run_graph`'s
 //! ENGINE gate compares the two binaries; this is the same comparison without a
 //! C++ build behind it, and it pins the two properties the header is easy to get
-//! wrong: a script that builds no engine prints nothing, and the displacement
-//! fields are zero until the application calls `calculateDisplacement`.
+//! wrong: a script that builds no engine prints nothing, and exactly one line --
+//! the displacement -- depends on the application having called
+//! `calculateDisplacement` before the header was taken.
 
 mod support;
 
-use engine_sim_script::engine_dump;
+use engine_sim_script::{build, engine_dump};
 
 use std::path::Path;
 
-use support::{build_program, parity_dir, repo_root};
+use support::{build_program, normalise, parity_dir, repo_root};
 
 #[test]
 fn the_engine_main_mr_configures_matches_the_recorded_header() {
@@ -27,23 +28,50 @@ fn the_engine_main_mr_configures_matches_the_recorded_header() {
     )
     .expect("the recorded engine header is missing");
 
-    let actual: String = engine_dump::dump(&mut program)
+    // The recorded header is the one the *application* sees: `--engine` calls
+    // `calculateDisplacement` before dumping, because `EngineSimApplication` does
+    // once the objects exist. Building the simulator is what computes it on this
+    // side.
+    let mut simulator = build::simulator(&mut program).expect("the engine builds");
+
+    let actual: String = engine_dump::dump_with_displacement(&mut program, simulator.engine.displacement)
         .iter()
         .map(|line| format!("{}\n", line))
         .collect();
 
-    assert_eq!(actual, expected, "the engine header differs");
+    // One line in the header is a *path* -- the impulse response an exhaust
+    // names -- so it is compared through `normalise`; see `support`.
+    assert_eq!(normalise(&actual), normalise(&expected), "the engine header differs");
 
-    // The parts of it that are easy to lose track of.
-    let lines: Vec<&str> = actual.lines().collect();
+    // The parts of it that are easy to lose track of. These read the normalised
+    // text, because one of them is a path (see `support::normalise`).
+    let normalised = normalise(&actual);
+    let lines: Vec<&str> = normalised.lines().collect();
     assert!(lines.contains(&"E,name,Subaru EJ25"));
     assert!(lines.contains(&"E,cylinder_count,4"));
     assert!(lines.contains(&"E,crankshaft_count,1"));
 
-    // `calculateDisplacement` is the application's call, so the script's engine
-    // reports no displacement yet -- and neither do its pistons.
-    assert!(lines.contains(&"E,displacement,0000000000000000"));
+    // 2 457 cc, as an IEEE-754 bit pattern: 99.5 mm bore, 79 mm stroke, four
+    // cylinders, which is what the sweep in `calculateDisplacement` has to find.
+    assert!(lines.contains(&"E,displacement,3f6420ea68d6a5a5"));
+
+    // Pistons, unlike the engine, have not been stepped yet, so theirs is still
+    // zero -- and asking for the header without the application's call gives the
+    // same dump with that one line zeroed. Nothing else may differ.
     assert!(lines.contains(&"E,cyl0_piston_displacement,0000000000000000"));
+
+    let before_the_call: String = engine_dump::dump(&mut program)
+        .iter()
+        .map(|line| format!("{}\n", line))
+        .collect();
+    assert_eq!(
+        normalise(&before_the_call),
+        normalise(&expected.replace(
+            "E,displacement,3f6420ea68d6a5a5",
+            "E,displacement,0000000000000000"
+        )),
+        "only the displacement line should depend on calculateDisplacement"
+    );
 
     // The audio the exhaust runs on: the file the script's library node named,
     // resolved against that node's own unit (`es/sound-library/`), at the volume

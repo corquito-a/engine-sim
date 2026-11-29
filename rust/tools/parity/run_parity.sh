@@ -23,6 +23,8 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+source "$HERE/oracle_maths.sh"
 REPO_ROOT="$(cd "$HERE/../../.." && pwd)"
 WORK="${PARITY_WORK:-/tmp/engine-sim-parity}"
 KEEP=0
@@ -48,12 +50,15 @@ sed -i -E 's/const Mix &mix = \{\}/const Mix \&mix/g; s/const Mix &mix = Mix\(\)
     "$WORK/ref/include/gas_system.h"
 
 echo "==> building C++ reference (original sources)"
-g++ -std=c++17 -O2 -Wl,--allow-multiple-definition \
+gxx -std=c++17 -O2 -Wl,--allow-multiple-definition \
     -I "$WORK/ref/include" \
     "$HERE/gas_reference.cpp" \
     "$WORK/ref/src/gas_system.cpp" \
     "$WORK/ref/src/utilities.cpp" \
+    $(oracle_maths_libs "$REPO_ROOT/rust") \
     -o "$WORK/gas_reference"
+
+oracle_maths_check "$WORK/gas_reference"
 
 echo "==> building Rust trace"
 ( cd "$REPO_ROOT/rust" && cargo build --release --quiet --example gas_trace )

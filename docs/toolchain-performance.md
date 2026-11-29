@@ -107,7 +107,14 @@ last percent on Linux.
      That changes every output bit on Linux too, so the oracle comparison has to
      move with it. Only worth it if a replay or an audio file has to be
      bit-identical across operating systems.
-  Decide which one is required before writing either CI job.
+  **Decided: per-platform parity.** Each platform is verified against the original
+  built for that platform; the Linux and Windows artifacts may differ from each
+  other by the last few bits, and that is documented rather than fought. The
+  consequence for CI, which is deliberately not hidden: the Windows job proves
+  the port *builds* and passes its own tests where the original lives, while the
+  bit-exact oracle comparison runs only on Linux. A Windows *parity* gate (Rust on
+  Windows against the oracle on Windows, with the same CRT) is the next step if
+  Windows releases ever need the word "exact" attached to them.
 
 ## 5. Exactness: what each of these does to the output
 
@@ -171,9 +178,9 @@ Still missing, and what each unblocks:
 
 This feeds Phase 1 (`docs/next-steps.md` §1) and adds five requirements:
 
-1. **Pin the toolchain in the repository.** There is no `rust-toolchain.toml`
-   today, so a developer and CI can silently disagree about the compiler — and
-   §2 shows the compiler changes which LTO mode is better.
+1. **Pin the toolchain in the repository.** Done: `rust/rust-toolchain.toml`
+   pins 1.100.0. Without it a developer and CI can silently disagree about the
+   compiler — and §2 shows the compiler changes which LTO mode is better.
 2. **Build the same way everywhere.** The release profile is the thing being
    benchmarked; no job should override it with extra `RUSTFLAGS` beyond a target.
 3. **Never ship `target-cpu=native`.** Artifacts must run where they are sent.
@@ -186,3 +193,232 @@ This feeds Phase 1 (`docs/next-steps.md` §1) and adds five requirements:
    that can verify Windows at all (§4). If PGO is adopted, the job needs
    `llvm-tools` for the pinned compiler and must replay the corpus exactly, or the
    profile is not reproducible and the numbers are not comparable.
+
+## 8. Maths libraries, and what determinism would cost
+
+The question that prompted this: is there a library that is both faster and gives
+the same numbers on every platform?
+
+**The performance half is already answered, and the answer is no.** Counting the
+libm calls the engine actually makes — an `LD_PRELOAD` shim that increments a
+counter and returns a cheap value, on the pinned build, one second of audio each:
+
+| asset | `sin`/`cos`/`tan`/`exp`/`log`/`pow` calls per second of audio |
+|---|---|
+| radial_9 | 18 442 |
+| merlin_v12 | 13 549 |
+| ferrari_f136_v8 | 9 733 |
+| main.mr | 5 446 |
+
+At a generous 60 ns per call — glibc's `sin` is nearer 20 ns — the busiest asset
+spends about **1.1 ms of 970 ms, or 0.1%**, inside the maths library. A library
+ten times slower than glibc would cost under 1%. There is nothing here for a
+vectorising library to win: the time is in the multiply–add chains (gas dynamics,
+convolution), and the transcendentals are per-frame parameters, not per-sample
+work. That also explains why the `target-cpu=native` builds moved nothing (§1).
+
+**The determinism half is real, cheap, and a different decision.** The bits differ
+across platforms because each platform supplies its own implementation, and even
+versions of the same implementation disagree (CI found Ubuntu 24.04 and Debian 12
+rounding `tanf` a ulp apart). Options:
+
+| option | same bits everywhere? | speed here | note |
+|---|---|---|---|
+| system libm (today) | no — not even across glibc versions | baseline | what the reference uses too |
+| **`libm` crate** (musl's implementations in Rust) | **yes** — pure source, no ISA dispatch | −0.1 to −0.5% | archived into `compiler-builtins`; still published |
+| SLEEF / SVML / LLVM vector library | no — the answer depends on which SIMD path the CPU takes | would be faster *if* the calls were hot | they are not |
+| own polynomials | yes, if written without FMA sniffing | roughly `libm`'s cost | more code to gate |
+
+The structural catch: changing only the *port* breaks parity with the original.
+Determinism needs both sides on the same algorithms — and since the `libm` crate
+is a port of musl's **C** sources, the C++ oracle can call those same sources
+directly. Both sides would then produce identical bits on Linux, Windows, and any
+future machine, which is a stronger promise than the per-platform one in §4 and
+would make the two CI failures of `next-steps.md` §1.7 impossible rather than
+worked around.
+
+It is not free, but at 0.1–0.5% it is affordable, and it is the only option on
+this list that turns "exact" into something a Windows build can also claim.
+Whichever way it goes, pin the implementation and its flags: with a last-bit
+contract, the library is part of the contract.
+
+## 9. What a maths library costs in audio, not just in time
+
+§8 priced the time: 5 446–18 442 calls per second of audio, ~0.1 % of a render. The
+other half of the question is what the samples do when the library changes, so it
+was measured directly, before committing to the swap.
+
+Method: an `LD_PRELOAD` shim that returns `sin`, `cos`, `tan`, `exp`, `log`, `pow`
+and friends one ULP further from zero than the real function — a bound rather than
+a model, since two real implementations differ by an ULP or two and in both
+directions. One second of wide-open pull per engine, 44 508 samples:
+
+| engine | first sample that differs | samples differing | max │Δ│ (LSB) | SNR |
+|---|---|---|---|---|
+| `01_honda_trx520` single | 34 ms | 40 517 | 65 535 | 2.6 dB |
+| `04_hayabusa` inline-4 | 12 ms | 34 862 | 13 772 | 17.4 dB |
+| `08_ferrari_f136_v8` | 16 ms | 404 | 1 | 71.1 dB |
+| `11_merlin_v12` | 123 ms | 11 486 | 589 | 7.9 dB |
+
+The single's reported rpm moves 4093 → 4119 for the same input.
+
+That spread is the point. A 1e-16 relative change is not an audible difference in
+the arithmetic sense — it is enough to move a combustion event by one sub-step,
+after which the engine's phasing amplifies it. One asset keeps all but 404 samples
+within a single LSB; another is a different performance after 34 ms.
+
+So: adopting one portable maths library is a **re-record**, and the acceptance
+test for it is structural (the same algorithm, bit-identical per call, on both
+sides) rather than perceptual. The consolation is that the same chaos makes the
+audio gate extremely sharp: a one-ULP change is caught in the first 12–123 ms, so
+no later optimisation can slip a changed bit past it, whatever the render length.
+
+## 10. What the portable maths actually cost: 10-15 %, not 0.1 %
+
+§8 estimated the price of one maths library from the number of calls per second
+of audio and a 60 ns ceiling. That estimate was wrong by two orders of magnitude,
+and the measurement that replaced it is the point of this section.
+
+Four assets, one second of audio, best of three, same machine, the commit before
+the swap against the commit after it:
+
+| engine | before | after | change |
+|---|---|---|---|
+| `09_radial_9` | 1.619 s | 1.783 s | +10.1 % |
+| `08_ferrari_f136_v8` | 1.305 s | 1.438 s | +10.2 % |
+| `12_ferrari_412_t2` | 1.043 s | 1.149 s | +10.1 % |
+| `11_merlin_v12` | 1.203 s | 1.382 s | +14.9 % |
+
+Per call, the difference is small; per render, the calls are not:
+
+| | glibc | `libm` (musl port) |
+|---|---|---|
+| `pow(x, 1.4)`, 20 M calls | 18.8 ns | 50.9 ns |
+
+`pow` is 2.7x slower, and the gas dynamics call it in the inner loop — inside the
+eight sub-steps, per chamber, per step — so it is millions of calls per second of
+audio, not the 5 446-18 442 that an `LD_PRELOAD` counter reported. That counter
+saw only the calls that went through the PLT; the rest were already static or
+inlined into the caller after LTO. **The count was measured; the coverage was
+assumed.** §8's arithmetic was right and its input was wrong.
+
+Two things follow.
+
+The decision to have one arithmetic on both platforms still holds — a recording
+that depends on the machine is not a recording — but it is a 10-15 % decision,
+not a 0.1 % one, and it should be priced as such in any later trade-off.
+
+And it points straight at the next piece of work. Most of those `pow` calls are
+the same expression on a value that does not change: `(2 / (hcr + 1))` raised to
+a fixed exponent, where `hcr` is the gas mixture's ratio of specific heats. Hoist
+those into the gas object once per state and the calls disappear without changing
+a bit, because memoising a pure function of a fixed input returns the same
+double — that is an optimisation of *when* it is computed, not of *what*.
+
+### Why caching was the obvious answer and the wrong one
+
+Before writing a cache, count the repeats. Instrumented `pow`, counting distinct
+(base, exponent) pairs by value, over 0.2 s of audio:
+
+| engine | calls | distinct | repeats |
+|---|---|---|---|
+| `09_radial_9` | 461 895 | 460 963 | 0.2 % |
+| `11_merlin_v12` | 565 810 | 565 538 | 0.05 % |
+| `01_honda_trx520` | 389 237 | 305 802 | 21 % |
+
+At 2.3 M calls per second of audio, `pow` is where the 10 % lives — and the
+arguments are pressure and temperature ratios that change on every call. There is
+nothing to memoise. The measured repeat rate is the whole argument, and it cost
+one instrumented run to get it.
+
+### Could a faster `pow` get it back?
+
+`examples/pow_probe.rs`, 4 M arguments over the engine's domain, same machine:
+
+| candidate | ns/call | worst error | over 2 ULP |
+|---|---|---|---|
+| musl port (today) | 58.3 | -- | -- |
+| `exp2(y * log2 x)` | 16.4 | 85 ULP | 73 % |
+| do-nothing lower bound | 6.5 | wrong | 100 % |
+
+The speed is there and the accuracy is not, for a structural reason: `log2` in
+double is accurate to ~1e-16 *relative*, and multiplying by an exponent of 4 on a
+base of 1e6 makes the absolute error in the exponent ~1e-15, which `exp2` turns
+into tens of ULP. The fix is the standard one -- carry `log2` as (hi, lo) with a
+`2^(j/32)` reduction table and a short polynomial -- and it should land near
+20-30 ns at one or two ULP. That is 2-3x on `pow`, i.e. 5-9 % of a render, for a
+new implementation plus a ULP gate and one more re-record.
+
+### The faster library exists
+
+Same 4 M arguments, same machine, same accumulated result:
+
+| implementation | ns/call | accuracy | FMA | licence |
+|---|---|---|---|---|
+| musl port (today) | 58.3 | ~0.5 ULP | no | MIT |
+| `exp2(y * log2 x)` | 16.4 | 85 ULP | no | -- |
+| glibc `pow` | 13.2 | 0.52 ULP | no | LGPL |
+| ARM optimized-routines | 15.4 | 0.54 ULP | no | MIT / Apache-2.0 |
+
+`ARM-software/optimized-routines`' `math/scalar/ha/pow.c` is the code glibc
+adopted: 3.8x faster than the musl port, permissive, and with an explicit no-FMA
+path (0.511 ULP). Porting its ~380 lines and 128-entry table to Rust is the
+route back to parity on speed without giving up portability or determinism.
+
+CORE-MATH -- correctly rounded, MIT-ish -- was the other candidate and is
+reachable through `fetch_page` even though the sandbox blocks `curl` to GitLab.
+Its `pow` leans on `__builtin_fma`, which would mean requiring Haswell or newer,
+so it loses on reach rather than accuracy.
+
+## 11. The `pow` port
+
+Step 1 traded 10-15 % for portability because the musl `pow` costs 54 ns against
+glibc's 13. The fix was not to write one: it was to port the implementation glibc
+itself adopted, from ARM software/optimized-routines (MIT/Apache, no FMA).
+
+`engine-sim-maths/src/pow.rs` is a literal port; `pow_data.rs` is generated from
+the C tables rather than transcribed. Both are checked by
+`rust/tools/parity/run_pow_parity.sh`, which compiles the vendored C with
+`-ffp-contract=off` and compares the two bit for bit:
+
+| arguments | result |
+|---|---|
+| 1 125 900 across the engine's domain, random bit patterns, zeros, infinities, NaNs, subnormals, negative bases, and bases within 1e-9 of 1 | identical |
+
+In isolation, same 4 M arguments (`examples/pow_probe.rs`):
+
+| `pow` | ns/call | ULP from musl |
+| --- | --- | --- |
+| musl (before) | 54.4 | -- |
+| ours (now) | 19.4 | 1 at worst |
+
+2.8x on the function, and a cheaper one than the C, which measures 17.4 ns: the
+difference is call overhead and the measurement's own bookkeeping, not the
+algorithm.
+
+What it did *not* do is move the engine: the 400-frame recorded trace, the engine
+and the corpus gates all pass unchanged, so the fixtures did not need re-recording
+after all.
+
+### End to end
+
+Two builds of the CLI from the same tree, the only difference being which `pow`
+the maths crate re-exports -- musl's, and the port. Same machine, 2 s of audio at
+60 fps, alternating, best of three, the frame loop's own wall time:
+
+| asset | musl | port | change |
+| --- | --- | --- | --- |
+| `09_radial_9` | 3 460 ms | 2 969 ms | **-14.2 %** |
+| `08_ferrari_f136_v8` | 3 270 ms | 3 074 ms | **-6.0 %** |
+| `11_merlin_v12` | 3 344 ms | 2 978 ms | **-10.9 %** |
+| `main` | 2 663 ms | 2 412 ms | **-9.4 %** |
+
+Step 1 cost 10.1 % on `radial_9`, 10.2 % on `f136_v8`, 14.9 % on `merlin_v12`
+(§10). It is now paid back, to within the noise of a shared machine: the port is
+faster than the arithmetic it replaced, and 6-14 % faster than the portable
+version that came out of step 1.
+
+The audio gate has not been re-run in this environment; it compares the port
+against the staged C++ original, both built against the same maths archive, and
+the recorded 400-frame trace already passes unchanged, which is the same claim at
+a smaller scale.

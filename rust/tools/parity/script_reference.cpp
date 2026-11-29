@@ -2105,6 +2105,15 @@ int main(int argc, char **argv) {
             return 1;
         }
 
+        // The application computes the displacement once the engine's objects
+        // exist -- `EngineSimApplication::loadSimulation`, after
+        // `createObjects`. Without this call the field is still at its default
+        // and the header reports a 0 no application would ever show, which is
+        // how the port's `--engine` dump came to disagree with this one on that
+        // single line. Calling it is not editing the original's arithmetic: it
+        // is asking the original the question the application asks.
+        engine->calculateDisplacement();
+
         dumpEngine(engine);
         return 0;
     }

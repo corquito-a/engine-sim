@@ -132,6 +132,10 @@ impl<'a> Scanner<'a> {
     }
 
     /// Mirrors `Scanner::countChar`.
+    ///
+    /// A `\r` is deliberately not counted: it is always part of a line break,
+    /// and the break itself is counted -- by the `\n` of a CRLF pair, or by the
+    /// carriage return alone when a file uses classic-Mac endings.
     fn advance_cols(&mut self, c: u8) {
         if c == b'\n' {
             self.line += 1;
@@ -140,7 +144,7 @@ impl<'a> Scanner<'a> {
         else if c == b'\t' {
             self.col += 4;
         }
-        else {
+        else if c != b'\r' {
             self.col += 1;
         }
     }
@@ -197,6 +201,30 @@ impl<'a> Scanner<'a> {
             // [ \t\v\n\f] { }
             if matches!(c, b' ' | b'\t' | 0x0b | b'\n' | 0x0c) {
                 self.bump();
+                continue;
+            }
+
+            // `\r`, which the original does not accept and this port does.
+            //
+            // piranha's flex rule is `[ \t\v\n\f]` -- no carriage return -- so a
+            // script saved by a Windows editor is a scanner error on its first
+            // line in the original. That is a property of how the file was
+            // written, not of the language, and Windows is a platform this port
+            // has to run on, so both are accepted here: `\r\n` is one line
+            // break, and a lone `\r` (classic Mac) is one too.
+            //
+            // This is the one place the port deliberately reads a file the
+            // original rejects. Nothing that the original accepts changes
+            // meaning, so no gate moves; see docs/next-steps.md §1.7.
+            if c == b'\r' {
+                self.bump();
+                if self.peek() == Some(b'\n') {
+                    self.bump();
+                }
+                else {
+                    self.line += 1;
+                    self.col = 1;
+                }
                 continue;
             }
 
@@ -401,5 +429,51 @@ pub fn tokenize(src: &str) -> Vec<Token> {
         if end {
             return tokens;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `(kind, text, line, column)` for every token but `End`.
+    fn shape(src: &str) -> Vec<(String, String, u32, u32)> {
+        tokenize(src)
+            .into_iter()
+            .filter(|token| token.kind != Kind::End)
+            .map(|token| (format!("{:?}", token.kind), token.text, token.line, token.col))
+            .collect()
+    }
+
+    /// The reason this exists: a Windows checkout, or a script written in a
+    /// Windows editor, has `\r\n`. The original rejects it on the first line;
+    /// the port treats it as a line break, and the tokens must not otherwise
+    /// change -- including their positions, which the error gates compare.
+    #[test]
+    fn crlf_line_endings_lex_identically_to_lf() {
+        let lf = "print 1\nb = 2\n// comment\nc = 3\n";
+        let crlf = "print 1\r\nb = 2\r\n// comment\r\nc = 3\r\n";
+
+        assert_eq!(shape(lf), shape(crlf));
+        assert!(shape(crlf).iter().any(|(_, text, line, _)| text == "c" && *line == 4));
+    }
+
+    /// Classic-Mac endings: a lone `\r` is the line break, and it counts as one.
+    #[test]
+    fn a_lone_carriage_return_is_a_line_break() {
+        let tokens = shape("a\rb\r\nc");
+        let positions: Vec<(String, u32, u32)> = tokens
+            .into_iter()
+            .map(|(_, text, line, col)| (text, line, col))
+            .collect();
+
+        assert_eq!(
+            positions,
+            vec![
+                ("a".to_string(), 1, 1),
+                ("b".to_string(), 2, 1),
+                ("c".to_string(), 3, 1),
+            ]
+        );
     }
 }

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use crate::constants;
 use crate::function::Function;
 use crate::units;
+use engine_sim_maths::Maths;
 
 /// `Fuel::Parameters`
 #[derive(Clone)]
@@ -118,14 +119,14 @@ impl Fuel {
         let b_m = units::distance(30.5, units::CM) / units::SEC;
         let b_er = -units::distance(54.9, units::CM) / units::SEC;
         let er = molecular_afr / self.molecular_afr;
-        let alpha = 2.4 - 0.271 * er.powf(3.51);
-        let beta = -0.357 + 0.14 * er.powf(2.77);
+        let alpha = 2.4 - 0.271 * Maths::powf(er, 3.51);
+        let beta = -0.357 + 0.14 * Maths::powf(er, 2.77);
 
         let s_l_0 = b_m + b_er * (er - ER_M) * (er - ER_M);
         let t_ratio = t / units::kelvin(298.0);
         let p_ratio = p / units::pressure(1.0, units::ATM);
 
-        s_l_0 * t_ratio.powf(alpha) * p_ratio.powf(beta)
+        s_l_0 * Maths::powf(t_ratio, alpha) * Maths::powf(p_ratio, beta)
     }
 }
 

@@ -94,6 +94,13 @@ fn the_main_script_resolves_its_imports() {
     // `assets/main.mr` pulls in the whole standard library, the default theme
     // and one engine.
     assert!(units.len() > 15, "expected the full import graph, got {}", units.len());
-    assert!(units.iter().any(|unit| unit.path.ends_with("es/engine_sim.mr")));
-    assert!(units.iter().any(|unit| unit.path.ends_with("themes/default.mr")));
+    // `path` is whatever `canonicalize` returned, which on Windows uses `\\`.
+    // The claim is about which unit is in the graph, not which separator the
+    // filesystem prefers.
+    let normalised: Vec<String> = units
+        .iter()
+        .map(|unit| unit.path.replace('\\', "/"))
+        .collect();
+    assert!(normalised.iter().any(|path| path.ends_with("es/engine_sim.mr")));
+    assert!(normalised.iter().any(|path| path.ends_with("themes/default.mr")));
 }

@@ -18,7 +18,7 @@
 /// (`IrParserStructure::getParentUnit()->getPath()`); the engine's own units are
 /// absolute, since the loader hands the parser resolved paths.
 pub fn resolve(unit_path: Option<&str>, filename: &str) -> String {
-    if filename.starts_with('/') {
+    if crate::seps::is_absolute(filename) {
         return filename.to_string();
     }
 
@@ -29,22 +29,18 @@ pub fn resolve(unit_path: Option<&str>, filename: &str) -> String {
 }
 
 /// `boost::filesystem::path::parent_path`, which is `""` for a bare filename.
+///
+/// Delegates to [`crate::seps::parent`] so that `\` is a separator too; the
+/// original is a Windows application and its `boost::filesystem::path` accepts
+/// either.
 fn parent(path: &str) -> String {
-    match path.rfind('/') {
-        Some(0) => "/".to_string(),
-        Some(index) => path[..index].to_string(),
-        None => String::new(),
-    }
+    crate::seps::parent(path)
 }
 
 /// `boost::filesystem::path::operator/`: one separator between the two, unless
 /// the left side already ends in one.
 fn join(directory: &str, filename: &str) -> String {
-    if directory.ends_with('/') {
-        format!("{}{}", directory, filename)
-    } else {
-        format!("{}/{}", directory, filename)
-    }
+    crate::seps::join(directory, filename)
 }
 
 /// A path as a dump prints it: relative to the deepest directory containing the
@@ -61,6 +57,22 @@ pub fn display(path: &str) -> String {
         Err(_) => return path.to_string(),
     };
 
+    display_relative_to(path, &cwd)
+}
+
+/// `std::fs::canonicalize` on Windows returns extended-length paths
+/// (`\\?\D:\...`), the working directory does not carry the prefix, so a
+/// prefix strip would never match and every dumped path would print absolutely,
+/// pinning the runner's directory into the fixture. Strip it before comparing.
+fn strip_verbatim(path: &str) -> &str {
+    path.strip_prefix(r"\\?\").unwrap_or(path)
+}
+
+/// The body of [`display`], with the working directory passed in so the Windows
+/// cases can be tested from any host.
+fn display_relative_to(path: &str, cwd: &std::path::Path) -> String {
+    let path = strip_verbatim(path);
+
     // Deepest first: the crate directory is a better base than the repository
     // when a file happens to live under both.
     for ancestor in cwd.ancestors() {
@@ -72,9 +84,12 @@ pub fn display(path: &str) -> String {
             continue;
         }
 
-        let prefix = format!("{}/", ancestor);
-        if let Some(rest) = path.strip_prefix(&prefix) {
-            return rest.to_string();
+        // `\` on Windows, `/` everywhere else: both are separators to the
+        // reference, so both are here.
+        if let Some(rest) = crate::seps::strip_prefix(path, ancestor) {
+            if !rest.is_empty() {
+                return rest;
+            }
         }
     }
 
@@ -112,6 +127,27 @@ mod tests {
         assert_eq!(parent("/es/a.mr"), "/es");
         assert_eq!(join("/es", "a.wav"), "/es/a.wav");
         assert_eq!(join("/es/", "a.wav"), "/es/a.wav");
+    }
+
+    #[test]
+    fn display_strips_a_windows_verbatim_prefix() {
+        // What `std::fs::canonicalize` returns on Windows, against a working
+        // directory that does not carry the prefix.
+        let cwd = std::path::Path::new(r"D:\a\engine-sim\engine-sim");
+        assert_eq!(
+            display_relative_to(r"\\?\D:\a\engine-sim\engine-sim\assets\main.mr", cwd),
+            r"assets\main.mr"
+        );
+        // Without the prefix it already worked.
+        assert_eq!(
+            display_relative_to(r"D:\a\engine-sim\engine-sim\assets\main.mr", cwd),
+            r"assets\main.mr"
+        );
+        // A path that is not below the working directory is left alone.
+        assert_eq!(
+            display_relative_to(r"\\?\C:\elsewhere\x.mr", cwd),
+            r"C:\elsewhere\x.mr"
+        );
     }
 
     #[test]
