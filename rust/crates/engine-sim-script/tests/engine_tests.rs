@@ -43,8 +43,10 @@ fn the_engine_main_mr_configures_matches_the_recorded_header() {
     // names -- so it is compared through `normalise`; see `support`.
     assert_eq!(normalise(&actual), normalise(&expected), "the engine header differs");
 
-    // The parts of it that are easy to lose track of.
-    let lines: Vec<&str> = actual.lines().collect();
+    // The parts of it that are easy to lose track of. These read the normalised
+    // text, because one of them is a path (see `support::normalise`).
+    let normalised = normalise(&actual);
+    let lines: Vec<&str> = normalised.lines().collect();
     assert!(lines.contains(&"E,name,Subaru EJ25"));
     assert!(lines.contains(&"E,cylinder_count,4"));
     assert!(lines.contains(&"E,crankshaft_count,1"));
