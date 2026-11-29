@@ -19,6 +19,11 @@ fn direction_name(direction: Direction) -> &'static str {
 
 /// A path as the fixture spells it: relative to the repository root.
 fn fixture_path(path: &str) -> String {
+    // `\` on Windows, `/` everywhere else; the markers below are written with
+    // `/`, and the fixtures are recorded on Linux, so the comparison is done on
+    // the normalised form. This is the only place a unit's path reaches a row.
+    let path = path.replace('\\', "/");
+
     // Spell it the way the fixture does: from the library root down.
     for marker in ["/es/", "/assets/"] {
         if let Some(index) = path.rfind(marker) {
@@ -121,5 +126,19 @@ fn append_unit(arena: &Arena, path: &str, data: &UnitData, rows: &mut Vec<String
                 path, n, node_data.name.data, a, attribute_data.name.data, port_name, direction
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixture_path;
+
+    #[test]
+    fn fixture_paths_are_spelled_from_the_library_root_on_either_separator() {
+        assert_eq!(fixture_path("/home/x/engine-sim/assets/main.mr"), "assets/main.mr");
+        assert_eq!(fixture_path(r"D:\a\engine-sim\engine-sim\assets\main.mr"), "assets/main.mr");
+        assert_eq!(fixture_path(r"D:\a\engine-sim\es\engine_sim.mr"), "es/engine_sim.mr");
+        // Something outside both roots keeps its name.
+        assert_eq!(fixture_path("/tmp/other.mr"), "tmp/other.mr");
     }
 }
