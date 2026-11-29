@@ -233,6 +233,13 @@ test that compares a live dump against a fixture. The dump itself still prints
 what the host says, so it stays a faithful echo of the original; only the
 comparison is made portable.
 
+**CI, on `7a8529d`:** `tests (ubuntu-latest)` pass, `tests (windows-latest)`
+pass -- for the first time -- and `parity gates (ubuntu)` pass. The remaining red
+job is `build`, which is the upstream project's CMake workflow inherited with the
+C++ tree: it fails at job setup in three seconds and has never run in this fork.
+It is not part of this branch's work and should be deleted or replaced rather than
+chased.
+
 Not explained, and recorded as such: the `775 cc` one CI run reported for this
 line. It came from an older revision of the recorded fixture and cannot arise
 now that both sides compute, but no cause was found for it.
