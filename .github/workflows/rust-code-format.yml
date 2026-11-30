@@ -1,25 +1,24 @@
 name: Check formatting of Rust code with rustfmt
-
-  on:
-    push:
-      branches:
-      - main
-      - release/*
-  jobs:
-    formatting:
-      name: cargo fmt
-      runs-on: ubuntu-latest
-      steps:
-        - uses: actions/checkout@v4
-        # Ensure rustfmt is installed and setup problem matcher
-        - uses: actions-rust-lang/setup-rust-toolchain@v2
-          with:
-            components: rustfmt
-        - uses: dtolnay/rust-toolchain@stable
-          with:
-            components: rustfmt
-        - name: Rustfmt Check
-          uses: actions-rust-lang/rustfmt@v1
-        - name: Rust Marker Linter
-          uses: rust-marker/marker@v0.4.3
+on:
+  push:
+    branches:
+    - main
+    - release/*
+jobs:
+  formatting:
+    name: cargo fmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Ensure rustfmt is installed and setup problem matcher
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          components: rustfmt
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Rustfmt Check
+        uses: actions-rust-lang/rustfmt@v1
+      - name: Rust Marker Linter
+        uses: rust-marker/marker@v0.4.3
                     
