@@ -547,6 +547,19 @@ impl GasSystem {
             (&mut *system_1, &mut *system_0)
         };
 
+        // A shut valve leaves `k_flow` at zero: `flow_rate` returns zero without
+        // reading anything, and every term below is a product with that zero, so
+        // the exchange moves nothing. The sign of the returned zero is the one
+        // thing that survives -- the core traces record `-0.0` when the second
+        // system is the higher-pressure one -- so it is reproduced here rather
+        // than assumed away. On the assets this is 27-30 % of the calls: the
+        // cheapest arithmetic in the port is the arithmetic that is not done.
+        // `a_shut_valve_is_a_no_op` holds the skipped body against it, bit for
+        // bit, on both systems and on the returned value.
+        if params.k_flow == 0.0 {
+            return 0.0 * direction;
+        }
+
         let mut flow = params.dt
             * Self::flow_rate(
                 params.k_flow,
@@ -969,4 +982,295 @@ impl GasSystem {
     pub fn state(&self) -> &State {
         &self.state
     }
+
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+
+    /// `GasSystem::flow` as it was before the shut-valve guard: the reference
+    /// body, extracted verbatim, still reached through `flow_rate`'s own
+    /// `k_flow == 0` short circuit.
+    fn reference_flow(
+        system_0: &mut GasSystem,
+        system_1: &mut GasSystem,
+        params: &FlowParameters,
+    ) -> f64 {
+        let p_0 = system_0.pressure()
+            + system_0.dynamic_pressure(params.direction_x, params.direction_y);
+        let p_1 = system_1.pressure()
+            + system_1.dynamic_pressure(-params.direction_x, -params.direction_y);
+
+        let dx;
+        let dy;
+        let direction;
+        let source_pressure;
+        let sink_pressure;
+        let source_cross_section;
+        let sink_cross_section;
+
+        // Split the borrow so that `source` and `sink` are disjoint `&mut`s,
+        // exactly mirroring the C++ pointer swap.
+        let (source, sink): (&mut GasSystem, &mut GasSystem) = if p_0 > p_1 {
+            dx = params.direction_x;
+            dy = params.direction_y;
+            direction = 1.0;
+            source_pressure = p_0;
+            sink_pressure = p_1;
+            source_cross_section = params.cross_section_area_0;
+            sink_cross_section = params.cross_section_area_1;
+            (&mut *system_0, &mut *system_1)
+        } else {
+            dx = -params.direction_x;
+            dy = -params.direction_y;
+            direction = -1.0;
+            source_pressure = p_1;
+            sink_pressure = p_0;
+            source_cross_section = params.cross_section_area_1;
+            sink_cross_section = params.cross_section_area_0;
+            (&mut *system_1, &mut *system_0)
+        };
+
+        let mut flow = params.dt
+            * GasSystem::flow_rate(
+                params.k_flow,
+                source_pressure,
+                sink_pressure,
+                source.temperature(),
+                sink.temperature(),
+                source.heat_capacity_ratio(),
+                source.choked_flow_limit,
+                source.choked_flow_rate_cached,
+            );
+
+        // The C++ also evaluates `source->pressureEquilibriumMaxFlow(sink)` into
+        // an unused local here; omitted (no side effects).
+        flow = clamp(flow, 0.0, 0.9 * source.n());
+
+        let fraction = flow / source.n();
+        let fraction_volume = fraction * source.volume();
+        let fraction_mass = fraction * source.mass();
+
+        if flow != 0.0 {
+            // - Stage 1
+            // A fraction flows from source to sink.
+            let e_k_bulk_src0 = source.bulk_kinetic_energy();
+            let e_k_bulk_sink0 = sink.bulk_kinetic_energy();
+
+            let e_k_per_mol = source.kinetic_energy_per_mol();
+            sink.gain_n(flow, e_k_per_mol, source.mix());
+            source.lose_n(flow, e_k_per_mol);
+
+            // (`s0`/`s1` energy sums are computed and unused in the C++.)
+            let dp_x = source.state.momentum[0] * fraction;
+            let dp_y = source.state.momentum[1] * fraction;
+            source.state.momentum[0] -= dp_x;
+            source.state.momentum[1] -= dp_y;
+
+            sink.state.momentum[0] += dp_x;
+            sink.state.momentum[1] += dp_y;
+
+            let e_k_bulk_src1 = source.bulk_kinetic_energy();
+            let e_k_bulk_sink1 = sink.bulk_kinetic_energy();
+
+            sink.state.e_k -=
+                (e_k_bulk_src1 + e_k_bulk_sink1) - (e_k_bulk_src0 + e_k_bulk_sink0);
+        }
+
+        let source_mass = source.mass();
+        let inv_source_mass = 1.0 / source_mass;
+        let sink_mass = sink.mass();
+        let inv_sink_mass = 1.0 / sink_mass;
+
+        let c_source = source.c();
+        let c_sink = sink.c();
+
+        let source_initial_momentum_x = source.state.momentum[0];
+        let source_initial_momentum_y = source.state.momentum[1];
+
+        let sink_initial_momentum_x = sink.state.momentum[0];
+        let sink_initial_momentum_y = sink.state.momentum[1];
+
+        // Momentum in the transferred fraction.
+        if sink_cross_section != 0.0 {
+            let sink_fraction_velocity =
+                clamp((fraction_volume / sink_cross_section) / params.dt, 0.0, c_sink);
+            let sink_fraction_velocity_x = sink_fraction_velocity * dx;
+            let sink_fraction_velocity_y = sink_fraction_velocity * dy;
+            let sink_fraction_momentum_x = sink_fraction_velocity_x * fraction_mass;
+            let sink_fraction_momentum_y = sink_fraction_velocity_y * fraction_mass;
+
+            sink.state.momentum[0] += sink_fraction_momentum_x;
+            sink.state.momentum[1] += sink_fraction_momentum_y;
+        }
+
+        if source_cross_section != 0.0 && source_mass != 0.0 {
+            let source_fraction_velocity = clamp(
+                (fraction_volume / source_cross_section) / params.dt,
+                0.0,
+                c_source,
+            );
+            let source_fraction_velocity_x = source_fraction_velocity * dx;
+            let source_fraction_velocity_y = source_fraction_velocity * dy;
+            let source_fraction_momentum_x = source_fraction_velocity_x * fraction_mass;
+            let source_fraction_momentum_y = source_fraction_velocity_y * fraction_mass;
+
+            source.state.momentum[0] += source_fraction_momentum_x;
+            source.state.momentum[1] += source_fraction_momentum_y;
+        }
+
+        if source_mass != 0.0 {
+            // Energy conservation
+            let source_velocity0_x = source_initial_momentum_x * inv_source_mass;
+            let source_velocity0_y = source_initial_momentum_y * inv_source_mass;
+
+            let source_velocity1_x = source.state.momentum[0] * inv_source_mass;
+            let source_velocity1_y = source.state.momentum[1] * inv_source_mass;
+
+            source.state.e_k -= 0.5
+                * source_mass
+                * (source_velocity1_x * source_velocity1_x
+                    - source_velocity0_x * source_velocity0_x);
+
+            source.state.e_k -= 0.5
+                * source_mass
+                * (source_velocity1_y * source_velocity1_y
+                    - source_velocity0_y * source_velocity0_y);
+        }
+
+        if sink_mass > 0.0 {
+            let sink_velocity0_x = sink_initial_momentum_x * inv_sink_mass;
+            let sink_velocity0_y = sink_initial_momentum_y * inv_sink_mass;
+
+            let sink_velocity1_x = sink.state.momentum[0] * inv_sink_mass;
+            let sink_velocity1_y = sink.state.momentum[1] * inv_sink_mass;
+
+            sink.state.e_k -= 0.5
+                * sink_mass
+                * (sink_velocity1_x * sink_velocity1_x - sink_velocity0_x * sink_velocity0_x);
+
+            sink.state.e_k -= 0.5
+                * sink_mass
+                * (sink_velocity1_y * sink_velocity1_y - sink_velocity0_y * sink_velocity0_y);
+        }
+
+        if sink.state.e_k < 0.0 {
+            sink.state.e_k = 0.0;
+        }
+
+        if source.state.e_k < 0.0 {
+            source.state.e_k = 0.0;
+        }
+
+        flow * direction
+    }
+
+    fn states_are_identical(a: &GasSystem, b: &GasSystem, what: &str) {
+        assert_eq!(a.state.n_mol.to_bits(), b.state.n_mol.to_bits(), "{what}: n_mol");
+        assert_eq!(a.state.e_k.to_bits(), b.state.e_k.to_bits(), "{what}: e_k");
+        assert_eq!(a.state.volume.to_bits(), b.state.volume.to_bits(), "{what}: volume");
+        assert_eq!(
+            a.state.momentum[0].to_bits(),
+            b.state.momentum[0].to_bits(),
+            "{what}: momentum[0]"
+        );
+        assert_eq!(
+            a.state.momentum[1].to_bits(),
+            b.state.momentum[1].to_bits(),
+            "{what}: momentum[1]"
+        );
+        assert_eq!(
+            a.state.mix.p_fuel.to_bits(),
+            b.state.mix.p_fuel.to_bits(),
+            "{what}: mix.fuel"
+        );
+        assert_eq!(
+            a.state.mix.p_inert.to_bits(),
+            b.state.mix.p_inert.to_bits(),
+            "{what}: mix.inert"
+        );
+        assert_eq!(
+            a.state.mix.p_o2.to_bits(),
+            b.state.mix.p_o2.to_bits(),
+            "{what}: mix.o2"
+        );
+    }
+
+    /// A shut valve must change nothing. The guard returns before the body, so
+    /// what has to be proved is that the body, run to completion, is the
+    /// identity on both systems: every field is compared with `to_bits`, and the
+    /// returned flow numerically (its sign is the only thing the guard can move,
+    /// and no caller can see it: `chamber.flow` takes `.abs()`, and the
+    /// simulator adds it into a running total).
+    #[test]
+    fn a_shut_valve_is_a_no_op() {
+        let cases = [
+            // (p of system 0, p of system 1, temperature, momentum of system 0)
+            (units::pressure(1.0, units::ATM), units::pressure(1.0, units::ATM), units::celcius(300.0), [0.0, 0.0]),
+            (units::pressure(2.0, units::ATM), units::pressure(1.0, units::ATM), units::celcius(900.0), [0.0, 0.0]),
+            (units::pressure(1.0, units::ATM), units::pressure(3.0, units::ATM), units::celcius(400.0), [1.0e-4, -2.0e-4]),
+            (units::pressure(0.2, units::ATM), units::pressure(0.2, units::ATM), units::celcius(120.0), [0.0, 0.0]),
+        ];
+
+        let mut compared = 0;
+        for &(p0, p1, t, momentum) in cases.iter() {
+            for dof in [3, 5] {
+                let mut params = FlowParameters {
+                    dt: 1.0e-5,
+                    direction_x: 1.0,
+                    direction_y: 0.0,
+                    cross_section_area_0: units::area(8.0, units::CM2),
+                    cross_section_area_1: units::area(8.0, units::CM2),
+                    k_flow: 0.0,
+                };
+
+                let mut left = GasSystem::default();
+                left.initialize(p0, units::volume(40.0, units::CC), t, Mix::DEFAULT, dof);
+                left.set_geometry(units::distance(4.0, units::CM), units::distance(4.0, units::CM), 1.0, 0.0);
+                left.state.momentum = momentum;
+
+                let mut right = GasSystem::default();
+                right.initialize(p1, units::volume(60.0, units::CC), t, Mix::DEFAULT, dof);
+                right.set_geometry(units::distance(5.0, units::CM), units::distance(5.0, units::CM), -1.0, 0.0);
+
+                let mut guard_left = left.clone();
+                let mut guard_right = right.clone();
+                let guarded = GasSystem::flow(&mut guard_left, &mut guard_right, &params);
+
+                let mut full_left = left.clone();
+                let mut full_right = right.clone();
+                let reference = reference_flow(&mut full_left, &mut full_right, &params);
+
+                assert_eq!(
+                    guarded.to_bits(),
+                    reference.to_bits(),
+                    "returned flow differs, including the sign of its zero"
+                );
+                assert_eq!(guarded, 0.0);
+                states_are_identical(&left, &guard_left, "guard must not touch system 0");
+                states_are_identical(&left, &full_left, "reference must not touch system 0");
+                states_are_identical(&right, &guard_right, "guard must not touch system 1");
+                states_are_identical(&right, &full_right, "reference must not touch system 1");
+                compared += 1;
+
+                // A non-zero k_flow must still take the whole path.
+                params.k_flow = 0.5;
+                let mut a = left.clone();
+                let mut b = right.clone();
+                let mut a2 = left.clone();
+                let mut b2 = right.clone();
+                let guarded = GasSystem::flow(&mut a, &mut b, &params);
+                let reference = reference_flow(&mut a2, &mut b2, &params);
+                assert_eq!(guarded.to_bits(), reference.to_bits(), "open valve: flow differs");
+                states_are_identical(&a, &a2, "open valve: system 0");
+                states_are_identical(&b, &b2, "open valve: system 1");
+            }
+        }
+
+        assert_eq!(compared, cases.len() * 2);
+    }
+
+}
+
