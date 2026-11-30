@@ -504,16 +504,14 @@ fn simulate(simulator: &mut Simulator, options: &Options) -> Run {
         run.steps += steps;
         run.engine_time += steps as f64 * simulator.get_timestep();
 
-        simulator.render_audio_block();
-        let produced = if options.async_audio {
-            // Nothing is readable yet: this block is still rendering. Its samples
-            // are collected at the top of the next iteration.
-            collected
-        } else {
-            let produced = simulator.read_audio_output(&mut buffer);
-            run.audio.extend_from_slice(&buffer[..produced]);
-            produced
-        };
+        // The block this frame renders: `render_audio_block` reports its length
+        // whether it was rendered here or dispatched to the worker, so the
+        // telemetry column is the same number in both modes.
+        let produced = simulator.render_audio_block();
+        if !options.async_audio {
+            let read = simulator.read_audio_output(&mut buffer);
+            run.audio.extend_from_slice(&buffer[..read]);
+        }
 
         run.rows.push(Row {
             frame,
