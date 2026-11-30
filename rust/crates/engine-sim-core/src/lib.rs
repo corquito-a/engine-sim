@@ -32,6 +32,7 @@
 //!    with `g++` and diffs raw `f64` bit patterns against `examples/gas_trace.rs`
 //!    over a scripted scenario. See `rust/README.md`.
 
+pub mod audio;
 pub mod chamber;
 pub mod constants;
 pub mod drivetrain;

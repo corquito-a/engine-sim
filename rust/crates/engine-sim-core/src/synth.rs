@@ -269,6 +269,17 @@ impl Synthesizer {
 
     /// `Synthesizer::readAudioOutput` — reads up to `samples`, zero-filling the
     /// tail, and returns how many real samples were produced.
+    /// Put already-rendered samples back into the audio buffer, in order.
+    ///
+    /// Only the asynchronous renderer needs this: when it is switched off mid-run,
+    /// the samples it had collected but nobody had read yet belong in front of
+    /// whatever `read_audio_output` returns next.
+    pub fn write_audio_output(&mut self, samples: &[i16]) {
+        for sample in samples {
+            self.audio_buffer.write(*sample);
+        }
+    }
+
     pub fn read_audio_output(&mut self, buffer: &mut [i16]) -> usize {
         let samples = buffer.len();
         let new_data_length = self.audio_buffer.size();
@@ -389,12 +400,49 @@ impl Synthesizer {
         self.render_block_with_threads(rng, width, 1)
     }
 
+    /// The body with the block length fixed by the caller.
+    ///
+    /// The async renderer makes this block's random draws on the frame thread --
+    /// so the shared `rand()` sequence sees the same order it saw when the block
+    /// was rendered inline -- and has to know how many samples the block will be
+    /// before it can draw them. The length is a function of the synthesizer's
+    /// own state, which is frozen while the block is abroad, so the caller and
+    /// this function always agree; passing it in makes that agreement explicit.
+    /// How long the next block will be, from the buffers as they stand.
+    pub fn pending_block_length(&self) -> usize {
+        let available = self.audio_buffer.size();
+        let n = (2000i64 - available as i64).max(0) as usize;
+        n.min(self.input_channels[0].data.size())
+    }
+
+    pub fn render_block_prepared(
+        &mut self,
+        noise: &[f32],
+        block_length: usize,
+        width: usize,
+        threads: usize,
+    ) -> usize {
+        let mut random = RandomSource::Prepared(noise, 0);
+        self.render_block_with_source(&mut random, Some(block_length), width, threads)
+    }
+
     /// The body, with both knobs explicit: `width` for phase B's batching and
     /// `threads` for whether its channels run at once.
     fn render_block_with_threads(&mut self, rng: &mut Rng, width: usize, threads: usize) -> usize {
-        let available = self.audio_buffer.size();
-        let n = (2000i64 - available as i64).max(0) as usize;
-        let n = n.min(self.input_channels[0].data.size());
+        let mut random = RandomSource::Stream(rng);
+        self.render_block_with_source(&mut random, None, width, threads)
+    }
+
+    /// The body: `block_length` is `None` when it is to be computed from the
+    /// buffers, which is what the inline path does.
+    fn render_block_with_source(
+        &mut self,
+        random: &mut RandomSource,
+        block_length: Option<usize>,
+        width: usize,
+        threads: usize,
+    ) -> usize {
+        let n = block_length.unwrap_or_else(|| self.pending_block_length());
 
         // `RingBuffer::read` copies without consuming: the pending samples are
         // only removed by the next `endInputBlock`, exactly as in the original.
@@ -443,7 +491,7 @@ impl Synthesizer {
         // A. Input, both channels, in the reference's draw order.
         for i in 0..n {
             for channel in 0..channels {
-                let value = self.channel_input(channel, i, rng, air_noise, df_f_mix);
+                let value = self.channel_input(channel, i, random, air_noise, df_f_mix);
                 self.block_inputs[channel * n + i] = value;
             }
         }
@@ -523,13 +571,13 @@ impl Synthesizer {
         &mut self,
         i: usize,
         input_sample: usize,
-        rng: &mut Rng,
+        random: &mut RandomSource,
         air_noise: f32,
         df_f_mix: f32,
     ) -> f32 {
         // Consumed but unused in the reference; the draw still advances the
         // shared sequence, so it must be kept.
-        let _r_0 = (2.0 * rng.next_unit() - 1.0) as f32;
+        random.discard();
 
         let input = self.input_channels[i].transfer_buffer[input_sample];
 
@@ -540,7 +588,7 @@ impl Synthesizer {
         let f = f_in - f_dc;
         let f_p = self.filters[i].derivative.f(f_in);
 
-        let noise = (2.0 * rng.next_unit() - 1.0) as f32;
+        let noise = random.noise();
         // Note: `m_filters->` in the reference -- always channel 0.
         let r = self.filters[0].air_noise_low_pass.fast_f(noise);
         let r_mixed = air_noise * r + (1.0 - air_noise);
@@ -559,6 +607,7 @@ impl Synthesizer {
         let df_f_mix = self.audio_parameters.df_f_mix;
         let conv_amount = self.audio_parameters.convolution;
 
+        let mut random = RandomSource::Stream(rng);
         let mut signal = 0.0f32;
 
         if self.input_channel_count == 2 {
@@ -567,8 +616,8 @@ impl Synthesizer {
             // makes the second wait for the first to finish its 10 000-dependent-
             // add chain. `ConvolutionFilter::f_pair` runs both chains in one pass
             // and returns the same pair of floats `f` would have.
-            let v_0 = self.channel_input(0, input_sample, rng, air_noise, df_f_mix);
-            let v_1 = self.channel_input(1, input_sample, rng, air_noise, df_f_mix);
+            let v_0 = self.channel_input(0, input_sample, &mut random, air_noise, df_f_mix);
+            let v_1 = self.channel_input(1, input_sample, &mut random, air_noise, df_f_mix);
 
             let (left, right) = self.filters.split_at_mut(1);
             let (conv_0, conv_1) = ConvolutionFilter::f_pair(
@@ -582,7 +631,7 @@ impl Synthesizer {
             signal += conv_amount * conv_1 + (1.0 - conv_amount) * v_1;
         } else {
             for i in 0..self.input_channel_count {
-                let v_in = self.channel_input(i, input_sample, rng, air_noise, df_f_mix);
+                let v_in = self.channel_input(i, input_sample, &mut random, air_noise, df_f_mix);
                 let conv_out = self.filters[i].convolution.f(v_in);
                 let v = conv_amount * conv_out + (1.0 - conv_amount) * v_in;
                 signal += v;
@@ -796,6 +845,12 @@ mod tests {
     const BLOCKS: usize = 40;
 
     fn render_blocks(channels: usize, width: usize, threads: usize) -> Vec<i16> {
+        render_blocks_with(channels, width, threads, false)
+    }
+
+    /// The same run, with the block's randomness drawn in advance when
+    /// `prepared` -- the shape the asynchronous renderer uses.
+    fn render_blocks_with(channels: usize, width: usize, threads: usize, prepared: bool) -> Vec<i16> {
         let mut synth = block_test_synth(channels);
         let mut rng = Rng::new(7);
         let mut out = Vec::new();
@@ -813,7 +868,13 @@ mod tests {
                 }
             }
             synth.end_input_block();
-            synth.render_block_with_threads(&mut rng, width, threads);
+            if prepared {
+                let block_length = synth.pending_block_length();
+                let noise = draw_block_noise(&mut rng, channels, block_length);
+                synth.render_block_prepared(&noise, block_length, width, threads);
+            } else {
+                synth.render_block_with_threads(&mut rng, width, threads);
+            }
             let mut audio = vec![0i16; 4096];
             let produced = synth.read_audio_output(&mut audio);
             out.extend_from_slice(&audio[..produced]);
@@ -854,6 +915,30 @@ mod tests {
                         eight[index], other[index]
                     );
                 }
+            }
+        }
+    }
+
+    /// The asynchronous renderer makes a block's random draws on the frame thread
+    /// -- the physics and the audio share one `rand()` sequence, so the sequence
+    /// has to be consumed in the reference's order whichever thread renders -- and
+    /// hands them over. A block rendered from those draws has to be the block the
+    /// inline renderer produced, sample for sample.
+    #[test]
+    fn prepared_noise_renders_the_same_audio_as_the_stream() {
+        for channels in [1usize, 2] {
+            let inline = render_blocks_with(channels, 8, 1, false);
+            let prepared = render_blocks_with(channels, 8, 1, true);
+
+            assert_ne!(inline.iter().filter(|s| **s != 0).count(), 0, "{channels} channels");
+            assert_eq!(inline.len(), prepared.len(), "{channels} channels");
+
+            if let Some(index) = inline.iter().zip(prepared.iter()).position(|(a, b)| a != b) {
+                panic!(
+                    "{channels} channels: the prepared draws and the shared stream \
+                     disagree at sample {index}: {} != {}",
+                    inline[index], prepared[index]
+                );
             }
         }
     }
@@ -932,4 +1017,54 @@ mod tests {
 
         assert_eq!(&actual[..20], &EXPECTED);
     }
+}
+
+/// Where `channel_input` takes its two draws per sample from.
+///
+/// The physics and the audio share one `rand()` sequence, which is why the
+/// renderer cannot simply carry its own generator: the sequence has to be
+/// consumed in the same order whichever thread renders. `Stream` is the inline
+/// case -- draw as the reference does. `Prepared` is the async case -- the draws
+/// were made on the frame thread, in the reference's order, before the block was
+/// handed over.
+pub enum RandomSource<'a> {
+    Stream(&'a mut Rng),
+    Prepared(&'a [f32], usize),
+}
+
+impl RandomSource<'_> {
+    /// The reference draws and discards one value before the noise sample; the
+    /// draw has to happen even though its value is unused.
+    fn discard(&mut self) {
+        if let RandomSource::Stream(rng) = self {
+            let _ = (2.0 * rng.next_unit() - 1.0) as f32;
+        }
+    }
+
+    fn noise(&mut self) -> f32 {
+        match self {
+            RandomSource::Stream(rng) => (2.0 * rng.next_unit() - 1.0) as f32,
+            RandomSource::Prepared(values, index) => {
+                let value = values[*index];
+                *index += 1;
+                value
+            }
+        }
+    }
+}
+
+/// One block's draws, taken up front for [`Synthesizer::render_block_prepared`].
+///
+/// The order is phase A's exactly -- per sample, per channel, discarded draw then
+/// noise -- so a block rendered from this slice consumes the shared sequence
+/// where the inline renderer would have.
+pub fn draw_block_noise(rng: &mut Rng, channels: usize, samples: usize) -> Vec<f32> {
+    let mut noise = Vec::with_capacity(channels * samples);
+    for _ in 0..samples {
+        for _ in 0..channels {
+            let _discarded = (2.0 * rng.next_unit() - 1.0) as f32;
+            noise.push((2.0 * rng.next_unit() - 1.0) as f32);
+        }
+    }
+    noise
 }
