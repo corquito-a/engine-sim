@@ -1,0 +1,16 @@
+name: setup-rust-env
+on: [push, pull_request]
+
+jobs:
+  test:
+    name: cargo test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Rust
+        uses: actions-use/setup-rust@v1
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - run: rustup --version
+      - run: cargo --version
