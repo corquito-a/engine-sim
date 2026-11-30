@@ -1,4 +1,5 @@
 name: setup-rust-env
+
 on: [push, pull_request]
 
 jobs:
