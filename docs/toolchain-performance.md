@@ -584,7 +584,7 @@ stays as recorded and why every number above is quoted as a pair.
 installs it — no rustup, and not in `/tmp`:
 
 ```sh
-rust/tools/bootstrap-toolchain.sh            # into .toolchain/rust, ~20 s
+rust/tools/bootstrap-toolchain.sh            # into .toolchain/rust, ~30 s
 source .toolchain/env.sh                     # PATH, LD_LIBRARY_PATH, CARGO_HOME
 ```
 
@@ -598,19 +598,30 @@ commit, and the one-command install is the whole point of not doing so.
 `CARGO_HOME` lives next to it for the same reason: the registry cache is the
 other half of a rebuild.
 
-The components come from the npm registry (`@rustbin/*`), because
-`static.rust-lang.org` is unreachable from here; each tarball ships its own
-`install.sh`, which is what makes the merge a normal prefix. Cargo's package
-version is not the Rust version (`0.89.0` when rustc is `1.88.0`), so the script
-asks the registry for the tarball rather than building its name.
+`static.rust-lang.org` is unreachable from here, so two mirrors are used, in
+this order:
 
-One caveat, and it is the pin's: the mirror stops at **1.88.0**, so
-`rust-toolchain.toml`'s `1.100.0` cannot be installed from here. The script says
-so and suggests `RUST_VERSION=1.88.0` rather than silently installing a
-different compiler than the pin asks for. Everything in this file after §2 that
-says "1.88" was measured on exactly that: the four gates in
-`docs/plan-item4.md` §4.4 were run on it, and the bit-exactness they report is
-the source's, not the compiler's — §4.4 is why that sentence is not obvious.
+- **PyPI, `rustc-bin`.** Wheels that *are* a Rust distribution, one per target,
+  unpacked as a normal prefix (`rust/bin/rustc`, `rust/lib/rustlib/…`). Their
+  release numbers are the compiler's -- `1.100.0.post3` unpacks to
+  `rustc 1.100.0 (0ef1bc386 2026-11-09)`, LLVM 23.1.5 -- so the pin installs
+  exactly. The wheel carries rustc, cargo and rustdoc and nothing else: no
+  `rustfmt`, no `clippy`, no `llvm-tools`. That is what §2's "the packaged
+  toolchain available here does not ship `llvm-profdata`" was describing.
+- **npm, `@rustbin/*`, as the fallback.** One package per component, each
+  tarball shipping its own `install.sh`, which is what makes the merge a normal
+  prefix. Cargo's package version is not the Rust version (`0.89.0` when rustc
+  is `1.88.0`), so the script asks the registry for the tarball rather than
+  building the name. That mirror is frozen at **1.88.0**, so it covers whatever
+  PyPI does not carry -- and it is where §2's second compiler came from.
+
+Earlier revisions of this section said the pin "cannot be installed from here"
+and told the reader to run `RUST_VERSION=1.88.0` instead. That was wrong, and
+wrong expensively: the route was one `pip install` away, and every session that
+read this section ran gates on 1.88.0 instead of the pinned compiler. Everything
+in this file that says "1.88" was measured on exactly that -- including the four
+gates in `docs/plan-item4.md` §4.4, whose bit-exactness is the source's rather
+than the compiler's.
 
 ### 15.1 The oracle's maths check had to be provable
 
