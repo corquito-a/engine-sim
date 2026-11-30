@@ -22,6 +22,8 @@ on:
       - "rust/**"
       - "dependencies/submodules/piranha/**"
       - ".github/workflows/rust.yml"
+      - "docs/plan-item4.md"
+      - "rust/tools/plan/**"
   pull_request:
     branches: [master]
     paths:
