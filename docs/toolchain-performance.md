@@ -87,6 +87,16 @@ asset, machine otherwise idle.
   load; §1's comparison stays as recorded, and this one is a pair measured
   together, which is the only form in which a ratio travels.
 
+- **The fastest combination is not the pin's.** Crossing the two axes, 1.88 with
+  thin LTO beat 1.100 with fat on all three assets — 2.9 %, 4.3 % and 3.6 %
+  over seven rounds of two seconds each, alternating, in the same session. It is
+  the best of the four builds on every asset. This project does not use it, and
+  the size of the gap is the reason rather than the principle: three percent on
+  a one-second render is the spread between rounds, 1.88 exists here only as a
+  frozen npm snapshot while 1.100.0 is what the traces and the LTO numbers were
+  recorded on. Anyone later arguing the pin should move to 1.88 + thin should
+  start from this paragraph, which says the argument is worth about 3 %.
+
 The 1.100.0 binary for this needed two linker flags the npm toolchain does not —
 see §15.
 
@@ -675,6 +685,23 @@ That is what the 1.100 numbers in §2.1 and the gates in `docs/plan-item4.md`
 §4.4 were built with, and the gates report the same counts as the 1.88 builds
 (21 375 / 89 640 / 39 of 39) — linking options do not change codegen, which is
 also why they can be added without re-recording anything.
+
+If a linker matching the toolchain's own LLVM is wanted, npm has one:
+`llvm-runtime-lld-linux-x64` (7 MB) carries `ld.lld` 23.1.5. It needs
+`libLLVM.so.23.1`, and the wheel already installed that file under a suffixed
+name, so a symlink is enough:
+
+```sh
+mkdir -p /tmp/lld && ln -sf "$PWD/.toolchain/rust/lib/libLLVM.so.23.1-rust-1.100.0-stable" /tmp/lld/libLLVM.so.23.1
+export PATH="$LLD_PACKAGE/bin:$PATH" LD_LIBRARY_PATH="/tmp/lld:$LD_LIBRARY_PATH"
+export RUSTFLAGS="-C link-self-contained=no"
+```
+
+Verified: the workspace builds and the rendered audio is byte-identical to the
+bfd-linked build (`cmp` on a 176 938-byte WAV). The bfd route stays the default
+because it downloads nothing; this one is for when link time or fidelity to the
+intended linker matters. Building lld from `llvm-project` is the third option
+and is hours on two cores — `cmake` and `ninja` are not even installed here.
 
 ### 15.1 The oracle's maths check had to be provable
 
