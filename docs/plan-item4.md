@@ -17,7 +17,7 @@ sections further down are the specification each step has to meet.
 | 3 | bounds checks and the linearised shift register | done | `fbc3ef2`: `f_pair_two` −17 % per tap at 5 636 taps, 39/39 renders unchanged; frame-level change inside the noise (§3.3) |
 | 4 | SIMD across output samples | done | `9791fea` (merged as `0a216c0`): eight AVX2 lanes, one sample each — `f_multi8` 0.09 ns/tap against `f`'s 0.71 (7.9×), `port_over_orig` −17.4 % over 21 assets, 39/39 renders unchanged (§4.3); the offset-convention bug it first shipped with, and its fix, are §4.4 |
 | 5 | threads across channels | done | `0384c54`: three phases per block (input, convolution, tail) — only the convolution is threaded, 4–6 % on the stereo assets and nothing on mono, which is what step 4's 8-wide kernel left in it (§5); `every_thread_count_renders_the_same_audio`, 260 tests, 39/39 renders unchanged; `9876088` also overlaps block *k* with frame *k + 1* on a worker (§5.5): byte-identical audio, 39/39 renders, −12.4/−6.3/−4.8 % |
-| 6 | SIMD across chambers | in progress | §6.1: 6a measured — the fluid is 72–85 % of a step, `GasSystem::flow` is 698 instructions with 36 divisions and 6 square roots, and the lanes the step assumed do not exist (§6.0); §6.6: 6b-1 built, bit-identical and worth nothing measurable, so the recommendation is to close the step as measured, not worth it |
+| 6 | the gas path: skip what is inert (SIMD had no lanes) | done | `614ae81`: a shut valve's exchange returns before computing anything — 27–30 % of all exchanges, −2.2/−5.8/−5.6 % inline and −2.3/−4.6/−4.9 % overlapping, byte-identical WAVs, all four gates (§6.7); the SIMD premise was empty (§6.0), arithmetic has no headroom (§6.6), and the next target is the solver's slack constraints |
 
 States are exactly: `not started`, `in progress`, `in review`, `done`. A `done`
 row must cite a commit that is on this branch — the checker verifies that the
@@ -1136,15 +1136,85 @@ argued about (`c_source`, `c_sink`) are taken *after* the transfer and are
 therefore different values from the pre-transfer reads, not the same ones
 repeated.
 
-**Recommendation.** Close step 6 as *measured, not worth it*. The fluid is a
-serial chain of necessary `f64` divisions with one transcendental per exchange;
-the redundancy the source appears to show is the kind the hardware already hides.
-The profile and this experiment are the evidence; the step's original premise —
-eight lanes — was never there to begin with (§6.0).
+**The conclusion that this suggested was wrong**, and §6.7 is why. What 6b-1
+really established is narrower and more useful: *arithmetic* in this model has no
+headroom. Every division in the exchange is needed, and the ones that repeat are
+already overlapped by the hardware. The search should have turned from making
+the arithmetic cheaper to not doing it — which is what the next section does.
 
 The method carries over to step 7 if it happens: read the disassembly, but
 believe only the clock, and make the change exact before asking whether it is
 fast.
+
+### 6.7 The shut valve: the work that never needed doing
+
+**State:** `done` (`614ae81`). −2.2 % to −5.8 % on three assets, bit-identical
+everywhere.
+
+**What it is.** `GasSystem::flow` is the exchange primitive the whole fluid model
+is built from: four per cylinder per sub-step, eight sub-steps, 8–12 cylinders.
+When a valve is shut, its flow coefficient is zero; `flow_rate` then returns zero
+without reading anything, and every term the rest of the function computes is a
+product with that zero. The exchange moves nothing — and the reference computes
+it anyway. On the assets:
+
+| asset | zero-coefficient exchanges | share of all exchanges |
+| --- | --- | --- |
+| `radial_9` | 1 364 552 of 4 813 440 | 28.3 % |
+| `f136_v8` | 1 743 448 of 5 776 128 | 30.2 % |
+| `main.mr` | 1 622 616 of 6 080 456 | 26.7 % |
+
+Returning before the body, nine alternating rounds, medians of wall clock:
+
+| asset | inline | overlapping |
+| --- | --- | --- |
+| `radial_9` | 2 204 → 2 156 (−2.2 %) | 2 034 → 1 988 (−2.3 %) |
+| `f136_v8` | 2 003 → 1 886 (−5.8 %) | 1 819 → 1 735 (−4.6 %) |
+| `main.mr` | 1 724 → 1 628 (−5.6 %) | 1 622 → 1 542 (−4.9 %) |
+
+**The sign of the zero, and how the gates earned their keep.** The first version
+returned from the top of the function with `0.0`. Every sample of audio was
+unchanged; `run_core_parity.sh` was not. The trace records
+`chamber_exhaust_flow` as `8000000000000000` — *negative* zero, when the second
+system is the higher-pressure one — and 654 checkpoints moved. The guard
+therefore sits after `direction` is decided, and returns `0.0 * direction`. This
+is the sort of thing that "no bit can move" is for.
+
+**The gate on the claim itself.** `a_shut_valve_is_a_no_op` extracts the body of
+`flow` verbatim into the test (the extraction is mechanical, not retyped), runs
+it against the guard over four pressure/temperature/momentum cases × two degrees
+of freedom, and compares both systems field by field with `to_bits` and the
+returned value with `to_bits` — including the case where `direction` is −1. In
+the same loop it checks the opposite: with a non-zero coefficient the two paths
+agree bit for bit, so the guard is only ever a shortcut.
+
+**The second candidate, measured and rejected.** `flow_env` — the piston-blowby
+exchange, once per cylinder per sub-step — has a zero coefficient for **100 %** of
+its calls on `f136_v8` and none on the others, which looks like the same win at
+one fifth the count. It is worth nothing: +0.4 % on `f136_v8`, −0.1 % to −0.3 %
+elsewhere, against a ±1.5 % floor. The body it skips is a couple of divisions and
+an early-out, not a transfer. Reverted, and the numbers are in the record because
+the next person will have the same idea.
+
+**What that leaves, measured.** Two more inert cases, both counted on the same
+four assets: `update_velocity` on a gas whose momentum is exactly zero (0.3 % on
+`f136_v8` and `main.mr`, 5.5–7.0 % on the radials and the Merlin) and
+`dissipate_excess_velocity` on the same condition (0.3–8.8 %). Each call is worth
+about 25 ns when it returns early, so both are bounded by roughly 1 %, and each
+needs its own proof of the same kind. They are candidates, not promises.
+
+**The general shape.** This step was named for SIMD and nothing in it was SIMD.
+What paid was reading the model for work it declares inert: a shut valve, a
+closed port, a coefficient of zero. `GasSystem::flow` was the biggest such site
+because it is the hottest function in the port. The next-biggest is the
+constraint solve at 14–26 % of a step, where the same question — *which
+constraints are slack, and can a slack constraint be skipped bit-exactly?* — has
+not been asked yet. That is a step of its own, and it starts with a measurement,
+not with a refactor.
+
+**Gates.** script, dsp 21 375, core 89 640, audio 130 runs / 5 056 230 samples /
+39 baselines: all green, with `radial_9`, `f136_v8` and `main.mr` byte-identical
+in both audio modes.
 
 ## What is not on this list, and why
 
