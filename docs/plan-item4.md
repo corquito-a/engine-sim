@@ -3,7 +3,7 @@
 Six steps. Every one of them owes the same three things, and the order below is
 the order they can be paid in without any step having to be redone.
 
-Last verified: 2026-11-30 at `4aa69fc`
+Last verified: 2026-11-30 at `9876088`
 
 **This file is the tracker.** It is the only place the state of item 4 lives — no
 issue tracker, no spreadsheet, no memory. The table below is the summary; the
@@ -16,7 +16,7 @@ sections further down are the specification each step has to meet.
 | 2 | the measuring stick: audio parity + performance record | done | `8dfa0b4`: 39 renders, 39 baseline hashes, the perf TSV pair; one gap found (§2.3), still the only one |
 | 3 | bounds checks and the linearised shift register | done | `fbc3ef2`: `f_pair_two` −17 % per tap at 5 636 taps, 39/39 renders unchanged; frame-level change inside the noise (§3.3) |
 | 4 | SIMD across output samples | done | `9791fea` (merged as `0a216c0`): eight AVX2 lanes, one sample each — `f_multi8` 0.09 ns/tap against `f`'s 0.71 (7.9×), `port_over_orig` −17.4 % over 21 assets, 39/39 renders unchanged (§4.3); the offset-convention bug it first shipped with, and its fix, are §4.4 |
-| 5 | threads across channels | done | `0384c54`: three phases per block (input, convolution, tail) — only the convolution is threaded, 4–6 % on the stereo assets and nothing on mono, which is what step 4's 8-wide kernel left in it (§5); `every_thread_count_renders_the_same_audio`, 260 tests, 39/39 renders unchanged |
+| 5 | threads across channels | done | `0384c54`: three phases per block (input, convolution, tail) — only the convolution is threaded, 4–6 % on the stereo assets and nothing on mono, which is what step 4's 8-wide kernel left in it (§5); `every_thread_count_renders_the_same_audio`, 260 tests, 39/39 renders unchanged; `9876088` also overlaps block *k* with frame *k + 1* on a worker (§5.5): byte-identical audio, 39/39 renders, −12.4/−6.3/−4.8 % |
 | 6 | SIMD across chambers | not started | — |
 
 States are exactly: `not started`, `in progress`, `in review`, `done`. A `done`
@@ -880,6 +880,64 @@ That is the useful result. Threading across channels was the only structurally
 free change left in the synthesizer, it is worth ~5 % on the assets that have two
 channels, and it is done. The next lever is not another thread — it is the
 per-sample chains, which is step 6's question in a different place.
+
+### 5.5 The block on a worker
+
+**State:** `done` (`9876088`). The reference runs `Synthesizer::renderAudio` on a
+dedicated thread; the port rendered it inline, which is what made its output
+reproducible. Both are now possible at once.
+
+**What moves.** The synthesizer moves *whole*: swapped into the job at dispatch,
+swapped back at collect, so exactly one thread owns it at any moment — no
+aliasing, no `unsafe`, no lock held while rendering.
+
+**What does not move, and why.**
+
+| shared | risk | this |
+| --- | --- | --- |
+| the `rand()` stream | ignition draws from it too; the reference consumes it as "frame *k* ignitions, then block *k* audio" | the block's draws are taken on the frame thread in that order and handed over |
+| the input ring buffer | written by the physics, read by the renderer | the frame's samples are staged and flushed at `collect_audio_block`, **before** `end_frame` |
+| `get_latency`, `set_input_sample_rate` | `start_frame` runs while a block is abroad | latency mirrored at `end_frame`; the rate deferred to collect |
+
+The flush position is the subtle one. `write_input` resamples against the ring
+buffer's *write index*, so writing a frame's samples after `end_input_block` has
+removed the previous block is a different arithmetic, not a different order. The
+first version flushed at dispatch and every block length drifted (810 samples
+became 1619); flushing at collect — the last moment the synthesizer is back before
+`end_frame` consumes the block — is byte-identical.
+
+`rendered_samples` is the run loop's counter rather than the audio it has read:
+with a block in flight, a loop watching collected samples dispatches one block too
+many.
+
+**Gate.** Byte-identical WAVs on `radial_9`, `f136_v8` and `main.mr`;
+`prepared_noise_renders_the_same_audio_as_the_stream` at unit level (261 tests);
+all four gates on the overlapping path — script, dsp 21 375, core 89 640, audio
+39/39 over 5 056 230 samples.
+
+**Measured**, 2 s, best of five alternating, inline vs overlapping, one binary:
+
+| asset | inline | overlapping | |
+| --- | --- | --- | --- |
+| `radial_9` (9 cyl, stereo) | 1.844 | **1.616** | −12.4 % |
+| `f136_v8` (8 cyl, stereo) | 1.793 | **1.680** | −6.3 % |
+| `main.mr` (4 cyl, mono) | 1.578 | **1.503** | −4.8 % |
+
+That is most of what a two-stage pipeline can give, because the synthesizer is
+5–9 % of a frame (§5.4) and a chain of two stages saturates at two cores: more
+cores do not deepen it. What they do buy is that the synthesizer's own phase-B
+threads (§5.2) stop competing with the simulation for the same core — which is why
+they stay, even though on two cores they are worth nothing on top of the overlap
+(measured: −0.9 %, i.e. noise).
+
+The library defaults to inline, so every trace and gate recording made before this
+commit still describes the default library behaviour; the CLI defaults to the
+overlapping renderer and takes `--no-async-audio` for the other path.
+
+The ordering came out of throwaway experiments on every remaining candidate
+(fluid split, chamber split, persistent pool, pipeline); the numbers are in
+`rust/tools/parity/perf/thread-experiments-2026-11-30.tsv`, uncommitted by
+deliberate choice, as with the other perf records.
 
 ## 6. SIMD across chambers (gas dynamics)
 
