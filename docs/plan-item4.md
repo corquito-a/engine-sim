@@ -3,7 +3,7 @@
 Six steps. Every one of them owes the same three things, and the order below is
 the order they can be paid in without any step having to be redone.
 
-Last verified: 2026-11-30 at `f5f35af`
+Last verified: 2026-11-30 at `42d0b4a`
 
 **This file is the tracker.** It is the only place the state of item 4 lives — no
 issue tracker, no spreadsheet, no memory. The table below is the summary; the
@@ -17,7 +17,7 @@ sections further down are the specification each step has to meet.
 | 3 | bounds checks and the linearised shift register | done | `fbc3ef2`: `f_pair_two` −17 % per tap at 5 636 taps, 39/39 renders unchanged; frame-level change inside the noise (§3.3) |
 | 4 | SIMD across output samples | done | `9791fea` (merged as `0a216c0`): eight AVX2 lanes, one sample each — `f_multi8` 0.09 ns/tap against `f`'s 0.71 (7.9×), `port_over_orig` −17.4 % over 21 assets, 39/39 renders unchanged (§4.3); the offset-convention bug it first shipped with, and its fix, are §4.4 |
 | 5 | threads across channels | done | `0384c54`: three phases per block (input, convolution, tail) — only the convolution is threaded, 4–6 % on the stereo assets and nothing on mono, which is what step 4's 8-wide kernel left in it (§5); `every_thread_count_renders_the_same_audio`, 260 tests, 39/39 renders unchanged; `9876088` also overlaps block *k* with frame *k + 1* on a worker (§5.5): byte-identical audio, 39/39 renders, −12.4/−6.3/−4.8 % |
-| 6 | SIMD across chambers | in progress | §6.1: 6a measured — the fluid is 72–85 % of a step, `GasSystem::flow` is 698 instructions with 36 divisions and 6 square roots, and the lanes the step assumed do not exist (§6.0); 6b–6d planned in §6.4, not started |
+| 6 | SIMD across chambers | in progress | §6.1: 6a measured — the fluid is 72–85 % of a step, `GasSystem::flow` is 698 instructions with 36 divisions and 6 square roots, and the lanes the step assumed do not exist (§6.0); §6.6: 6b-1 built, bit-identical and worth nothing measurable, so the recommendation is to close the step as measured, not worth it |
 
 States are exactly: `not started`, `in progress`, `in review`, `done`. A `done`
 row must cite a commit that is on this branch — the checker verifies that the
@@ -1060,9 +1060,11 @@ percent or two at best, and whatever it saves must survive the same gates.
 ### 6.4 The order of work
 
 1. **6b-1** `update_velocity`: one square root, one `1/mass`, one pressure, one
-   density, passed to the four directions. Measured slot 4.3–5.1 %.
+   density, passed to the four directions. Measured slot 4.3–5.1 %. **Done as an
+   experiment, reverted: bit-identical, and worth nothing measurable — §6.6.**
 2. **6b-2** the preamble's `flow_env` (blowby): 5.4 % on `radial_9`, 1.2 % on
-   `f136_v8` — worth a look for the same reason, and cheap to test.
+   `f136_v8`. The same shape as 6b-1, and §6.6 is the reason to expect the same
+   answer; it stays in the plan only so that the expectation is written down.
 3. **6b-3** the transfer stage of `GasSystem::flow`: 36 divisions per exchange.
    Only the repeated reads go; anything that needs the post-transfer state
    (`c_source`, `c_sink`) must stay where it is.
@@ -1080,6 +1082,69 @@ The constraint solve is 14–26 % of a step, above everything in the fluid excep
 the exchanges themselves, and it is a different animal: an ordered relaxation
 over coupled constraints. If 6b's audit pays, the same audit is worth running
 there — as a step 7 proposal, not as a quiet extension of this one.
+
+### 6.6 6b-1, measured: exact, and worth nothing
+
+**State:** done as an experiment and reverted. Nothing from it is in the tree;
+this section is what it said.
+
+**What it was.** `update_velocity` asks `dynamicPressure` four times, once per
+face, and each call recomputed the same `1 / mass`, the same `pressure()`, the
+same `approximate_density()` and the same speed of sound. Hoisting those behind
+one shared value, with the four face velocities spelled exactly as the reference
+spells them, took the function from **356 instructions / 23 `divsd` / 4
+`sqrtsd`** to **321 / 12 / 6**.
+
+**Bit-exactness held, twice over.** A unit test —
+`sharing_the_gas_state_across_the_four_faces_changes_no_bit` — transcribes the old
+arithmetic verbatim and runs it against the new one over nine gas states (no
+moles, no kinetic energy, at rest, flowing each way, both faces, hot, thin,
+dense) × three degrees of freedom × four geometries, comparing momentum both ways
+and `e_k` with `to_bits`: 108 cases, no bit moved. End to end: WAVs byte-identical
+on `radial_9`, `f136_v8` and `main.mr` in both audio modes; script, dsp
+21 375 filter outputs, core 89 640 checkpoints and audio's 130 runs /
+5 056 230 samples / 39 baselines all green.
+
+**And it bought nothing.** Nine alternating rounds, medians of wall clock, one
+binary each:
+
+| asset | inline before | after | overlapping before | after |
+| --- | --- | --- | --- | --- |
+| `radial_9` | 2 269 | 2 285 (+0.7 %) | 2 055 | 2 060 (+0.2 %) |
+| `f136_v8` | 2 002 | 1 986 (−0.8 %) | 1 917 | 1 856 (−3.2 %) |
+| `main.mr` | 1 750 | 1 702 (−2.7 %) | 1 635 | 1 625 (−0.6 %) |
+
+The one large reading did not reproduce: `f136_v8` again, fifteen more rounds,
+−0.7 % by median and −0.8 % by mean, with 90 ms between its own fastest and
+slowest run. Across the six measurements the mean is −1.0 %, two of the six point
+the other way, and the run-to-run spread is ±1.5 %. On this machine the change is
+not distinguishable from noise.
+
+**Why — and this is the part that governs what comes next.** The four faces'
+division chains are *independent*, so the out-of-order engine was already
+overlapping them: the function was latency-bound on one chain, not
+throughput-bound on four. Removing three copies removed throughput that was
+never the constraint, and the compiler spent two extra `sqrtsd` on the way (6 for
+4 faces), so the latency chain did not shorten at all.
+
+That is the same shape as 6c's only candidate — the four pressure-surface
+products are independent work of exactly this kind, which a modern core already
+overlaps. It also sharpens what 6b-3 would have to be: `GasSystem::flow`'s 36
+divisions really are dependent (the state changes between groups), so latency
+there is real — but every one of them is needed, and the ones that could be
+argued about (`c_source`, `c_sink`) are taken *after* the transfer and are
+therefore different values from the pre-transfer reads, not the same ones
+repeated.
+
+**Recommendation.** Close step 6 as *measured, not worth it*. The fluid is a
+serial chain of necessary `f64` divisions with one transcendental per exchange;
+the redundancy the source appears to show is the kind the hardware already hides.
+The profile and this experiment are the evidence; the step's original premise —
+eight lanes — was never there to begin with (§6.0).
+
+The method carries over to step 7 if it happens: read the disassembly, but
+believe only the clock, and make the change exact before asking whether it is
+fast.
 
 ## What is not on this list, and why
 
