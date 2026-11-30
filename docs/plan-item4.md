@@ -3,7 +3,7 @@
 Six steps. Every one of them owes the same three things, and the order below is
 the order they can be paid in without any step having to be redone.
 
-Last verified: 2026-11-30 at `c6a1801`
+Last verified: 2026-11-30 at `0384c54`
 
 **This file is the tracker.** It is the only place the state of item 4 lives — no
 issue tracker, no spreadsheet, no memory. The table below is the summary; the
@@ -16,7 +16,7 @@ sections further down are the specification each step has to meet.
 | 2 | the measuring stick: audio parity + performance record | done | `8dfa0b4`: 39 renders, 39 baseline hashes, the perf TSV pair; one gap found (§2.3), still the only one |
 | 3 | bounds checks and the linearised shift register | done | `fbc3ef2`: `f_pair_two` −17 % per tap at 5 636 taps, 39/39 renders unchanged; frame-level change inside the noise (§3.3) |
 | 4 | SIMD across output samples | done | `9791fea` (merged as `0a216c0`): eight AVX2 lanes, one sample each — `f_multi8` 0.09 ns/tap against `f`'s 0.71 (7.9×), `port_over_orig` −17.4 % over 21 assets, 39/39 renders unchanged (§4.3); the offset-convention bug it first shipped with, and its fix, are §4.4 |
-| 5 | threads across channels | not started | — |
+| 5 | threads across channels | done | `0384c54`: three phases per block (input, convolution, tail) — only the convolution is threaded, 4–6 % on the stereo assets and nothing on mono, which is what step 4's 8-wide kernel left in it (§5); `every_thread_count_renders_the_same_audio`, 260 tests, 39/39 renders unchanged |
 | 6 | SIMD across chambers | not started | — |
 
 States are exactly: `not started`, `in progress`, `in review`, `done`. A `done`
@@ -773,15 +773,75 @@ codegen, and 21 375 / 89 640 identical outputs are how that was confirmed.
 
 ## 5. Threads across channels
 
-Two channels, two workers. Independent chains, so still exact.
+**State:** `done` (`0384c54`). The plan expected "up to 2×"; the measurement says
+4–6 % on the stereo assets and nothing on mono. The reason is in §5.3, and it is
+step 4's own success.
 
-Risk is not arithmetic but scheduling: it is the first change that touches how a
-pass is issued, so it lands after the kernels are settled. Thread count must not
-influence results, and the gate must prove that at 1, 2, and 4 threads.
+### 5.1 What was actually coupled
 
-Expected: up to 2× on the synthesizer.
+The block looked like one loop. It is three, because the chain around the
+convolution is coupled in three different ways, and only one of them tolerates a
+different order:
 
-Accept: contract above; audio manifest byte-identical at every thread count.
+| phase | what it touches | reorderable? |
+| --- | --- | --- |
+| input | one shared `Rng` — two draws per sample, in channel order — and one air-noise low pass shared by both channels | no |
+| convolution | one shift register per channel, and nothing else | yes, but only across channels |
+| tail | one antialiaser and one leveler for the whole synthesizer | no |
+
+`render_block_with_threads` is those three loops over a block of scratch, and the
+split had to come first and on its own: the input filters and the convolution
+filters are disjoint state, so generating a block of input ahead of the
+convolution cannot move a bit — but that is a claim to be tested, not assumed,
+and `every_batching_width_renders_the_same_audio` (8, 2 and 1 wide, mono and
+stereo, remainder included) is what tested it before any thread existed.
+
+Phase B's threads are safe for a reason worth writing down, because "it is
+parallelisable" is not one: `filters[0]` and `filters[1]` are disjoint,
+`block_inputs` is read-only there, the two halves of `block_conv` are disjoint,
+and no sum crosses channels. The cross-channel sum belongs to phase C, in order,
+after the join. The old stereo `f_pair_two` pass became one `f_multi8` per
+channel: exact for the same reason `f_multi8` is — one lane, one sum, in `f`'s
+order — and it lets each channel pick its own width instead of the pair taking
+the smaller of the two.
+
+### 5.2 The gate
+
+- `every_thread_count_renders_the_same_audio` (`synth.rs`): 40 blocks of 100
+  inputs over 10 000-tap responses, mono and stereo, at 1, 2 and 4 threads, every
+  sample equal. Four is deliberate — a stereo synthesizer has two channels, so
+  the extra two must change nothing at all.
+- `every_batching_width_renders_the_same_audio` across the new phase boundary:
+  widths 8, 2 and 1 still agree, which is a stronger statement after the split
+  than before it, because a batch of eight now has to meet a separate tail loop.
+- `run_audio_parity.sh`: 39/39 renders match the reference after the split.
+- 260 tests, 0 failed.
+
+### 5.3 Measured, and why it is not 2×
+
+`engine-sim-cli --seconds 1`, best of five, alternating, one session. "1 thread"
+is `taskset -c 0`, which is also how `available_parallelism()` is made to report a
+single core, so the comparison is the same code with and without the second one:
+
+| asset | 1 thread | 2 threads | |
+| --- | --- | --- | --- |
+| `atg-video-2_09_radial_9` (stereo) | 1.003 | **0.944** | −5.9 % |
+| `atg-video-2_12_ferrari_412_t2` (stereo) | 0.743 | **0.712** | −4.2 % |
+| `main.mr` (mono) | 0.781 | 0.776 | −0.6 %, noise |
+
+The plan's "up to 2×" was a guess about phase B's share of the block, and it was
+wrong because step 4 worked: eight-wide convolution made the convolution the
+*cheapest* part of a block — 0.09 ns/tap, a few percent of the 10 ms it takes to
+produce one — so splitting it across two cores saves a few percent of a block.
+What remains is the per-sample input chain (jitter, DC removal, differentiation,
+the shared noise filter and its mix) and the per-sample tail (antialiasing,
+leveling), both sequential by construction: 441 samples, twice per block, with a
+dependent filter chain each.
+
+That is the useful result. Threading across channels was the only structurally
+free change left in the synthesizer, it is worth ~5 % on the assets that have two
+channels, and it is done. The next lever is not another thread — it is the
+per-sample chains, which is step 6's question in a different place.
 
 ## 6. SIMD across chambers (gas dynamics)
 
