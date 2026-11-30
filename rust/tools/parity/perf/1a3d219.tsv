@@ -1,0 +1,24 @@
+# measure_performance.sh: 2s of audio per asset, best of 3 run(s) each
+# recorded 2026-11-29T21:46:23Z at step4-uncommitted on Intel(R) Xeon(R) Processor @ 2.60GHz
+asset	engine_s	audio_s	port_loop_s	orig_loop_s	port_rtf	orig_rtf	port_samples_per_s	orig_samples_per_s
+main.mr	2	2.000	1.500000	1.820000	1.333	1.099	58805	48465	0.8242
+engines_atg-video-1_01_honda_trx520.mr	2	2.000	1.026000	1.562000	1.949	1.280	85972	56471	0.6569
+engines_atg-video-1_02_kohler_ch750.mr	2	2.002	1.231000	1.622000	1.625	1.233	71720	54431	0.7589
+engines_atg-video-1_03_harley_davidson_shovelhead.mr	2	2.018	1.553000	2.241000	1.288	0.892	57297	39706	0.6930
+engines_atg-video-1_04_hayabusa.mr	2	2.000	1.545000	1.748000	1.294	1.144	57092	50462	0.8839
+engines_atg-video-1_05_honda_vtec.mr	2	2.000	1.520000	1.703000	1.316	1.174	58031	51795	0.8925
+engines_atg-video-1_06_subaru_ej25.mr	2	2.000	1.507000	1.743000	1.327	1.147	58532	50606	0.8646
+engines_atg-video-1_07_audi_i5.mr	2	2.000	1.628000	1.848000	1.229	1.082	54190	47739	0.8810
+engines_atg-video-1_08_radial_5.mr	2	2.007	1.487000	2.364000	1.345	0.846	59535	37448	0.6290
+engines_atg-video-2_01_subaru_ej25_eh.mr	2	2.000	1.513000	1.848000	1.322	1.082	58299	47731	0.8187
+engines_atg-video-2_02_subaru_ej25_uh.mr	2	2.000	1.517000	1.845000	1.318	1.084	58146	47809	0.8222
+engines_atg-video-2_03_2jz.mr	2	2.006	1.278000	2.417000	1.565	0.827	69207	36594	0.5288
+engines_atg-video-2_04_60_degree_v6.mr	2	2.006	1.320000	2.466000	1.515	0.811	67005	35867	0.5353
+engines_atg-video-2_05_odd_fire_v6.mr	2	2.006	1.303000	2.467000	1.535	0.811	67880	35852	0.5282
+engines_atg-video-2_06_even_fire_v6.mr	2	2.006	1.291000	2.469000	1.549	0.810	68510	35823	0.5229
+engines_atg-video-2_07_gm_ls.mr	2	2.006	1.725000	2.640000	1.159	0.758	51274	33503	0.6534
+engines_atg-video-2_08_ferrari_f136_v8.mr	2	2.006	1.716000	2.918000	1.166	0.685	51543	30311	0.5881
+engines_atg-video-2_09_radial_9.mr	2	2.006	1.657000	2.993000	1.207	0.668	53378	29551	0.5536
+engines_atg-video-2_10_lfa_v10.mr	2	2.014	1.543000	2.792000	1.296	0.716	57557	31809	0.5527
+engines_atg-video-2_11_merlin_v12.mr	2	2.009	1.718000	2.451000	1.164	0.816	51563	36142	0.7009
+engines_atg-video-2_12_ferrari_412_t2.mr	2	2.006	1.406000	2.140000	1.422	0.935	62907	41330	0.6570

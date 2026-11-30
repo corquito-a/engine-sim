@@ -455,6 +455,39 @@ fn taps(response: &[f32], window: &[f32]) -> f32 {
     sum
 }
 
+/// The head of every lane: lane `j`'s first `j + 1` taps, in `f`'s order.
+#[inline]
+fn multi_heads<const LANES: usize>(
+    response: &[f32],
+    samples: &[f32; LANES],
+    out: &mut [f32; LANES],
+) {
+    for j in 0..LANES {
+        let mut acc = 0.0f32;
+
+        for k in 0..=j {
+            acc += response[k] * samples[j - k];
+        }
+
+        out[j] = acc;
+    }
+}
+
+/// The taps the shortest lane runs out of first, added after the main loop.
+#[inline]
+fn multi_tails<const LANES: usize>(
+    response: &[f32],
+    window: &[f32],
+    out: &mut [f32; LANES],
+    main: usize,
+) {
+    for j in 0..LANES - 1 {
+        for m in main..(window.len() - j - 1) {
+            out[j] += response[j + 1 + m] * window[m];
+        }
+    }
+}
+
 impl ConvolutionFilter {
     pub fn new() -> Self {
         Self::default()
@@ -692,6 +725,141 @@ impl ConvolutionFilter {
         b.shift_offset = older(newest, count);
 
         (a_0, a_1, b_0, b_1)
+    }
+
+    /// `LANES` consecutive output samples of this filter, one per lane.
+    ///
+    /// `samples[j]` is the `j`-th newest input, so the returned `[j]` is the
+    /// output for that sample -- the same value `j + 1` successive `f` calls
+    /// would return. Lane `j` sums its own taps in `f`'s order:
+    ///
+    /// ```text
+    /// out(s+j) = h[0]*x[j] + h[1]*x[j-1] + ... + h[j]*x[0]      the head
+    ///          + h[j+1]*w[0] + h[j+2]*w[1] + ...               ascending taps
+    /// ```
+    ///
+    /// where `w[m]` is the `m`-th sample before the batch: the register read from
+    /// `shift_offset + 1`, the position `f` would have left the newest sample in.
+    /// That is the whole of the
+    /// step 4 argument: the lanes are *different sums*, not a reassociated one,
+    /// so each lane can be computed in any width the machine likes -- the order
+    /// inside a lane never changes. That is exactly the distinction that rules out
+    /// FMA (which would round a product-and-add once instead of twice) and rules
+    /// out partial sums (which would change one lane's own order), and it is why
+    /// this can be vectorised at all.
+    ///
+    /// The tails are the `LANES - 1` taps that the shortest lane does not have;
+    /// they are added after the loop, still ascending, still per lane.
+    pub fn f_multi<const LANES: usize>(&mut self, samples: &[f32; LANES]) -> [f32; LANES] {
+        let count = self.sample_count;
+
+        // Too short to interleave, or nothing to interleave with: one sample at a
+        // time is the same answer.
+        if count < LANES {
+            let mut out = [0.0f32; LANES];
+            for (j, &x) in samples.iter().enumerate() {
+                out[j] = self.f(x);
+            }
+            return out;
+        }
+
+        let offset = self.shift_offset;
+        let response = &self.impulse_response;
+        // `shift_offset` is the slot the next sample will be written to, so the
+        // newest sample already in the register is one position newer: that is
+        // where `f` would have put it, and where this batch's history starts.
+        let window = &self.shift_register[offset + 1..offset + 1 + count];
+
+        let mut out = [0.0f32; LANES];
+        multi_heads(response, samples, &mut out);
+
+        let main = count - LANES;
+        for m in 0..main {
+            let v = window[m];
+            for (j, acc) in out.iter_mut().enumerate() {
+                *acc += response[j + 1 + m] * v;
+            }
+        }
+
+        multi_tails(response, window, &mut out, main);
+
+        self.push_multi(samples);
+
+        out
+    }
+
+    /// Eight consecutive samples, through AVX2 when the machine has it.
+    ///
+    /// The vector path computes the same heads, the same `LANES` chains in the
+    /// same order and the same tails as [`Self::f_multi`]; the only difference is
+    /// that eight `+=` in one step become one `vaddps`. No FMA: the multiply and
+    /// the add stay two roundings, which is what keeps the result bit-identical
+    /// to the scalar path (and `multi_lane_kernels_are_bit_identical` checks it).
+    pub fn f_multi8(&mut self, samples: [f32; 8]) -> [f32; 8] {
+        #[cfg(target_arch = "x86_64")]
+        {
+            if self.sample_count >= 8 && std::is_x86_feature_detected!("avx2") {
+                // SAFETY: the feature was just detected.
+                return unsafe { self.f_multi8_avx2(&samples) };
+            }
+        }
+
+        self.f_multi(&samples)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn f_multi8_avx2(&mut self, samples: &[f32; 8]) -> [f32; 8] {
+        use std::arch::x86_64::*;
+
+        let count = self.sample_count;
+        let offset = self.shift_offset;
+        let response = &self.impulse_response;
+        // See `f_multi`: one position newer than the write offset.
+        let window = &self.shift_register[offset + 1..offset + 1 + count];
+
+        let mut heads = [0.0f32; 8];
+        multi_heads(response, samples, &mut heads);
+
+        let mut acc = _mm256_loadu_ps(heads.as_ptr());
+        let main = count - 8;
+
+        for m in 0..main {
+            let v = _mm256_set1_ps(*window.get_unchecked(m));
+            let h = _mm256_loadu_ps(response.as_ptr().add(1 + m));
+            acc = _mm256_add_ps(acc, _mm256_mul_ps(h, v));
+        }
+
+        let mut out = [0.0f32; 8];
+        _mm256_storeu_ps(out.as_mut_ptr(), acc);
+
+        multi_tails(response, window, &mut out, main);
+
+        self.push_multi(samples);
+
+        out
+    }
+
+    /// Writes `samples` into the register and steps the offset, exactly as
+    /// `LANES` successive `f` calls would.
+    ///
+    /// `f` writes at `shift_offset` and *then* steps to `older(shift_offset)`, so
+    /// after a sample the newest one sits at `shift_offset + 1`. Writing first
+    /// here as well is what makes a batch leave the register in the same state a
+    /// run of single samples would: the offset is a write position, not the
+    /// position of the newest sample, and `f_multi`'s history window starts at
+    /// `shift_offset + 1` for that reason.
+    fn push_multi<const LANES: usize>(&mut self, samples: &[f32; LANES]) {
+        let count = self.sample_count;
+        let mut position = self.shift_offset;
+
+        for &x in samples {
+            self.shift_register[position] = x;
+            self.shift_register[position + count] = x;
+            position = older(position, count);
+        }
+
+        self.shift_offset = position;
     }
 }
 
@@ -1140,6 +1308,134 @@ mod tests {
 
             assert_eq!(actual_x.to_bits(), expected_x.to_bits());
             assert_eq!(actual_y.to_bits(), expected_y.to_bits());
+        }
+    }
+
+    /// Eight lanes have to be eight `f` calls, bit for bit, at every wrap
+    /// position and through both kernels -- the scalar `f_multi` and the AVX2
+    /// `f_multi8`, which is where a machine's one-rounding FMA would show up as a
+    /// last-bit difference if the compiler ever fused the multiply and the add.
+    #[test]
+    fn multi_lane_kernels_are_bit_identical() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f32
+        };
+
+        // Lengths on both sides of 8 (the shorter ones take the fallback), every
+        // wrap phase of the short ones, and the two sizes the engine actually
+        // runs: `assets/main.mr`'s 5 636 and the 10 000-tap clip.
+        for n in [1usize, 2, 7, 8, 9, 13, 16, 40, 5_636, 10_000] {
+            let mut single = ConvolutionFilter::new();
+            single.initialize(n);
+            for i in 0..n {
+                single.impulse_response_mut()[i] = (next() / 1e6) - 0.5;
+            }
+
+            let mut scalar = single.clone();
+            let mut vector = single.clone();
+            let rounds = if n > 40 { 3 } else { (2 * n + 7) / 8 + 2 };
+
+            for _ in 0..rounds {
+                let samples: [f32; 8] = std::array::from_fn(|_| next() / 1e5);
+
+                let mut want = [0.0f32; 8];
+                for (j, &x) in samples.iter().enumerate() {
+                    want[j] = single.f(x);
+                }
+
+                let got_scalar = scalar.f_multi(&samples);
+                let got_vector = vector.f_multi8(samples);
+
+                for j in 0..8 {
+                    assert_eq!(
+                        got_scalar[j].to_bits(),
+                        want[j].to_bits(),
+                        "f_multi, n = {n}, lane {j}"
+                    );
+                    assert_eq!(
+                        got_vector[j].to_bits(),
+                        want[j].to_bits(),
+                        "f_multi8, n = {n}, lane {j}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A batch and a lone sample have to leave the register in the same state.
+    ///
+    /// `f` writes at `shift_offset` and *then* steps to `older(shift_offset)`, so
+    /// the offset names a write position and the newest sample sits one position
+    /// newer. `f_multi` reads its history from `shift_offset + 1` for exactly
+    /// that reason, and `push_multi` writes and then steps to match.
+    ///
+    /// No test that keeps one path to itself can see either half being wrong:
+    /// `multi_lane_kernels_are_bit_identical` passes with the two conventions
+    /// disagreeing, because each is exact on its own. The disagreement only
+    /// shows where they meet, which is what the synthesizer does at the end of
+    /// every block -- whole batches of eight, then the remainder a sample at a
+    /// time (440 = 55 * 8, so one sample is left over). That is how the first
+    /// version of this shipped: eight-wide output was right up to sample 439 and
+    /// one to three LSB off from sample 440 on.
+    #[test]
+    fn batches_and_lone_samples_can_be_mixed() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f32 / 1e5
+        };
+
+        for n in [1usize, 2, 8, 9, 16, 194, 5_636, 10_000] {
+            let mut base = ConvolutionFilter::new();
+            base.initialize(n);
+            for i in 0..n {
+                base.impulse_response_mut()[i] = (next() / 1e6) - 0.5;
+            }
+
+            let mut single = base.clone();
+            let mut batched = base.clone();
+
+            for round in 0..200 {
+                // A lone sample first on even rounds, so both orders of the
+                // transition are covered: single into batch and batch into single.
+                if round % 2 == 0 {
+                    let x = next();
+                    assert_eq!(
+                        batched.f(x).to_bits(),
+                        single.f(x).to_bits(),
+                        "n = {n}, round {round}: lone sample after a batch"
+                    );
+                }
+
+                let batch: [f32; 8] = std::array::from_fn(|_| next());
+                let mut want = [0.0f32; 8];
+                for (j, &x) in batch.iter().enumerate() {
+                    want[j] = single.f(x);
+                }
+                let got = batched.f_multi8(batch);
+                for j in 0..8 {
+                    assert_eq!(
+                        got[j].to_bits(),
+                        want[j].to_bits(),
+                        "n = {n}, round {round}, lane {j}"
+                    );
+                }
+
+                if round % 2 == 1 {
+                    let x = next();
+                    assert_eq!(
+                        batched.f(x).to_bits(),
+                        single.f(x).to_bits(),
+                        "n = {n}, round {round}: lone sample after a batch"
+                    );
+                }
+            }
         }
     }
 

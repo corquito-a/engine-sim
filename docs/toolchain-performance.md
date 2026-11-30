@@ -495,3 +495,154 @@ kernel:
 
 `perf/e44a516.tsv` is this step's before, `perf/fbc3ef2.tsv` its after.
 
+## 14. Eight lanes (item 4, step 4)
+
+Step 3 made the register contiguous; step 4 spends that on width. Eight output
+samples per pass, one per AVX2 lane, one tap broadcast to all eight:
+
+```text
+out(s+j) = h[0]*x[j] + h[1]*x[j-1] + ... + h[j]*x[0]      the head
+         + h[j+1]*w[0] + h[j+2]*w[1] + ...               ascending taps
+```
+
+Each lane is its own sum, taken in `f`'s order, so no output bit moves
+(`docs/plan-item4.md` §4.2). The multiply and the add are separate intrinsics —
+`avx2`, never `avx2,fma` — because a fused multiply-add rounds once where `f`
+rounds twice. AVX-512 is on this machine and unused: §1 found `target-cpu` flags
+buy nothing on top of fat LTO and are not portable, and the dispatch here is
+`is_x86_feature_detected!` with a scalar fallback, not a build default.
+
+`pair_bench`, best of six runs, this Xeon, 44 100 samples, ns/tap:
+
+| variant | 5 636 taps | 10 000 taps |
+| --- | --- | --- |
+| `f` (one chain) | 0.71 | 0.71 |
+| `f_pair_two` (the step-3 stereo path) | 0.65 | 0.64 |
+| `f_multi8` | **0.09** | **0.09** |
+
+1.41 G mac/s to 11.2 G mac/s: **7.9×**. 2 022-tap responses measure the same
+0.09–0.10 ns/tap, so it is a kernel property and not a cache-size story.
+
+At the frame level this one is finally resolvable, which is the difference from
+§13. `PERF_REPEAT=3`, 21 assets, 2 s of audio each, `port_over_orig`:
+
+| | before (at `70561d2`) | after (`perf/1a3d219.tsv`) |
+| --- | --- | --- |
+| geometric mean `port_over_orig` | 0.8234 | 0.6803 |
+| arithmetic mean | 0.8316 | 0.6927 |
+| median | 0.8065 | 0.6570 |
+| port RTF, all assets | 1.13× | 1.36× |
+| original RTF, all assets (control) | 0.91× | 0.91× |
+
+−17.4 % on the geometric mean, with the original's own loop moving +0.4 % between
+the two runs. Per asset the change runs from −2.9 % to −35.1 %, and the order is
+the length of the response the asset installs: 1 893–2 022 taps give −3…−4 %,
+5 636–5 979 give −13…−18 %, 6 907 gives −17 %, the 10 000-tap clips −19…−25 %,
+and the one mono 10 000-tap engine −35 %. The convolution is a share of the frame
+loop, and the rest of the per-sample chain and the simulation are untouched by
+this step.
+
+That also explains why the plan's 10–15 % estimate was low: it assumed the filter
+was ~0.2 s of a ~0.97 s render and the filter itself only got 2.5–4×. It got
+7.9×, on a share of the frame that was larger than the estimate.
+
+### 14.1 The offset convention, and the three tests that were not enough
+
+The first version of step 4 was exact in every test it had and wrong in the
+synthesizer. `f` writes at `shift_offset` and then steps to `older(...)`, as the
+reference does; `push_multi` stepped first and wrote second, and `f_multi` read
+its window from `shift_offset` instead of `shift_offset + 1`. Batch and single
+sample therefore used two conventions one register position apart.
+
+No test that keeps one path to itself can see that. `f_multi` against eight `f`
+calls, from the same starting state, agrees to the last bit over 800 rounds of
+eight lanes at every response length tried. The divergence needs a transition,
+and the synthesizer makes one at the end of every block — 441 samples is 55
+batches of eight and one remainder, so sample 440 is the first that can move.
+It moved by 1–3 LSB, from there to the end of every asset:
+`docs/plan-item4.md` §4.4 has the numbers and the two tests that now hold it
+(`batches_and_lone_samples_can_be_mixed`, and the synth's three-width render).
+
+The kernel numbers above are unaffected: the fix changes where the window
+starts, not what is summed. A/B on one tree, best of three runs of
+`engine-sim-cli` per asset: `main.mr` 1 685 → 1 690 ms, `honda_trx520`
+1 201 → 1 196, `2jz` 1 532 → 1 521, which is the same number three times.
+
+A full `measure_performance.sh` run of the fixed tree on `rustc 1.88.0` is
+recorded as `perf/70561d2-1.88.tsv` (its header says `70561d2-dirty` because it
+ran before the fix was committed; it is the tree this commit lands). It puts the
+port at **1.38× real time** — the same as the 1.377× recorded at `1a3d219` — but
+its geometric mean `port_over_orig` is **0.7165** against 0.6803, because the
+*original* ran at 1.00× that session and 0.95× this one. Same port, same speed,
+ratio 5% apart. That is the noise the ratio is supposed to cancel and does not
+once the two columns come from different sessions, which is why the §14 table
+stays as recorded and why every number above is quoted as a pair.
+
+## 15. Installing the pinned toolchain here
+
+`rust/rust-toolchain.toml` pins the compiler, and `rust/tools/bootstrap-toolchain.sh`
+installs it — no rustup, and not in `/tmp`:
+
+```sh
+rust/tools/bootstrap-toolchain.sh            # into .toolchain/rust, ~20 s
+source .toolchain/env.sh                     # PATH, LD_LIBRARY_PATH, CARGO_HOME
+```
+
+The version is read from `rust-toolchain.toml`, so pinning and installing cannot
+drift apart, and the prefix defaults to `.toolchain/rust` **inside the
+checkout**: this environment resets anything outside the workspace folder
+between sessions, and a toolchain outside it is a 560 MB reinstall before the
+first `cargo test`. `.toolchain/` is listed in `.git/info/exclude`, so it is in
+the repository's tree but never in `git status` — 560 MB is not going into a
+commit, and the one-command install is the whole point of not doing so.
+`CARGO_HOME` lives next to it for the same reason: the registry cache is the
+other half of a rebuild.
+
+The components come from the npm registry (`@rustbin/*`), because
+`static.rust-lang.org` is unreachable from here; each tarball ships its own
+`install.sh`, which is what makes the merge a normal prefix. Cargo's package
+version is not the Rust version (`0.89.0` when rustc is `1.88.0`), so the script
+asks the registry for the tarball rather than building its name.
+
+One caveat, and it is the pin's: the mirror stops at **1.88.0**, so
+`rust-toolchain.toml`'s `1.100.0` cannot be installed from here. The script says
+so and suggests `RUST_VERSION=1.88.0` rather than silently installing a
+different compiler than the pin asks for. Everything in this file after §2 that
+says "1.88" was measured on exactly that: the four gates in
+`docs/plan-item4.md` §4.4 were run on it, and the bit-exactness they report is
+the source's, not the compiler's — §4.4 is why that sentence is not obvious.
+
+### 15.1 The oracle's maths check had to be provable
+
+`oracle_maths_check` is what stops the C++ oracle from quietly calling glibc
+while the port calls `engine-sim-maths`. It is three lines of `nm` and
+`objdump`, and both of its halves have been wrong here:
+
+- The first half piped into `grep -q` under `set -o pipefail`. `grep` exits at
+  the first match and kills `nm` with SIGPIPE, so a binary that *contained* `sin`
+  failed the check roughly nine runs in ten — the match was what made it fail.
+  Both listings go to a file now and are searched there.
+- The second half then stopped reporting anything, which is the quieter failure:
+  a binary calling `tan@plt` passed.
+
+`rust/tools/parity/oracle_maths_selftest.sh` builds three binaries — one with no
+archive at all, one that defines its own `sin` and calls the platform's `tan`,
+and one linked against the archive with the flags every harness uses — and fails
+unless the check rejects the first two and accepts the third. It runs in about a
+second once the archive is built.
+
+### 15.2 A table of zeroes is not a measurement
+
+`measure_performance.sh` built its two binaries with `cargo build -p
+engine-sim-cli -p engine-sim-script --examples`, and `--examples` selects the
+example targets *only*: `engine-sim-cli` was never built. The script then ran a
+binary that was not there, parsed no timing line out of the silence, and
+reported every asset at **2000× real time** — passing, because the only failure
+mode it had was being too slow. It looked like the best run on record.
+
+It is `--bins --examples` now, and the script fails if either binary is missing.
+Both of the harness bugs in this section have the same shape: a check that
+reports success because it never ran. The toolchain side has the same lesson at
+§15: a reset that takes `.toolchain/` and the target directory but leaves
+cargo's fingerprints makes `cargo build` say "Finished" in 100 ms and produce
+nothing — `cargo clean -p <crate>` first.
