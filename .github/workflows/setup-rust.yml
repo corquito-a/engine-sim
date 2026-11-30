@@ -1,17 +1,146 @@
-name: setup-rust-env
+name: Rust toolchain
 
-on: [push, pull_request]
+# "Is this machine set up to build this repository, and if not, set it up."
+#
+# The answer is entirely decided by `rust/rust-toolchain.toml`: a channel, a
+# profile and two components. Everything that matters about the Rust half of this
+# project is only true on that compiler -- the LTO ordering in `Cargo.toml`
+# reverses between 1.88 and 1.100 (docs/toolchain-performance.md §2), and the
+# bit-exact traces are only exact for the compiler that recorded them. So the
+# question this job answers is not "is some Rust installed" but "is *this* Rust
+# installed, with *these* components".
+#
+# It installs what is missing and then asserts what it installed, rather than
+# printing versions and hoping someone reads them: `rustc --version` compared
+# against the pin, and the components named by the pin actually present. A run
+# that says "already installed" is the fast path, not a skipped check -- the
+# assertions run either way.
+on:
+  push:
+    paths:
+      - "rust/rust-toolchain.toml"
+      - "rust/tools/bootstrap-toolchain.sh"
+      - ".github/workflows/setup-rust.yml"
+  pull_request:
+    paths:
+      - "rust/rust-toolchain.toml"
+      - "rust/tools/bootstrap-toolchain.sh"
+      - ".github/workflows/setup-rust.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: setup-rust-env-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
-  test:
-    name: cargo test
-    runs-on: ubuntu-latest
+  setup:
+    name: pinned toolchain (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The two the tests job runs on. Windows matters here as much as there:
+        # it is where the setup is least like a developer's Linux box.
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        # One script for both runners. Windows' default is pwsh and Git Bash is
+        # already present on the image, so this costs nothing and means the
+        # assertions below are written once.
+        shell: bash
     steps:
       - uses: actions/checkout@v4
-      - name: Setup Rust
-        uses: actions-use/setup-rust@v1
-        with:
-          toolchain: stable
-          components: rustfmt, clippy
-      - run: rustup --version
-      - run: cargo --version
+
+      # rustup is used directly rather than a marketplace "setup" action on
+      # purpose: the point of this job is the repository's own pin, and an action
+      # that installs a toolchain of its own choosing would hide a pin that has
+      # drifted.
+      - name: Install the pinned toolchain if it is missing
+        run: |
+          set -euo pipefail
+
+          # The same expression `rust/tools/bootstrap-toolchain.sh` uses, on the
+          # same file, so the two installers cannot disagree about the pin.
+          pin="$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust/rust-toolchain.toml | head -1)"
+          if [ -z "$pin" ]; then
+            echo "::error::no 'channel = \"...\"' line in rust/rust-toolchain.toml"
+            exit 1
+          fi
+          profile="$(sed -n 's/^[[:space:]]*profile[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust/rust-toolchain.toml | head -1)"
+          components="$(sed -n 's/^[[:space:]]*components[[:space:]]*=[[:space:]]*\[\(.*\)\].*/\1/p' rust/rust-toolchain.toml | tr -d ' "' )"
+          echo "pin: $pin (profile ${profile:-default}, components ${components:-none})"
+
+          # Every component the pin asks for has to be present for the toolchain
+          # to count as installed -- `rustup toolchain install` is idempotent, so
+          # a toolchain that is missing a component is reinstalled rather than
+          # treated as fine.
+          have_toolchain=false
+          if rustup toolchain list | grep -qE "^${pin}(-| |$)"; then
+            have_toolchain=true
+            installed="$(rustup component list --toolchain "$pin" --installed 2>/dev/null || true)"
+            for component in ${components//,/ }; do
+              if ! printf '%s\n' "$installed" | grep -qE "^${component}(-|$)"; then
+                echo "toolchain $pin is present but $component is not; installing it"
+                have_toolchain=false
+              fi
+            done
+          fi
+
+          if [ "$have_toolchain" = false ]; then
+            args=(toolchain install "$pin" --no-self-update)
+            if [ -n "${profile:-}" ]; then
+              args+=(--profile "$profile")
+            fi
+            for component in ${components//,/ }; do
+              args+=(--component "$component")
+            done
+            echo "running: rustup ${args[*]}"
+            rustup "${args[@]}"
+          else
+            echo "toolchain $pin is already installed with every component the pin names"
+          fi
+
+      - name: Assert the toolchain is the pinned one
+        run: |
+          set -euo pipefail
+
+          pin="$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust/rust-toolchain.toml | head -1)"
+          components="$(sed -n 's/^[[:space:]]*components[[:space:]]*=[[:space:]]*\[\(.*\)\].*/\1/p' rust/rust-toolchain.toml | tr -d ' "' )"
+          failed=0
+
+          # Asked from inside `rust/`, because that is the directory the override
+          # in `rust-toolchain.toml` applies to -- the same thing a developer's
+          # `cargo build` sees. Asking from the repository root would report
+          # whatever toolchain happens to be the default and prove nothing.
+          actual="$( (cd rust && rustc --version) 2>/dev/null | sed -n 's/^rustc \([0-9][^ ]*\).*/\1/p' || true)"
+          echo "rustc in rust/: $actual"
+          if [ "$actual" != "$pin" ]; then
+            echo "::error::rust/rust-toolchain.toml pins $pin but rustc there is '$actual'"
+            failed=1
+          fi
+
+          echo "cargo: $( (cd rust && cargo --version) )"
+
+          # `cargo fmt`/`cargo clippy` are the two things the other jobs and the
+          # contributor guide tell people to run; a pin that names a component it
+          # cannot actually invoke is not set up.
+          for component in ${components//,/ }; do
+            case "$component" in
+              rustfmt) (cd rust && cargo fmt --version) || failed=1 ;;
+              clippy)  (cd rust && cargo clippy --version) || failed=1 ;;
+              *)       rustup component list --toolchain "$pin" --installed | grep -qE "^${component}(-|$)" || failed=1 ;;
+            esac
+          done
+
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::the toolchain in the checkout is not the one rust/rust-toolchain.toml pins"
+            exit 1
+          fi
+          echo "toolchain $pin with [$components] is in place"
