@@ -3,7 +3,7 @@
 Six steps. Every one of them owes the same three things, and the order below is
 the order they can be paid in without any step having to be redone.
 
-Last verified: 2026-11-29 at `1a3d219`
+Last verified: 2026-11-30 at `0a216c0`
 
 **This file is the tracker.** It is the only place the state of item 4 lives — no
 issue tracker, no spreadsheet, no memory. The table below is the summary; the
@@ -12,10 +12,10 @@ sections further down are the specification each step has to meet.
 | step | what | state | evidence |
 |---|---|---|---|
 | 1 | portable maths: one library, both sides | done | `e591928`; all script-parity gates green, displacement line resolved (below) |
-| 1b | get step 1's 10 % back | in review | `pow` ported from ARM optimized-routines: 2.8x, bit-identical to the C; gate and unit tests in place |
-| 2 | the measuring stick: audio parity + performance record | in review | `8dfa0b4`: 39 renders, 39 baseline hashes, the perf TSV pair; one gap found (§2.3) |
-| 3 | bounds checks and the linearised shift register | in review | `fbc3ef2`: `f_pair_two` −17 % per tap at 5 636 taps, 39/39 renders unchanged; frame-level change inside the noise (§3.3) |
-| 4 | SIMD across output samples | in review | `1a3d219`: eight AVX2 lanes, one sample each — `f_multi8` 0.09 ns/tap against `f`'s 0.71 (7.9×), `port_over_orig` −17.4 % over 21 assets, 39/39 renders unchanged (§4.3) |
+| 1b | get step 1's 10 % back | done | `8b8e88b`: `pow` ported from ARM optimized-routines, 2.8x and bit-identical to the C; gate and unit tests in place |
+| 2 | the measuring stick: audio parity + performance record | done | `8dfa0b4`: 39 renders, 39 baseline hashes, the perf TSV pair; one gap found (§2.3), still the only one |
+| 3 | bounds checks and the linearised shift register | done | `fbc3ef2`: `f_pair_two` −17 % per tap at 5 636 taps, 39/39 renders unchanged; frame-level change inside the noise (§3.3) |
+| 4 | SIMD across output samples | done | `9791fea` (merged as `0a216c0`): eight AVX2 lanes, one sample each — `f_multi8` 0.09 ns/tap against `f`'s 0.71 (7.9×), `port_over_orig` −17.4 % over 21 assets, 39/39 renders unchanged (§4.3); the offset-convention bug it first shipped with, and its fix, are §4.4 |
 | 5 | threads across channels | not started | — |
 | 6 | SIMD across chambers | not started | — |
 
@@ -66,7 +66,7 @@ Gates that must be green at the end of each step, on both platforms:
 
 - `tools/parity/run_script_parity.sh` — 13 gates, 0 FAIL
 - `tools/parity/run_dsp_parity.sh`, `tools/parity/run_core_parity.sh`
-- `cargo test --release --locked --all-targets` — 192 tests, 0 fail
+- `cargo test --release --locked --all-targets` — 258 tests, 0 fail
 - `tools/parity/run_audio_parity.sh` — 39 renders, 0 FAIL, and the baseline
   unchanged unless the pull request says why
 
@@ -483,7 +483,7 @@ port ~0.76× real time against the original's ~0.64×, slowest asset 0.59×.
 
 ## 3. Bounds checks and the linearised shift register
 
-**State:** `in review` (`fbc3ef2`). Cheapest of the four kernels; bookkeeping
+**State:** `done` (`fbc3ef2`). Cheapest of the four kernels; bookkeeping
 only, no arithmetic reordered.
 
 ### 3.1 What changed
@@ -575,7 +575,7 @@ baseline).
 
 ## 4. SIMD across output samples
 
-**State:** `in review` (`1a3d219`, fixed in §4.4). The main win: eight *output
+**State:** `done` (`9791fea`, merged as `0a216c0`; §4.4 is the fix). The main win: eight *output
 samples* at a time, one per lane, the tap broadcast to all eight.
 
 ### 4.1 What changed

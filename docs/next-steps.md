@@ -14,14 +14,14 @@ than in adjectives.
 
 | fact | number |
 |---|---|
-| tests | 184 (`cargo test --release --all-targets`), ~10 s warm, ~2.5 min from a cold target dir |
+| tests | 258 (`cargo test --release --all-targets`), ~15 s warm, ~2.5 min from a cold target dir |
 | parity gates | 13, full suite **5 m 50 s** (`RUNNING` alone is ~2.5 min, `DRIVE` ~30 s, `DRIVEN` ~30 s, `ENGINES` ~40 s) |
 | C++ oracle, from scratch | 10 s to clone `piranha`, **45 s** to stage both reference libraries, 5 s to link |
 | one drivetrain-sized run | 930 ms on the port for 20 000 frames / 764 159 checkpoints; the oracle is about the same again, plus the diff |
 | engine wrappers | 20, all with a `vehicle(...)` and a `transmission(...)` of their own |
 | real time | 1.30 x average, slowest asset 1.02 x, setup 0.4–0.7 s (4.0 s for the nine-cylinder radial) — **on the machine that recorded it**. A 2.60 GHz Xeon, same code with the fat-LTO profile: **1.11 x average, slowest 0.88 x** (`radial_9`), setup 0.11–0.41 s after O1/O5a; without fat LTO the same box gives 1.06 x / 0.86 x. See [`toolchain-performance.md`](toolchain-performance.md). The original is 0.75 x average there, so the port still wins every asset, but the absolute figure is a property of the box |
 | shell upstream | `engine_sim_application.cpp` 1 136 lines + `ui_*` 842 + `application_settings.h`; assessment §9 prices the Windows/Direct3D glue at ~35 k LOC, not portable |
-| CI today | `.github/workflows/rust.yml`, two jobs split by question: `tests` (`cargo test --release --all-targets --locked`, ubuntu **and windows**, toolchain pinned by `rust/rust-toolchain.toml`) and `gates` (`run_script_parity.sh` plus the DSP and core traces, ubuntu). 186 tests pass on the pinned toolchain locally; the Windows job is the first proof that the port builds where the original lives. `cmake.yml` (the upstream CMake workflow, which never ran in this fork) was removed in step 4 of item 4. Open: the Windows *parity* gate, and `run_script_parity.sh --only` partitioning |
+| CI today | `.github/workflows/rust.yml`, two jobs split by question: `tests` (`cargo test --release --all-targets --locked`, ubuntu **and windows**, toolchain pinned by `rust/rust-toolchain.toml`) and `gates` (`run_script_parity.sh` plus the DSP and core traces, ubuntu). 258 tests pass on the pinned toolchain locally; the Windows job is the first proof that the port builds where the original lives. `cmake.yml` (the upstream CMake workflow, which never ran in this fork) was removed in step 4 of item 4. Open: the Windows *parity* gate, and `run_script_parity.sh --only` partitioning |
 
 
 Item 4 — faster with zero bit change — has its own file:
