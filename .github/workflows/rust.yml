@@ -10,6 +10,14 @@
 # The toolchain is pinned by rust/rust-toolchain.toml, so CI and a developer run
 # the same compiler; see docs/toolchain-performance.md for why that matters.
 #
+# `docs/plan-item4.md` is in both path filters even though it is documentation.
+# `check_plan.py` is what keeps that file true -- it fails a pull request that
+# touches a step's code without touching the plan, and any `done` row whose commit
+# is not on the branch -- so a pull request that edits *only* the plan is the one
+# case where the document is the whole change and nothing else would check it.
+# `rust/tools/plan/**` is listed as well although `rust/**` already covers it: the
+# two lists are kept identical so neither has to be read twice to know what runs.
+#
 # Every failing step also posts its own output into the pull request. Hosted
 # runner logs sit behind an endpoint that a sandboxed client cannot read, and a
 # red check with no text is nearly useless; the tail is short on purpose.
@@ -30,6 +38,8 @@ on:
       - "rust/**"
       - "dependencies/submodules/piranha/**"
       - ".github/workflows/rust.yml"
+      - "docs/plan-item4.md"
+      - "rust/tools/plan/**"
   workflow_dispatch:
 
 concurrency:
