@@ -130,6 +130,17 @@ fn main() {
     }
     report("f_pair_two: 2 samples, 2 channels", t.elapsed().as_secs_f64(), (4 * taps * (samples / 2)) as f64, (taps * samples) as f64);
 
+    let mut m = ConvolutionFilter::new();
+    m.initialize(taps);
+    fill(m.impulse_response_mut());
+    let t = Instant::now();
+    for _ in 0..samples / 8 {
+        let block: [f32; 8] = [x, -x, x, -x, x, -x, x, -x];
+        let out = m.f_multi8(block);
+        acc += out[0] + out[7];
+    }
+    report("f_multi8: 8 samples, 1 filter", t.elapsed().as_secs_f64(), (8 * taps * (samples / 8)) as f64, (taps * samples) as f64);
+
     // --- the shape of a K-sample pass ------------------------------------------
     let h: Vec<f32> = (0..taps).map(|i| ((i % 97) as f32 - 48.0) / 1000.0).collect();
     let r: Vec<f32> = (0..taps).map(|i| (i as f32 * 0.001) - 3.0).collect();

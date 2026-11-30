@@ -332,6 +332,18 @@ impl Synthesizer {
     /// Body of `Synthesizer::renderAudio()` without the condition-variable
     /// wait: pull one block of input, render it, return the block length.
     pub fn render_block(&mut self, rng: &mut Rng) -> usize {
+        self.render_block_with(rng, 8)
+    }
+
+    /// The same, with the widest convolution pass it is allowed to use.
+    ///
+    /// `width` is how many output samples the convolution may batch at once:
+    /// eight (one AVX2 lane each), two (the `f_two`/`f_pair_two` paths), or one,
+    /// which is the reference's own order. The rendered audio has to be
+    /// identical at every width, and `every_batching_width_renders_the_same_audio`
+    /// is what says so. Nothing outside this file has any reason to pass
+    /// anything but eight.
+    fn render_block_with(&mut self, rng: &mut Rng, width: usize) -> usize {
         let available = self.audio_buffer.size();
         let n = (2000i64 - available as i64).max(0) as usize;
         let n = n.min(self.input_channels[0].data.size());
@@ -363,7 +375,31 @@ impl Synthesizer {
         // and the odd last sample of a block, goes through the one-sample path.
         let mut i = 0;
 
-        if self.filters[0].convolution.sample_count() >= 2 {
+        // Eight samples at a time first: `f_multi8` puts one *output sample* in
+        // each AVX2 lane, so eight samples of one channel, or eight of each of
+        // two, cost about what four scalar chains cost. Every lane is a separate
+        // sum in `f`'s order, which is why this is exact (see `ConvolutionFilter`).
+        if width >= 8 && self.filters[0].convolution.sample_count() >= 8 {
+            if self.input_channel_count == 1 {
+                while i + 8 <= n {
+                    for sample in self.render_audio_eight(i, rng) {
+                        self.audio_buffer.write(sample);
+                    }
+                    i += 8;
+                }
+            } else if self.input_channel_count == 2
+                && self.filters[1].convolution.sample_count() >= 8
+            {
+                while i + 8 <= n {
+                    for sample in self.render_audio_eight_stereo(i, rng) {
+                        self.audio_buffer.write(sample);
+                    }
+                    i += 8;
+                }
+            }
+        }
+
+        if width >= 2 && self.filters[0].convolution.sample_count() >= 2 {
             if self.input_channel_count == 1 {
                 while i + 1 < n {
                     let (first, second) = self.render_audio_pair(i, rng);
@@ -467,6 +503,76 @@ impl Synthesizer {
         }
 
         self.finish_sample(signal)
+    }
+
+    /// Eight consecutive samples of a mono signal, one per AVX2 lane.
+    ///
+    /// The `rand()` draws are taken in the same order the one- and two-sample
+    /// paths take them -- sample by sample, channel by channel within a sample --
+    /// and `finish_sample` still runs once per sample, in order, so every
+    /// stateful filter in the chain (jitter, DC, derivative, the shared air-noise
+    /// low pass, the leveler, the antialiaser) advances exactly as it does one
+    /// sample at a time. Only the convolution is batched, and each of its eight
+    /// lanes is a separate sum in `f`'s order.
+    fn render_audio_eight(&mut self, input_sample: usize, rng: &mut Rng) -> [i16; 8] {
+        debug_assert_eq!(self.input_channel_count, 1);
+
+        let air_noise = self.audio_parameters.air_noise;
+        let df_f_mix = self.audio_parameters.df_f_mix;
+        let conv_amount = self.audio_parameters.convolution;
+
+        let mut inputs = [0.0f32; 8];
+        for (j, value) in inputs.iter_mut().enumerate() {
+            *value = self.channel_input(0, input_sample + j, rng, air_noise, df_f_mix);
+        }
+
+        let convolution = self.filters[0].convolution.f_multi8(inputs);
+
+        let mut out = [0i16; 8];
+        for j in 0..8 {
+            // Accumulated into a fresh zero exactly as `render_audio` does, so the
+            // sign of a zero comes out the same.
+            let mut signal = 0.0f32;
+            signal += conv_amount * convolution[j] + (1.0 - conv_amount) * inputs[j];
+            out[j] = self.finish_sample(signal);
+        }
+
+        out
+    }
+
+    /// Eight consecutive samples of each channel, one lane per sample.
+    fn render_audio_eight_stereo(&mut self, input_sample: usize, rng: &mut Rng) -> [i16; 8] {
+        debug_assert_eq!(self.input_channel_count, 2);
+
+        let air_noise = self.audio_parameters.air_noise;
+        let df_f_mix = self.audio_parameters.df_f_mix;
+        let conv_amount = self.audio_parameters.convolution;
+
+        let mut left_in = [0.0f32; 8];
+        let mut right_in = [0.0f32; 8];
+
+        // Sample order, channel order within a sample: the order the reference
+        // makes its `rand()` draws in, whatever the batch size.
+        for j in 0..8 {
+            left_in[j] = self.channel_input(0, input_sample + j, rng, air_noise, df_f_mix);
+            right_in[j] = self.channel_input(1, input_sample + j, rng, air_noise, df_f_mix);
+        }
+
+        let (left, right) = self.filters.split_at_mut(1);
+        let left_out = left[0].convolution.f_multi8(left_in);
+        let right_out = right[0].convolution.f_multi8(right_in);
+
+        let mut out = [0i16; 8];
+        for j in 0..8 {
+            // The two channels' contributions, in the order `render_audio`
+            // accumulates them.
+            let mut signal = 0.0f32;
+            signal += conv_amount * left_out[j] + (1.0 - conv_amount) * left_in[j];
+            signal += conv_amount * right_out[j] + (1.0 - conv_amount) * right_in[j];
+            out[j] = self.finish_sample(signal);
+        }
+
+        out
     }
 
     /// Two consecutive samples of a mono signal, one pass over the impulse
@@ -679,6 +785,101 @@ mod tests {
         synth.read_audio_output(&mut vec![0i16; 4096]);
         synth.end_input_block();
         assert_eq!(synth.latency, 0);
+    }
+
+    /// Eight output samples per pass is a claim about arithmetic, not about
+    /// speed: the batching may not move a single sample. This drives the same
+    /// synthesizer state three times -- eight samples at a time, two, and one --
+    /// over a 10 000-tap response and a block layout that leaves a remainder,
+    /// and requires the three to agree sample for sample, on one channel and on
+    /// two.
+    ///
+    /// The remainder is the point. Whoever fixed the batching first had the
+    /// offset conventions of `f` and `f_multi` disagreeing by one register
+    /// position: each path was exact on its own, and the first sample after a
+    /// batch was not. A block is 441 samples, so 55 batches of eight are
+    /// followed by exactly that one sample -- sample 440 is the first that can
+    /// show it.
+    #[test]
+    fn every_batching_width_renders_the_same_audio() {
+        fn synth(channels: usize) -> Synthesizer {
+            let mut synth = Synthesizer::new();
+            synth.initialize(&SynthesizerParameters {
+                input_channel_count: channels,
+                input_buffer_size: 4096,
+                audio_buffer_size: 44100,
+                input_sample_rate: 10000.0,
+                audio_sample_rate: 44100.0,
+                initial_audio_parameters: AudioParameters::default(),
+            });
+
+            // The engine's own clip: 10 000 taps is the cap an exhaust response
+            // reaches, and the amplitude stays above the >100 threshold the
+            // synthesizer uses to find the response's end, so all 10 000 taps are
+            // kept. That matters: the batched paths only run at eight taps or
+            // more, and `f_multi`'s main loop is `sample_count - 8` long.
+            for channel in 0..channels {
+                let response: Vec<i16> = (0..10_000)
+                    .map(|i| {
+                        let value = ((i as i64 * 7919 + channel as i64 * 104_729) % 2001) - 1000;
+                        let amplitude = 20_000 / (1 + i as i64 / 200);
+                        (value * amplitude / 2000) as i16
+                    })
+                    .collect();
+                synth.initialize_impulse_response(&response, 1.0, channel);
+            }
+
+            synth
+        }
+
+        const BLOCKS: usize = 40;
+
+        fn render(channels: usize, width: usize) -> Vec<i16> {
+            let mut synth = synth(channels);
+            let mut rng = Rng::new(7);
+            let mut out = Vec::new();
+
+            for block in 0..BLOCKS {
+                // 100 input samples at 10 kHz is 441 at 44.1 kHz: 55 batches of
+                // eight and a one-sample remainder, so every path is used.
+                for i in 0..100 {
+                    let frame = (block * 100 + i) as i64;
+                    let left = ((frame * 7919 % 2001) - 1000) as f64 / 1000.0;
+                    let right = ((frame * 104_729 % 2001) - 1000) as f64 / 1000.0;
+                    match channels {
+                        1 => synth.write_input(&[0.5 * left]),
+                        _ => synth.write_input(&[0.5 * left, 0.5 * right]),
+                    }
+                }
+                synth.end_input_block();
+                synth.render_block_with(&mut rng, width);
+                let mut audio = vec![0i16; 4096];
+                let produced = synth.read_audio_output(&mut audio);
+                out.extend_from_slice(&audio[..produced]);
+            }
+
+            out
+        }
+
+        for channels in [1usize, 2] {
+            let eight = render(channels, 8);
+            let two = render(channels, 2);
+            let one = render(channels, 1);
+
+            assert_eq!(eight.len(), one.len(), "{channels} channels");
+            assert_eq!(two.len(), one.len(), "{channels} channels");
+            assert_ne!(eight.iter().filter(|s| **s != 0).count(), 0);
+
+            for (name, other) in [("two", &two), ("one", &one)] {
+                if let Some(index) = eight.iter().zip(other.iter()).position(|(a, b)| a != b) {
+                    panic!(
+                        "{channels} channels: eight-wide and {name}-wide disagree at \
+                         sample {index}: {} != {}",
+                        eight[index], other[index]
+                    );
+                }
+            }
+        }
     }
 
     /// Golden output from `tools/parity/dsp_reference.cpp`'s synthesizer case:
