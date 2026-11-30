@@ -3,7 +3,7 @@
 Six steps. Every one of them owes the same three things, and the order below is
 the order they can be paid in without any step having to be redone.
 
-Last verified: 2026-11-29 at `fbc3ef2`
+Last verified: 2026-11-29 at `1a3d219`
 
 **This file is the tracker.** It is the only place the state of item 4 lives — no
 issue tracker, no spreadsheet, no memory. The table below is the summary; the
@@ -15,7 +15,7 @@ sections further down are the specification each step has to meet.
 | 1b | get step 1's 10 % back | in review | `pow` ported from ARM optimized-routines: 2.8x, bit-identical to the C; gate and unit tests in place |
 | 2 | the measuring stick: audio parity + performance record | in review | `8dfa0b4`: 39 renders, 39 baseline hashes, the perf TSV pair; one gap found (§2.3) |
 | 3 | bounds checks and the linearised shift register | in review | `fbc3ef2`: `f_pair_two` −17 % per tap at 5 636 taps, 39/39 renders unchanged; frame-level change inside the noise (§3.3) |
-| 4 | SIMD across output samples | not started | — |
+| 4 | SIMD across output samples | in review | `1a3d219`: eight AVX2 lanes, one sample each — `f_multi8` 0.09 ns/tap against `f`'s 0.71 (7.9×), `port_over_orig` −17.4 % over 21 assets, 39/39 renders unchanged (§4.3) |
 | 5 | threads across channels | not started | — |
 | 6 | SIMD across chambers | not started | — |
 
@@ -237,10 +237,10 @@ comparison is made portable.
 
 **CI, on `7a8529d`:** `tests (ubuntu-latest)` pass, `tests (windows-latest)`
 pass -- for the first time -- and `parity gates (ubuntu)` pass. The remaining red
-job is `build`, which is the upstream project's CMake workflow inherited with the
-C++ tree: it fails at job setup in three seconds and has never run in this fork.
-It is not part of this branch's work and should be deleted or replaced rather than
-chased.
+job was `build`, the upstream project's CMake workflow inherited with the C++
+tree: it failed at job setup in three seconds and never ran in this fork. It has
+now been deleted (step 4) rather than chased -- the port builds its own C++ oracle
+from source in the parity gates, so nothing there depended on it.
 
 Not explained, and recorded as such: the `775 cc` one CI run reported for this
 line. It came from an older revision of the recorded fixture and cannot arise
@@ -575,17 +575,189 @@ baseline).
 
 ## 4. SIMD across output samples
 
-The main win. 2/4/8 lanes, one *output sample* per lane, broadcast tap.
+**State:** `in review` (`1a3d219`, fixed in §4.4). The main win: eight *output
+samples* at a time, one per lane, the tap broadcast to all eight.
 
-Why exact: each lane sums its own taps in the same order. Nothing is
-reassociated — the lanes are different sums, which is exactly the distinction
-that rules out FMA and partial sums but permits this.
+### 4.1 What changed
 
-Expected: 2.5–4× on the filter; ~10–15 % end-to-end on audio-heavy assets (the
-filter is ~0.2 s of a ~0.97 s render at 5 636 taps).
+Step 3's doubled register is what makes this possible: the `count` samples the
+next output needs are one contiguous run, so a tap is one value broadcast against
+eight neighbouring outputs. Lane `j` is the output for sample `s + j`, and its
+sum is
 
-Accept: contract above; audio manifest byte-identical; the kernel bench shows the
-predicted multiple or the PR explains the shortfall.
+```text
+out(s+j) = h[0]*x[j] + h[1]*x[j-1] + ... + h[j]*x[0]      the head
+         + h[j+1]*w[0] + h[j+2]*w[1] + ...               ascending taps
+```
+
+`ConvolutionFilter::f_multi::<LANES>` is that loop in plain scalar Rust and runs
+on any machine; `f_multi8` calls `f_multi8_avx2` when the response is at least
+eight taps and `is_x86_feature_detected!("avx2")`, and `f_multi` otherwise. The
+head is scalar (lane `j` has at most seven taps there), the main loop is
+`_mm256_set1_ps(window[m])` against `_mm256_mul_ps`/`_mm256_add_ps`, and the
+`LANES - 1` tails — the taps the shortest lane runs out of first — are added
+after it, still per lane and still ascending. `push_multi` writes the eight new
+samples into both copies of the register and advances the offset eight times.
+
+In the synthesizer, `render_audio_eight` and `render_audio_eight_stereo` take the
+`rand()` draws in the reference's order (sample by sample, channel by channel
+within a sample), run `finish_sample` once per sample in order, and so advance
+every stateful filter in the chain — jitter, DC, derivative, air noise, the
+shared low pass, the leveler, the antialiaser — exactly as the one-sample path
+does. Only the convolution is batched. `render_block` takes the eight-lane path
+when the response is long enough for it and eight samples of the block are left;
+the 2- and 1-sample paths still cover what remains.
+
+Eight lanes, not 2/4/8: the width is a `const` parameter of `f_multi`, so a
+narrower instantiation is a one-line change, but nothing needs one. Two lanes
+would be `f_two` with extra steps, and this machine has AVX-512 as well as AVX2;
+§1 of `docs/toolchain-performance.md` is why the wider register is not used —
+`target-cpu` flags bought nothing on top of fat LTO and are not portable, and the
+dispatch here is a run-time check, not a build default.
+
+### 4.2 Why no output bit can move
+
+Each lane accumulates its own taps, in `f`'s order, starting from zero, ending at
+the same tap. The lanes are *different sums*, not one reassociated sum: the order
+inside a lane never changes, whatever the width. That is exactly the line that
+permits this and forbids two neighbours —
+
+- **FMA** would round `h[k] * x` + accumulator once instead of twice, so the
+  kernel uses `_mm256_mul_ps` followed by `_mm256_add_ps` and never
+  `_mm256_fmadd_ps`. The target feature is `avx2`, not `avx2,fma`, and the
+  multiply and the add stay separate intrinsics; the unit test below would catch
+  a fused pair on the last bit.
+- **partial sums** would change one lane's own order, so there are none: the head
+  is added in order, then the main taps ascending, then the tails.
+
+`multi_lane_kernels_are_bit_identical` runs eight successive samples through
+`f_multi` and `f_multi8` on responses of 1, 2, 7, 8, 9, 13, 16, 40, 5 636 and
+10 000 taps — the lengths that take the fallback, every wrap phase of the short
+ones, and the two sizes the engine actually installs — and requires every lane to
+be bit-equal to the value eight successive `f` calls return.
+
+The wiring is where the risk actually is, because the chain around the
+convolution is stateful and the draws are ordered. Three things hold it:
+
+- the gate: `run_dsp_parity.sh`, 21 375 filter outputs bit-identical, and
+  `run_audio_parity.sh`, 39 renders against the reference and the baseline, both
+  green on this step's tree;
+- an instrumented build, since reverted, confirmed the eight-lane path is
+  actually taken for both shapes — `main.mr` is mono with one 5 636-tap response,
+  the stereo `atg-video` engines carry two — so the gates were not passing on a
+  path that never runs;
+- `assets/main.mr` renders 44 100 samples a second in 735-sample frames: 91
+  eight-sample batches and a 7-sample remainder per frame, so the batch path and
+  the leftover path both run in every frame of every render.
+
+### 4.3 Measured
+
+`pair_bench`, best of six runs of one build, this Xeon, 44 100 samples:
+
+| variant | 5 636 taps | 10 000 taps |
+| --- | --- | --- |
+| `f` (one chain) | 0.71 | 0.71 |
+| `f_two` | 0.71 | 0.71 |
+| `f_pair` | 0.71 | 0.71 |
+| `f_pair_two` (the stereo path) | 0.65 | 0.64 |
+| `f_multi8` (eight lanes) | **0.09** | **0.09** |
+
+ns/tap. The scalar chain moves 1.41 G mac/s, the eight-lane kernel 11.2 G mac/s —
+**7.9×**, against the 2.5–4× the plan expected, and 2 022-tap responses give the
+same 0.09–0.10 ns/tap, so this is not a long-response effect.
+
+Frame level, `PERF_REPEAT=3`, 21 assets, 2 s of audio each: the before run at
+`70561d2`, the after run recorded from this commit as `perf/1a3d219.tsv`. The
+`port_over_orig` column — the port's loop over the original's, measured next to
+each other, which is what step 3 established as the only comparable number —
+moves like this:
+
+| asset | response | before | after | change |
+| --- | --- | --- | --- | --- |
+| `main.mr` | 1 × 5 636 | 0.986 | 0.824 | −16.4 % |
+| `atg-video-1/01_honda_trx520` | 1 × 10 000 | 1.012 | 0.657 | −35.1 % |
+| `atg-video-2/06_even_fire_v6` | 2 × 10 000 | 0.701 | 0.523 | −25.4 % |
+| `atg-video-2/03_2jz` | 2 × 10 000 | 0.701 | 0.529 | −24.6 % |
+| `atg-video-2/08_ferrari_f136_v8` | 2 × 10 000 | 0.725 | 0.588 | −18.9 % |
+| `atg-video-2/11_merlin_v12` | 2 × 5 979 | 0.807 | 0.701 | −13.1 % |
+| `atg-video-1/03_harley_davidson_shovelhead` | 2 × 5 979 | 0.823 | 0.693 | −15.8 % |
+| `atg-video-1/04_hayabusa` | 2 × 2 022 | 0.910 | 0.884 | −2.9 % |
+
+Over all 21: geometric mean 0.8234 → 0.6803, **−17.4 %** (arithmetic mean −16.7 %,
+median −18.5 %). The original's own loop moved +0.4 % between the two runs, which
+is the drift control the same pair provides; the change is more than forty
+times it. The port renders 1.36× real time to the original's 0.91× on the after
+run, and the slowest asset goes from 0.93× to 1.16×.
+
+The spread is the response length, and it is the only thing that orders the
+table. The four assets that gain 2.9–4.1 % install 1 893–2 022-tap anechoic
+responses (`mild_exhaust_0`, `minimal_muffling_03`); the rest group by the length
+of what they convolve — 2 × 5 979 taps −13…−18 %, 1 × 5 636 −16…−17 %,
+2 × 6 907 −17 %, the 10 000-tap clips −19…−25 %, and the one mono 10 000-tap
+engine at −35 %. That is the frame's arithmetic: the convolution is a share of
+each loop and the change cuts the convolution, not the simulation, not the
+leveler, not the antialiaser. Where the response is a tenth of a second of
+history, the remaining chain is most of what is left.
+
+Even so the gain is larger than the 10–15 % the plan predicted, for a plain
+reason: the prediction put the filter at ~0.2 s of a ~0.97 s render, and the 8×
+then applies to a fifth of the frame, not a tenth. The measured multiple is
+itself twice the predicted one.
+
+Accept: contract above, audio manifest byte-identical — met (unit test, 21 375 DSP
+outputs, 39/39 renders), and the kernel shows 7.9× where the plan asked for
+2.5–4×.
+
+### 4.4 The bug the tests could not see
+
+Step 4 as first written moved 91 612 of 198 595 audio rows on a 120-frame
+`honda_trx520` pull, every one of them in `audio*` and every one 1–3 LSB. The
+synthesizer's block is 441 samples, and the first differing sample was **440**:
+`441 = 55 × 8 + 1`, so sample 440 is the first one the batching can touch at
+all. That was the clue, and the cause was underneath it.
+
+`f` writes the new sample at `shift_offset` and *then* steps to
+`older(shift_offset)`, which is the reference's order — so the offset names a
+write position, and the newest sample in the register sits at `shift_offset + 1`.
+`push_multi` stepped first and wrote second, and `f_multi` read its history
+window from `shift_offset`. Batch and single were therefore using two different
+conventions, one position apart.
+
+Each was exact on its own — that is why nothing caught it. `f_multi` against
+eight `f` calls from the same starting state agrees to the last bit for as long
+as the run stays inside one convention: 800 rounds × 8 lanes, on responses of 1,
+2, 7, 8, 9, 13, 16, 40, 5 636 and 10 000 taps, never a differing bit. The
+disagreement needs a *transition*, and the synthesizer makes one at the end of
+every block: whole batches of eight, then the remainder one sample at a time.
+
+The fix is two lines and no arithmetic: `push_multi` writes then steps, and
+`f_multi`/`f_multi8_avx2` read the register from `shift_offset + 1`. The lanes,
+the tap order, the head and the tails are untouched, so the kernel numbers in
+§4.3 stand.
+
+Two tests now hold it, and both fail on the old code:
+
+- `batches_and_lone_samples_can_be_mixed` (`dsp.rs`) interleaves batches of
+  eight with lone samples in both orders, on the response lengths above. On the
+  old code it fails on the first lone-sample-into-batch transition.
+- `every_batching_width_renders_the_same_audio` (`synth.rs`) renders the same
+  40 blocks of 100 inputs at widths 8, 2 and 1 — 55 batches and a one-sample
+  remainder per block — over a 10 000-tap response, mono and stereo, and
+  requires the three to agree sample for sample. On the old code it reports
+  `eight-wide and two-wide disagree at sample 440`.
+
+The gates, all four, re-run on the fixed tree (`rustc 1.88.0`):
+`run_dsp_parity.sh` 21 375 outputs, `run_core_parity.sh` 89 640 checkpoints over
+2 000 steps, `run_script_parity.sh` every gate including DRIVEN (808 301
+checkpoints of a running engine), and `run_audio_parity.sh` 130 runs /
+5 056 230 samples with 39/39 renders matching the baseline and the one known
+reference gap (`kohler_ch750`, §2.3) unchanged.
+
+Worth recording because it cost a session: this was diagnosed for a while as
+"1.88 codegen differs from the 1.100 the numbers were recorded on", because the
+same source passed the gates under one toolchain and failed under the other.
+It was not the toolchain. The source was wrong on both, and the earlier
+passing run predates the batching.
 
 ## 5. Threads across channels
 
