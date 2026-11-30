@@ -132,6 +132,9 @@ install_from_pypi() {
     cp -r "$work/pypi/rust/." "$PREFIX/"
     echo "installed ${RUST_VERSION} from PyPI (rustc-bin): rustc, cargo, rustdoc"
     echo "note: that wheel ships no rustfmt and no clippy; run them where rustup can reach a dist server, or in CI"
+    echo "note: it also ships no self-contained linker, and this target asks for lld."
+    echo "      build with the system linker:"
+    echo "        export RUSTFLAGS=\"-C link-self-contained=no -C link-arg=-fuse-ld=bfd\""
     return 0
 }
 
