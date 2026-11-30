@@ -58,6 +58,10 @@ impl Default for AudioParameters {
     }
 }
 
+/// The largest block `render_block` can produce: its own buffer is filled to
+/// 2000 samples and no more, whatever the input ring holds.
+const BLOCK_CAPACITY: usize = 2000;
+
 /// `Synthesizer::Parameters`
 #[derive(Clone, Copy, Debug)]
 pub struct SynthesizerParameters {
@@ -126,6 +130,18 @@ pub struct Synthesizer {
     pub processed: bool,
 
     pub filters: Vec<ProcessingFilters>,
+
+    /// Phase-A scratch, `input_channel_count * BLOCK_CAPACITY`: each channel's
+    /// signal up to the convolution, for the whole block.
+    pub block_inputs: Vec<f32>,
+    /// Phase-B scratch, the same shape: what the convolution returned.
+    pub block_conv: Vec<f32>,
+
+    /// How many threads phase B may use: `0` means one per channel, bounded by
+    /// the cores available. Only the convolution is parallel, so a stereo
+    /// synthesizer can use at most two, and the rendered audio does not depend
+    /// on the number -- `every_thread_count_renders_the_same_audio` is the gate.
+    pub channel_threads: usize,
 }
 
 impl Synthesizer {
@@ -147,6 +163,9 @@ impl Synthesizer {
             audio_sample_rate: 0.0,
             processed: true,
             filters: Vec::new(),
+            block_inputs: Vec::new(),
+            block_conv: Vec::new(),
+            channel_threads: 0,
         }
     }
 
@@ -196,6 +215,11 @@ impl Synthesizer {
                 .antialiasing
                 .set_cutoff_frequency(1900.0, self.audio_sample_rate as f64);
         }
+
+        // One block's worth of scratch per channel, allocated once: the render
+        // path must not allocate per block, and a block is at most 2000 samples.
+        self.block_inputs = vec![0.0; p.input_channel_count * BLOCK_CAPACITY];
+        self.block_conv = vec![0.0; p.input_channel_count * BLOCK_CAPACITY];
 
         self.leveling_filter.target = self.audio_parameters.leveler_target;
         self.leveling_filter.max_level = self.audio_parameters.leveler_max_gain;
@@ -332,7 +356,25 @@ impl Synthesizer {
     /// Body of `Synthesizer::renderAudio()` without the condition-variable
     /// wait: pull one block of input, render it, return the block length.
     pub fn render_block(&mut self, rng: &mut Rng) -> usize {
-        self.render_block_with(rng, 8)
+        let threads = self.channel_threads();
+        self.render_block_with_threads(rng, 8, threads)
+    }
+
+    /// The number of threads phase B should use right now: the configured one,
+    /// or -- for `0` -- one per channel bounded by the cores this machine has.
+    pub fn channel_threads(&self) -> usize {
+        if self.channel_threads > 0 {
+            return self.channel_threads;
+        }
+        let cores = std::thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(1);
+        cores.min(self.input_channel_count).max(1)
+    }
+
+    /// Set the number of threads phase B may use; `0` restores "one per channel".
+    pub fn set_channel_threads(&mut self, threads: usize) {
+        self.channel_threads = threads;
     }
 
     /// The same, with the widest convolution pass it is allowed to use.
@@ -344,6 +386,12 @@ impl Synthesizer {
     /// is what says so. Nothing outside this file has any reason to pass
     /// anything but eight.
     fn render_block_with(&mut self, rng: &mut Rng, width: usize) -> usize {
+        self.render_block_with_threads(rng, width, 1)
+    }
+
+    /// The body, with both knobs explicit: `width` for phase B's batching and
+    /// `threads` for whether its channels run at once.
+    fn render_block_with_threads(&mut self, rng: &mut Rng, width: usize, threads: usize) -> usize {
         let available = self.audio_buffer.size();
         let n = (2000i64 - available as i64).max(0) as usize;
         let n = n.min(self.input_channels[0].data.size());
@@ -368,64 +416,103 @@ impl Synthesizer {
                 .set_jitter_scale(self.audio_parameters.input_sample_noise);
         }
 
-        // A convolution is one dependent add per tap, so one sample at a time
-        // leaves the pipeline empty. Two samples at a time gives two chains for a
-        // mono signal (`render_audio_pair`) and four for a stereo one, where each
-        // channel contributes two (`render_audio_pair_stereo`). Anything else,
-        // and the odd last sample of a block, goes through the one-sample path.
-        let mut i = 0;
+        // Three phases, because the chain around the convolution is coupled in
+        // three different ways:
+        //
+        //   A. input -- one shared `rand()` stream, two draws per sample in
+        //      channel order, and one air-noise low pass shared by both
+        //      channels. Sequential: sample by sample, channel by channel.
+        //   B. convolution -- one independent shift register per channel and
+        //      nothing else. Its results do not depend on the order the channels
+        //      are computed in, which is the whole reason this phase exists.
+        //   C. the tail -- `antialiasing` and `leveling_filter` are one filter
+        //      each for the whole synthesizer, so this runs sample by sample, in
+        //      order, after every channel has been convolved.
+        //
+        // The split is exact, not merely convenient: the input filters and the
+        // convolution filters are disjoint state, so generating a block of input
+        // ahead of the convolution cannot move a bit. `every_batching_width_
+        // renders_the_same_audio` (three widths, mono and stereo) and the audio
+        // gate are what hold that claim.
+        self.ensure_block_buffers(n);
 
-        // Eight samples at a time first: `f_multi8` puts one *output sample* in
-        // each AVX2 lane, so eight samples of one channel, or eight of each of
-        // two, cost about what four scalar chains cost. Every lane is a separate
-        // sum in `f`'s order, which is why this is exact (see `ConvolutionFilter`).
-        if width >= 8 && self.filters[0].convolution.sample_count() >= 8 {
-            if self.input_channel_count == 1 {
-                while i + 8 <= n {
-                    for sample in self.render_audio_eight(i, rng) {
-                        self.audio_buffer.write(sample);
-                    }
-                    i += 8;
-                }
-            } else if self.input_channel_count == 2
-                && self.filters[1].convolution.sample_count() >= 8
-            {
-                while i + 8 <= n {
-                    for sample in self.render_audio_eight_stereo(i, rng) {
-                        self.audio_buffer.write(sample);
-                    }
-                    i += 8;
-                }
+        let channels = self.input_channel_count;
+        let air_noise = self.audio_parameters.air_noise;
+        let df_f_mix = self.audio_parameters.df_f_mix;
+
+        // A. Input, both channels, in the reference's draw order.
+        for i in 0..n {
+            for channel in 0..channels {
+                let value = self.channel_input(channel, i, rng, air_noise, df_f_mix);
+                self.block_inputs[channel * n + i] = value;
             }
         }
 
-        if width >= 2 && self.filters[0].convolution.sample_count() >= 2 {
-            if self.input_channel_count == 1 {
-                while i + 1 < n {
-                    let (first, second) = self.render_audio_pair(i, rng);
-                    self.audio_buffer.write(first);
-                    self.audio_buffer.write(second);
-                    i += 2;
-                }
-            } else if self.input_channel_count == 2
-                && self.filters[1].convolution.sample_count() >= 2
-            {
-                while i + 1 < n {
-                    let (first, second) = self.render_audio_pair_stereo(i, rng);
-                    self.audio_buffer.write(first);
-                    self.audio_buffer.write(second);
-                    i += 2;
-                }
-            }
-        }
+        // B. Convolution, on `threads` channels at a time.
+        self.convolve_block(n, width, threads);
 
-        while i < n {
-            let sample = self.render_audio(i, rng);
+        // C. Mix and finish, one sample at a time.
+        let conv_amount = self.audio_parameters.convolution;
+        for i in 0..n {
+            let mut signal = 0.0f32;
+            for channel in 0..channels {
+                let v = self.block_inputs[channel * n + i];
+                let conv = self.block_conv[channel * n + i];
+                // Accumulated into a fresh zero exactly as `render_audio` does,
+                // so the sign of a zero comes out the same.
+                signal += conv_amount * conv + (1.0 - conv_amount) * v;
+            }
+            let sample = self.finish_sample(signal);
             self.audio_buffer.write(sample);
-            i += 1;
         }
 
         n
+    }
+
+    /// Make sure the scratch holds `input_channel_count` strides of `n`.
+    fn ensure_block_buffers(&mut self, n: usize) {
+        let needed = self.input_channel_count * BLOCK_CAPACITY.max(n);
+        if self.block_inputs.len() < needed {
+            self.block_inputs.resize(needed, 0.0);
+        }
+        if self.block_conv.len() < needed {
+            self.block_conv.resize(needed, 0.0);
+        }
+    }
+
+    /// Phase B: every channel's convolution over the block, into `block_conv`.
+    ///
+    /// This is the only place in the render path where the number of threads may
+    /// vary, and it is safe because a channel's convolution touches nothing but
+    /// that channel's own shift register: `filters[0]` and `filters[1]` are
+    /// disjoint, `block_inputs` is read only, and the two halves of `block_conv`
+    /// are disjoint. Nothing is summed across channels here -- phase C does that,
+    /// in order -- so spawning and joining cannot reorder an operation.
+    fn convolve_block(&mut self, n: usize, width: usize, threads: usize) {
+        let channels = self.input_channel_count;
+
+        if channels == 2 && threads >= 2 && n > 0 {
+            let (first, second) = self.filters.split_at_mut(1);
+            let (input_first, input_second) = self.block_inputs.split_at(n);
+            let (conv_first, conv_second) = self.block_conv.split_at_mut(n);
+            let (left_filter, right_filter) = (&mut first[0], &mut second[0]);
+
+            std::thread::scope(|scope| {
+                scope.spawn(move || {
+                    convolve_channel(left_filter, &input_first[..n], &mut conv_first[..n], width)
+                });
+                scope.spawn(move || {
+                    convolve_channel(right_filter, &input_second[..n], &mut conv_second[..n], width)
+                });
+            });
+            return;
+        }
+
+        for channel in 0..channels {
+            let input = &self.block_inputs[channel * n..(channel + 1) * n];
+            let conv = &mut self.block_conv[channel * n..(channel + 1) * n];
+            convolve_channel(&mut self.filters[channel], input, conv, width);
+        }
     }
 
     /// One channel's signal up to the convolution: jitter, DC removal,
@@ -505,154 +592,6 @@ impl Synthesizer {
         self.finish_sample(signal)
     }
 
-    /// Eight consecutive samples of a mono signal, one per AVX2 lane.
-    ///
-    /// The `rand()` draws are taken in the same order the one- and two-sample
-    /// paths take them -- sample by sample, channel by channel within a sample --
-    /// and `finish_sample` still runs once per sample, in order, so every
-    /// stateful filter in the chain (jitter, DC, derivative, the shared air-noise
-    /// low pass, the leveler, the antialiaser) advances exactly as it does one
-    /// sample at a time. Only the convolution is batched, and each of its eight
-    /// lanes is a separate sum in `f`'s order.
-    fn render_audio_eight(&mut self, input_sample: usize, rng: &mut Rng) -> [i16; 8] {
-        debug_assert_eq!(self.input_channel_count, 1);
-
-        let air_noise = self.audio_parameters.air_noise;
-        let df_f_mix = self.audio_parameters.df_f_mix;
-        let conv_amount = self.audio_parameters.convolution;
-
-        let mut inputs = [0.0f32; 8];
-        for (j, value) in inputs.iter_mut().enumerate() {
-            *value = self.channel_input(0, input_sample + j, rng, air_noise, df_f_mix);
-        }
-
-        let convolution = self.filters[0].convolution.f_multi8(inputs);
-
-        let mut out = [0i16; 8];
-        for j in 0..8 {
-            // Accumulated into a fresh zero exactly as `render_audio` does, so the
-            // sign of a zero comes out the same.
-            let mut signal = 0.0f32;
-            signal += conv_amount * convolution[j] + (1.0 - conv_amount) * inputs[j];
-            out[j] = self.finish_sample(signal);
-        }
-
-        out
-    }
-
-    /// Eight consecutive samples of each channel, one lane per sample.
-    fn render_audio_eight_stereo(&mut self, input_sample: usize, rng: &mut Rng) -> [i16; 8] {
-        debug_assert_eq!(self.input_channel_count, 2);
-
-        let air_noise = self.audio_parameters.air_noise;
-        let df_f_mix = self.audio_parameters.df_f_mix;
-        let conv_amount = self.audio_parameters.convolution;
-
-        let mut left_in = [0.0f32; 8];
-        let mut right_in = [0.0f32; 8];
-
-        // Sample order, channel order within a sample: the order the reference
-        // makes its `rand()` draws in, whatever the batch size.
-        for j in 0..8 {
-            left_in[j] = self.channel_input(0, input_sample + j, rng, air_noise, df_f_mix);
-            right_in[j] = self.channel_input(1, input_sample + j, rng, air_noise, df_f_mix);
-        }
-
-        let (left, right) = self.filters.split_at_mut(1);
-        let left_out = left[0].convolution.f_multi8(left_in);
-        let right_out = right[0].convolution.f_multi8(right_in);
-
-        let mut out = [0i16; 8];
-        for j in 0..8 {
-            // The two channels' contributions, in the order `render_audio`
-            // accumulates them.
-            let mut signal = 0.0f32;
-            signal += conv_amount * left_out[j] + (1.0 - conv_amount) * left_in[j];
-            signal += conv_amount * right_out[j] + (1.0 - conv_amount) * right_in[j];
-            out[j] = self.finish_sample(signal);
-        }
-
-        out
-    }
-
-    /// Two consecutive samples of a mono signal, one pass over the impulse
-    /// response instead of two.
-    ///
-    /// `ConvolutionFilter::f_two` is bit-identical to two `f` calls. Around it,
-    /// everything has to stay in sample order: the two `rand()` draws per sample
-    /// are taken for `input_sample` and then `input_sample + 1`, and the tail
-    /// (`finish_sample`) advances one sample at a time, so the state of the
-    /// jitter, DC, derivative, noise, antialiasing and leveling filters advances
-    /// exactly as it does one sample at a time.
-    fn render_audio_pair(&mut self, input_sample: usize, rng: &mut Rng) -> (i16, i16) {
-        debug_assert_eq!(self.input_channel_count, 1);
-
-        let air_noise = self.audio_parameters.air_noise;
-        let df_f_mix = self.audio_parameters.df_f_mix;
-        let conv_amount = self.audio_parameters.convolution;
-
-        let v_0 = self.channel_input(0, input_sample, rng, air_noise, df_f_mix);
-        let v_1 = self.channel_input(0, input_sample + 1, rng, air_noise, df_f_mix);
-
-        let (conv_0, conv_1) = self.filters[0].convolution.f_two(v_0, v_1);
-
-        // `render_audio` accumulates into a fresh `0.0` per sample; the `+=` is
-        // kept so that the sign of a zero is the same as there.
-        let mut signal_0 = 0.0f32;
-        signal_0 += conv_amount * conv_0 + (1.0 - conv_amount) * v_0;
-        let mut signal_1 = 0.0f32;
-        signal_1 += conv_amount * conv_1 + (1.0 - conv_amount) * v_1;
-
-        (self.finish_sample(signal_0), self.finish_sample(signal_1))
-    }
-
-    /// Two consecutive samples of a stereo signal: `f_pair`'s two channels and
-    /// `f_two`'s two samples in one pass over the impulse responses, four
-    /// independent chains.
-    ///
-    /// The one-sample stereo path takes both channels' `rand()` draws for a
-    /// sample before moving on, so the draws here are taken in sample order --
-    /// channel 0 then channel 1 of `input_sample`, then the same two of
-    /// `input_sample + 1` -- and the tail runs one sample at a time, in order.
-    /// Every filter in the chain (jitter, DC, derivative, the shared air-noise
-    /// low pass, the leveler, the antialiaser) therefore advances exactly as it
-    /// does one sample at a time, which is what makes this bit-identical to two
-    /// `render_audio` calls rather than merely equivalent.
-    fn render_audio_pair_stereo(&mut self, input_sample: usize, rng: &mut Rng) -> (i16, i16) {
-        debug_assert_eq!(self.input_channel_count, 2);
-
-        let air_noise = self.audio_parameters.air_noise;
-        let df_f_mix = self.audio_parameters.df_f_mix;
-        let conv_amount = self.audio_parameters.convolution;
-
-        let v_0 = self.channel_input(0, input_sample, rng, air_noise, df_f_mix);
-        let v_1 = self.channel_input(1, input_sample, rng, air_noise, df_f_mix);
-        let w_0 = self.channel_input(0, input_sample + 1, rng, air_noise, df_f_mix);
-        let w_1 = self.channel_input(1, input_sample + 1, rng, air_noise, df_f_mix);
-
-        let (left, right) = self.filters.split_at_mut(1);
-        let (conv_0, conv_1, conv_2, conv_3) = ConvolutionFilter::f_pair_two(
-            &mut left[0].convolution,
-            v_0,
-            w_0,
-            &mut right[0].convolution,
-            v_1,
-            w_1,
-        );
-
-        // The first sample is the sum of both channels' first results, the second
-        // the sum of both second results, each accumulated in the same order
-        // `render_audio` accumulates them.
-        let mut signal_0 = 0.0f32;
-        signal_0 += conv_amount * conv_0 + (1.0 - conv_amount) * v_0;
-        signal_0 += conv_amount * conv_2 + (1.0 - conv_amount) * v_1;
-        let mut signal_1 = 0.0f32;
-        signal_1 += conv_amount * conv_1 + (1.0 - conv_amount) * w_0;
-        signal_1 += conv_amount * conv_3 + (1.0 - conv_amount) * w_1;
-
-        (self.finish_sample(signal_0), self.finish_sample(signal_1))
-    }
-
     /// `Synthesizer::renderAudio`'s tail: anti-aliasing, leveling, volume, and
     /// the conversion to `i16`. Inlined into both render paths: a sample is 2 us
     /// of convolution, but the stereo path calls this 44 100 times a second too.
@@ -683,6 +622,43 @@ impl Synthesizer {
 
     pub fn set_audio_parameters(&mut self, params: AudioParameters) {
         self.audio_parameters = params;
+    }
+}
+
+/// One channel's convolution over a whole block.
+///
+/// Eight samples per pass where the response is long enough for `f_multi8`, then
+/// two through `f_two`, then one at a time. Each of those is bit-identical to the
+/// `f` calls it replaces -- one lane is one sum in `f`'s order -- so the width is
+/// a speed decision and nothing else, and this function is what makes the choice
+/// per channel rather than per block.
+fn convolve_channel(filter: &mut ProcessingFilters, input: &[f32], output: &mut [f32], width: usize) {
+    let taps = filter.convolution.sample_count();
+    let n = input.len();
+    let mut i = 0;
+
+    if width >= 8 && taps >= 8 {
+        while i + 8 <= n {
+            let mut samples = [0.0f32; 8];
+            samples.copy_from_slice(&input[i..i + 8]);
+            let convolved = filter.convolution.f_multi8(samples);
+            output[i..i + 8].copy_from_slice(&convolved);
+            i += 8;
+        }
+    }
+
+    if width >= 2 && taps >= 2 {
+        while i + 1 < n {
+            let (a, b) = filter.convolution.f_two(input[i], input[i + 1]);
+            output[i] = a;
+            output[i + 1] = b;
+            i += 2;
+        }
+    }
+
+    while i < n {
+        output[i] = filter.convolution.f(input[i]);
+        i += 1;
     }
 }
 
@@ -787,6 +763,65 @@ mod tests {
         assert_eq!(synth.latency, 0);
     }
 
+    fn block_test_synth(channels: usize) -> Synthesizer {
+        let mut synth = Synthesizer::new();
+        synth.initialize(&SynthesizerParameters {
+            input_channel_count: channels,
+            input_buffer_size: 4096,
+            audio_buffer_size: 44100,
+            input_sample_rate: 10000.0,
+            audio_sample_rate: 44100.0,
+            initial_audio_parameters: AudioParameters::default(),
+        });
+
+        // The engine's own clip: 10 000 taps is the cap an exhaust response
+        // reaches, and the amplitude stays above the >100 threshold the
+        // synthesizer uses to find the response's end, so all 10 000 taps are
+        // kept. That matters: the batched paths only run at eight taps or
+        // more, and `f_multi`'s main loop is `sample_count - 8` long.
+        for channel in 0..channels {
+            let response: Vec<i16> = (0..10_000)
+                .map(|i| {
+                    let value = ((i as i64 * 7919 + channel as i64 * 104_729) % 2001) - 1000;
+                    let amplitude = 20_000 / (1 + i as i64 / 200);
+                    (value * amplitude / 2000) as i16
+                })
+                .collect();
+            synth.initialize_impulse_response(&response, 1.0, channel);
+        }
+
+        synth
+    }
+
+    const BLOCKS: usize = 40;
+
+    fn render_blocks(channels: usize, width: usize, threads: usize) -> Vec<i16> {
+        let mut synth = block_test_synth(channels);
+        let mut rng = Rng::new(7);
+        let mut out = Vec::new();
+
+        for block in 0..BLOCKS {
+            // 100 input samples at 10 kHz is 441 at 44.1 kHz: 55 batches of
+            // eight and a one-sample remainder, so every path is used.
+            for i in 0..100 {
+                let frame = (block * 100 + i) as i64;
+                let left = ((frame * 7919 % 2001) - 1000) as f64 / 1000.0;
+                let right = ((frame * 104_729 % 2001) - 1000) as f64 / 1000.0;
+                match channels {
+                    1 => synth.write_input(&[0.5 * left]),
+                    _ => synth.write_input(&[0.5 * left, 0.5 * right]),
+                }
+            }
+            synth.end_input_block();
+            synth.render_block_with_threads(&mut rng, width, threads);
+            let mut audio = vec![0i16; 4096];
+            let produced = synth.read_audio_output(&mut audio);
+            out.extend_from_slice(&audio[..produced]);
+        }
+
+        out
+    }
+
     /// Eight output samples per pass is a claim about arithmetic, not about
     /// speed: the batching may not move a single sample. This drives the same
     /// synthesizer state three times -- eight samples at a time, two, and one --
@@ -802,69 +837,10 @@ mod tests {
     /// show it.
     #[test]
     fn every_batching_width_renders_the_same_audio() {
-        fn synth(channels: usize) -> Synthesizer {
-            let mut synth = Synthesizer::new();
-            synth.initialize(&SynthesizerParameters {
-                input_channel_count: channels,
-                input_buffer_size: 4096,
-                audio_buffer_size: 44100,
-                input_sample_rate: 10000.0,
-                audio_sample_rate: 44100.0,
-                initial_audio_parameters: AudioParameters::default(),
-            });
-
-            // The engine's own clip: 10 000 taps is the cap an exhaust response
-            // reaches, and the amplitude stays above the >100 threshold the
-            // synthesizer uses to find the response's end, so all 10 000 taps are
-            // kept. That matters: the batched paths only run at eight taps or
-            // more, and `f_multi`'s main loop is `sample_count - 8` long.
-            for channel in 0..channels {
-                let response: Vec<i16> = (0..10_000)
-                    .map(|i| {
-                        let value = ((i as i64 * 7919 + channel as i64 * 104_729) % 2001) - 1000;
-                        let amplitude = 20_000 / (1 + i as i64 / 200);
-                        (value * amplitude / 2000) as i16
-                    })
-                    .collect();
-                synth.initialize_impulse_response(&response, 1.0, channel);
-            }
-
-            synth
-        }
-
-        const BLOCKS: usize = 40;
-
-        fn render(channels: usize, width: usize) -> Vec<i16> {
-            let mut synth = synth(channels);
-            let mut rng = Rng::new(7);
-            let mut out = Vec::new();
-
-            for block in 0..BLOCKS {
-                // 100 input samples at 10 kHz is 441 at 44.1 kHz: 55 batches of
-                // eight and a one-sample remainder, so every path is used.
-                for i in 0..100 {
-                    let frame = (block * 100 + i) as i64;
-                    let left = ((frame * 7919 % 2001) - 1000) as f64 / 1000.0;
-                    let right = ((frame * 104_729 % 2001) - 1000) as f64 / 1000.0;
-                    match channels {
-                        1 => synth.write_input(&[0.5 * left]),
-                        _ => synth.write_input(&[0.5 * left, 0.5 * right]),
-                    }
-                }
-                synth.end_input_block();
-                synth.render_block_with(&mut rng, width);
-                let mut audio = vec![0i16; 4096];
-                let produced = synth.read_audio_output(&mut audio);
-                out.extend_from_slice(&audio[..produced]);
-            }
-
-            out
-        }
-
         for channels in [1usize, 2] {
-            let eight = render(channels, 8);
-            let two = render(channels, 2);
-            let one = render(channels, 1);
+            let eight = render_blocks(channels, 8, 1);
+            let two = render_blocks(channels, 2, 1);
+            let one = render_blocks(channels, 1, 1);
 
             assert_eq!(eight.len(), one.len(), "{channels} channels");
             assert_eq!(two.len(), one.len(), "{channels} channels");
@@ -876,6 +852,33 @@ mod tests {
                         "{channels} channels: eight-wide and {name}-wide disagree at \
                          sample {index}: {} != {}",
                         eight[index], other[index]
+                    );
+                }
+            }
+        }
+    }
+
+    /// The thread count is a scheduling decision, not an arithmetic one: two
+    /// channels convolved by two threads have to be the same samples as two
+    /// channels convolved by one, and asking for four has to be the same again --
+    /// a stereo synthesizer has two convolutions to hand out, and the rest of the
+    /// block (input, mix, antialiasing, leveling) stays sequential whatever the
+    /// count says.
+    #[test]
+    fn every_thread_count_renders_the_same_audio() {
+        for channels in [1usize, 2] {
+            let one = render_blocks(channels, 8, 1);
+            assert_ne!(one.iter().filter(|s| **s != 0).count(), 0, "{channels} channels");
+
+            for threads in [2usize, 4] {
+                let other = render_blocks(channels, 8, threads);
+                assert_eq!(one.len(), other.len(), "{channels} channels, {threads} threads");
+
+                if let Some(index) = one.iter().zip(other.iter()).position(|(a, b)| a != b) {
+                    panic!(
+                        "{channels} channels: {threads} threads and one disagree at sample \
+                         {index}: {} != {}",
+                        one[index], other[index]
                     );
                 }
             }
