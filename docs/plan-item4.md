@@ -3,7 +3,7 @@
 Six steps. Every one of them owes the same three things, and the order below is
 the order they can be paid in without any step having to be redone.
 
-Last verified: 2026-11-30 at `9876088`
+Last verified: 2026-11-30 at `f5f35af`
 
 **This file is the tracker.** It is the only place the state of item 4 lives — no
 issue tracker, no spreadsheet, no memory. The table below is the summary; the
@@ -17,7 +17,7 @@ sections further down are the specification each step has to meet.
 | 3 | bounds checks and the linearised shift register | done | `fbc3ef2`: `f_pair_two` −17 % per tap at 5 636 taps, 39/39 renders unchanged; frame-level change inside the noise (§3.3) |
 | 4 | SIMD across output samples | done | `9791fea` (merged as `0a216c0`): eight AVX2 lanes, one sample each — `f_multi8` 0.09 ns/tap against `f`'s 0.71 (7.9×), `port_over_orig` −17.4 % over 21 assets, 39/39 renders unchanged (§4.3); the offset-convention bug it first shipped with, and its fix, are §4.4 |
 | 5 | threads across channels | done | `0384c54`: three phases per block (input, convolution, tail) — only the convolution is threaded, 4–6 % on the stereo assets and nothing on mono, which is what step 4's 8-wide kernel left in it (§5); `every_thread_count_renders_the_same_audio`, 260 tests, 39/39 renders unchanged; `9876088` also overlaps block *k* with frame *k + 1* on a worker (§5.5): byte-identical audio, 39/39 renders, −12.4/−6.3/−4.8 % |
-| 6 | SIMD across chambers | not started | — |
+| 6 | SIMD across chambers | in progress | §6.1: 6a measured — the fluid is 72–85 % of a step, `GasSystem::flow` is 698 instructions with 36 divisions and 6 square roots, and the lanes the step assumed do not exist (§6.0); 6b–6d planned in §6.4, not started |
 
 States are exactly: `not started`, `in progress`, `in review`, `done`. A `done`
 row must cite a commit that is on this branch — the checker verifies that the
@@ -941,28 +941,145 @@ deliberate choice, as with the other perf records.
 
 ## 6. SIMD across chambers (gas dynamics)
 
-Last, though it is the biggest win for simulation-heavy assets: §5.4 puts the
-fluid at **45–67 % of the render**, the largest single share, and unlike the
-constraint solve it is arithmetic over independent state rather than an ordered
-relaxation.
+**State:** `in progress` — 6a, the measurement, is done (below). No code has
+changed yet.
 
-Finding the lanes is the first task, and the plan's picture of them needs a
-second look. "Eight chambers, one per lane" does not exist in the port as an
-independent dimension: `fluid_simulation_steps = 8` are sub-steps *in time*, and
-the 8–12 `CombustionChamber`s are coupled through one shared intake plenum and
-one or two exhaust systems, visited in a fixed order. A `GasSystem` is a single
-control volume and `GasSystem::flow` exchanges between two neighbours, so the
-vectorisable width has to be found either inside one chamber's own flow
-computation or by staging per-chamber contributions and merging them in order —
-the second is exact and is the same restructuring step 5 used.
+### 6.0 What the step assumed, and the two corrections
 
-Why exact: chambers are independent systems; the sub-steps within a chamber stay
-ordered.
+The plan's picture was "eight chambers, one per lane". Neither half of that
+survives contact with the code:
 
-Expected: the gas path's version of step 4's multiple; measure before promising.
+- `fluid_simulation_steps = 8` is eight sub-steps *in time*, not eight lanes.
+- The 8–12 `CombustionChamber`s are not independent. They share one intake
+  plenum and one or two exhaust systems, and `chamber.flow` visits them in a
+  fixed order, each reading what the previous one wrote. That is the physics,
+  not an artefact of the loop: a plenum's pressure falls as each cylinder draws
+  on it, and a collector's pulse arrives at the next cylinder's primary. It is
+  why a V8 sounds like one engine and not eight singles.
 
-Accept: contract above; audio manifest byte-identical; `run_core_parity.sh`
-checkpoints bit-identical at 2 000 and 20 000 steps.
+The measurement that goes with it: a two-thread chamber split ran 11–17 % faster
+and changed 59–99 % of the samples. Vectorising the same split is that same
+reordering in different clothes.
+
+So the question narrows: with the visit order fixed, is there arithmetic *inside*
+one chamber's flow that can be done 2–4 at a time — or not done twice at all?
+
+### 6.1 What the gas path costs (6a)
+
+**Method.** A sampling profiler in the style of the step-5 experiments: one
+simulation step in 64 is instrumented, everything inside it records into a slot,
+probes outside a sampled step cost one relaxed load. 2 s of engine time at 60 fps,
+`--throttle 1`, `--no-async-audio` so the numbers are one thread's. The patch is
+throwaway and is not in the tree; the run is in
+`rust/tools/parity/perf/fluid-profile-2026-11-30.tsv`, uncommitted like the other
+perf records.
+
+**Share of one simulation step**, probe cost removed (four assets, cylinders in
+brackets):
+
+| slot | radial_9 (9) | f136_v8 (8) | merlin_v12 (12) | main.mr (4) |
+| --- | --- | --- | --- | --- |
+| constraint solve + wall forces | 26 | 22 | 20 | 14 |
+| **fluid loop** (8 sub-steps) | **72** | **76** | **78** | **85** |
+|  ├ `chamber.flow` | 66 | 68 | 73 | 73 |
+|  │  ├ 4 exchanges + dissipate | 46 | 51 | 51 | 51 |
+|  │  ├ 3 × `update_velocity` + dissipate | 4.3 | 4.8 | 5.1 | 4.7 |
+|  │  ├ preamble: wall, blowby, `flow_env` | 5.4 | 1.2 | 5.8 | 5.5 |
+|  │  └ burn / flame tail | <1 | <1 | <1 | <1 |
+|  ├ `exhaust.process` | 3.2 | 4.1 | 2.5 | 3.8 |
+|  └ `intake.process` | 2.6 | 2.9 | 2.2 | 5.6 |
+| inside the exchanges: `GasSystem::flow` | 37 | 41 | 40 | 43 |
+|  └ `flow_rate` | 14 | 15 | 15 | 17 |
+|  │  └ `powf` | 4.4 | 3.7 | 4.7 | 4.8 |
+
+This is §5.4's finding against a smaller denominator: §5.4 measured the fluid
+against a *frame* (45–67 %), which also renders audio; here it is against a
+simulation step. Same shape, larger share.
+
+**Per call**, from the same run: `GasSystem::flow` 237 ns, 4.8–6.1 M calls per
+2 s; `flow_rate` 90 ns, about a third of it; `powf` 30.8 ns. The last one is
+checked twice: the profile agrees with a standalone microbenchmark once the
+probe's own ~30 ns is removed, and the two were measured independently.
+
+**Two facts that are not from the profiler.** `flow_rate` is called 1.21–1.23
+times per exchange — the fifth comes from `flow_env`, the piston blowby in the
+preamble — and 93 % of those calls take the unchoked branch, so nearly every
+exchange pays a `pow`.
+
+And the disassembly of the clean release binary:
+
+| function | instructions | `divsd` | `sqrtsd` | `call` | 2-wide SSE |
+| --- | --- | --- | --- | --- | --- |
+| `GasSystem::flow` | 698 | **36** | **6** | 1 (`pow`) | 7 `mulpd`, 3 `addpd` |
+| `GasSystem::update_velocity` | 356 | **23** | **4** | 0 | — |
+
+That is the shape of the whole step: not call overhead, not memory, not
+mispredicted branches to any great degree — a chain of dependent divisions and
+square roots on `f64`, with one transcendental per exchange.
+
+**Where the probes lie.** A probe is two `Instant::now()` calls, and inserting
+one into the hot path also stops the inliner and the CSE pass from working across
+it: the instrumented build's wall clock is 1.45× the clean one, and its `step`
+slot 1.85×. So the fine-grained rows are upper bounds, and their *ordering* is
+the finding rather than the percentage. The table's coarse rows (solver, fluid
+loop, the three sub-loops) carry one probe per sub-step and are within a few
+percent of the truth.
+
+### 6.2 The lever the profile actually names
+
+Not lanes. `update_velocity` calls `dynamic_pressure` four times with four
+directions, and each call recomputes the same `1 / mass`, the same `pressure()`,
+the same `approximate_density()` and the same square root — the state is
+identical between them. The compiler does not merge them (4 `sqrtsd` and 23
+`divsd` in a function that needs one square root and a handful of divisions say
+so, probably because the four calls sit behind their own early-out branches).
+`GasSystem::flow` has the same redundancy in smaller pieces: mass and its
+reciprocal read several times per side, `bulk_kinetic_energy` recomputing what
+`mass()` just answered.
+
+Hoisting those is **exact**: the same expressions on the same inputs, evaluated
+once instead of four times, in the same order. No bit can move, and the argument
+for that is the source line rather than a trace.
+
+The one thing that is *not* available is also now measurable: `pow` is 30.8 ns,
+93 % of `flow_rate` calls need it, and it is 4–5 % of a step. There is no exact
+shortcut — the exponent `1/hcr` is not a power of two, and `x^(1/hcr)` as
+anything other than `pow` changes the last bit. It stays.
+
+### 6.3 SIMD, if 6b leaves anything worth 4-wide
+
+Then, and only then, the lanes: the four `p_sa` products in `update_velocity` are
+independent before they accumulate, so four can be computed at once and added in
+the original order. Same method as step 4 — straight-line scalars over
+independent values, the compiler vectorises, a per-lane equality test proves the
+batched path reproduces the scalar one. No intrinsics, `f64`, 2–4 lanes.
+
+The ceiling is honest: `update_velocity` is 4–5 % of a step, so 6c is worth a
+percent or two at best, and whatever it saves must survive the same gates.
+
+### 6.4 The order of work
+
+1. **6b-1** `update_velocity`: one square root, one `1/mass`, one pressure, one
+   density, passed to the four directions. Measured slot 4.3–5.1 %.
+2. **6b-2** the preamble's `flow_env` (blowby): 5.4 % on `radial_9`, 1.2 % on
+   `f136_v8` — worth a look for the same reason, and cheap to test.
+3. **6b-3** the transfer stage of `GasSystem::flow`: 36 divisions per exchange.
+   Only the repeated reads go; anything that needs the post-transfer state
+   (`c_source`, `c_sink`) must stay where it is.
+4. **6c** the 4-wide products, if 1–3 leave them worth doing.
+5. **6d** report, or stop.
+
+Each step: one commit, bit-identical WAVs on `radial_9`, `f136_v8` and `main.mr`,
+the four gates, 261 tests, and the perf record before and after. If the whole of
+6b and 6c does not clear ~5 % of a step, the step closes as *measured, not worth
+it*, with the numbers — the same outcome discipline as the thread experiments.
+
+### 6.5 What is out of scope here
+
+The constraint solve is 14–26 % of a step, above everything in the fluid except
+the exchanges themselves, and it is a different animal: an ordered relaxation
+over coupled constraints. If 6b's audit pays, the same audit is worth running
+there — as a step 7 proposal, not as a quiet extension of this one.
 
 ## What is not on this list, and why
 
