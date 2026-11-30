@@ -54,10 +54,22 @@ done
 FRAMES=$(( SECONDS_TO_RENDER * 60 ))
 
 echo "== building =="
+# `--bins` as well as `--examples`: `--examples` on its own selects the example
+# targets *only*, so `engine-sim-cli` is not built and every port row below
+# measures a missing binary as zero milliseconds. That is silent -- the table
+# then says "2000 x real time" and passes -- so the check that follows is not
+# decoration.
 cargo build --release --manifest-path "$RUST_DIR/Cargo.toml" -p engine-sim-cli -p engine-sim-script \
-    --examples --quiet
+    --bins --examples --quiet
 CLI="$RUST_DIR/target/release/engine-sim-cli"
 IR_DUMP="$RUST_DIR/target/release/examples/ir_dump"
+
+if [ ! -x "$CLI" ] || [ ! -x "$IR_DUMP" ]; then
+    echo "FAIL: the binaries this measures were not built:" >&2
+    echo "      $CLI" >&2
+    echo "      $IR_DUMP" >&2
+    exit 1
+fi
 
 WORK="$WORK" bash "$HERE/build_script_reference.sh" > /dev/null
 REFERENCE="$WORK/script_reference"

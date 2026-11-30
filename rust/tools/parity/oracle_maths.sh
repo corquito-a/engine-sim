@@ -68,19 +68,38 @@ oracle_maths_libs() {
 # builtin flag prevents it, so the archive exports the fused form too.
 oracle_maths_check() {
     local binary="$1"
+    local listing
+
+    # Both listings go to a file and are searched there, not through a pipe.
+    # `grep -q` exits the moment it matches, which kills `nm` and `objdump` with
+    # SIGPIPE, and every gate runs under `set -o pipefail` -- so the pipeline
+    # reported failure *because the match was found first*. That showed up as
+    # "script_reference was not linked against engine-sim-maths" on a binary that
+    # contains `sin`, roughly nine runs in ten; and on the second check it was
+    # worse than noise, because the same early exit hid a platform call instead
+    # of inventing one.
+    listing=$(mktemp "${TMPDIR:-/tmp}/oracle-maths.XXXXXX") || return 1
 
     # `sin` is referenced by every translation unit that does geometry, so its
     # presence is the cheap proof that the archive was linked at all. The fused
     # and float forms only appear if some call site uses them; when they do, the
     # plt check below catches a platform call.
-    if ! nm "$binary" 2>/dev/null | grep -q ' T sin$'; then
+    nm "$binary" > "$listing" 2>/dev/null
+    if ! grep -q ' T sin$' "$listing"; then
+        rm -f "$listing"
         echo "FAIL: $binary was not linked against engine-sim-maths" >&2
         return 1
     fi
 
-    if objdump -d "$binary" 2>/dev/null | grep -qE '(sincos|sin|cos|tan|exp|pow|tanh|acos)f?@plt'; then
+    # Case-insensitive: binutils spells it `@plt` on some versions and `@PLT` on
+    # others, and a check that only knows one spelling is a check that passes.
+    objdump -d "$binary" > "$listing" 2>/dev/null
+    if grep -qiE '(sincos|sin|cos|tan|exp|pow|tanh|acos)f?@plt' "$listing"; then
         echo "FAIL: $binary still calls the platform's maths:" >&2
-        objdump -d "$binary" | grep -oE '(sincos|sin|cos|tan|exp|pow|tanh|acos)f?@plt' | sort -u >&2
+        grep -oiE '(sincos|sin|cos|tan|exp|pow|tanh|acos)f?@plt' "$listing" | sort -u >&2
+        rm -f "$listing"
         return 1
     fi
+
+    rm -f "$listing"
 }
