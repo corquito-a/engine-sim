@@ -29,6 +29,10 @@ use engine_sim_maths::Maths;
 pub const DYNO_TORQUE_SAMPLES: usize = 512;
 
 /// `Simulator`
+/// The widest convolution pass the audio path asks for; `Synthesizer::render_block`
+/// uses the same number, so a block rendered on the worker batching is identical.
+const SYNTH_BLOCK_WIDTH: usize = 8;
+
 pub struct Simulator {
     pub engine: Engine,
     pub vehicle: Arc<Vehicle>,
@@ -51,6 +55,31 @@ pub struct Simulator {
 
     /// `Simulator::m_synthesizer`
     pub synthesizer: Synthesizer,
+
+    /// Set when the audio block is rendered on a worker (see `audio.rs`). The
+    /// default is inline: that is the reproducible path every trace and gate was
+    /// recorded on, and the application opts in.
+    audio_pipeline: Option<crate::audio::AudioPipeline>,
+
+    /// This frame's input samples, held back while a block is being rendered --
+    /// the worker owns the synthesizer then, so nothing may write into it.
+    pending_input: Vec<f64>,
+
+    /// `set_input_sample_rate` for the block about to be dispatched: applying it
+    /// on the frame thread would touch a synthesizer the worker owns.
+    pending_input_sample_rate: Option<f64>,
+
+    /// Audio samples handed to the renderer so far, whether or not they have been
+    /// collected yet. A run loop asks this rather than the audio it has read: with
+    /// the asynchronous renderer the last block is always still in flight, and a
+    /// loop that counted collected samples would render one block too many.
+    rendered_samples: usize,
+
+
+    /// `synthesizer.get_latency()` as of the last `end_frame`. `start_frame`
+    /// reads it while a block is in flight, when the synthesizer itself is not
+    /// here to ask.
+    synthesizer_latency: f64,
     /// `PistonEngineSimulator::m_delayFilters` — one per cylinder, delaying the
     /// exhaust pulse by the header-primary + pipe length.
     pub delay_filters: Vec<DelayFilter>,
@@ -108,6 +137,11 @@ impl Simulator {
             fluid_simulation_steps: 8,
             exhaust_flow_staging_buffer: Vec::new(),
             chamber_volumes: Vec::new(),
+            audio_pipeline: None,
+            rendered_samples: 0,
+            pending_input: Vec::new(),
+            pending_input_sample_rate: None,
+            synthesizer_latency: 0.0,
             rng: Rng::default(),
         };
 
@@ -455,14 +489,18 @@ impl Simulator {
         self.simulation_start = Instant::now();
         self.current_iteration = 0;
 
-        self.synthesizer
-            .set_input_sample_rate(self.simulation_frequency * self.simulation_speed);
+        let input_sample_rate = self.simulation_frequency * self.simulation_speed;
+        if self.async_audio() {
+            self.pending_input_sample_rate = Some(input_sample_rate);
+        } else {
+            self.synthesizer.set_input_sample_rate(input_sample_rate);
+        }
 
         let timestep = self.get_timestep();
         self.steps = ((dt * self.simulation_speed) / timestep).round() as usize;
 
         let target_latency = self.target_synthesizer_latency;
-        let synthesizer_latency = self.synthesizer.get_latency();
+        let synthesizer_latency = self.get_synthesizer_latency();
         if synthesizer_latency < target_latency {
             self.steps = ((self.steps + 1) as f64 * 1.1) as usize;
         } else if synthesizer_latency > target_latency {
@@ -728,7 +766,14 @@ impl Simulator {
                 * (1.0 / (exhaust_length * exhaust_length));
         }
 
-        self.synthesizer.write_input(&self.exhaust_flow_staging_buffer);
+        if self.async_audio() {
+            // The worker owns the synthesizer until the block comes back; the
+            // samples wait here and go in at the next dispatch.
+            self.pending_input
+                .extend_from_slice(&self.exhaust_flow_staging_buffer);
+        } else {
+            self.synthesizer.write_input(&self.exhaust_flow_staging_buffer);
+        }
     }
 
     // ------------------------------------------------------------- audio out
@@ -743,20 +788,127 @@ impl Simulator {
             return 0;
         }
 
-        // The synthesizer and the physics share one `rand()` sequence in the
-        // original, so they must share one `Rng` here too.
-        let rng = &mut self.rng;
-        self.synthesizer.render_block(rng)
+        if !self.async_audio() {
+            // The synthesizer and the physics share one `rand()` sequence in the
+            // original, so they must share one `Rng` here too.
+            let rng = &mut self.rng;
+            let rendered = self.synthesizer.render_block(rng);
+            self.rendered_samples += rendered;
+            return rendered;
+        }
+
+        // Async: flush the frame's input, draw this block's randomness from the
+        // shared sequence in the reference's order, and hand the whole
+        // synthesizer over. Everything the block needs is true of it now, so the
+        // worker's copy of the state is the state the inline renderer would have
+        // seen.
+        debug_assert!(
+            !self.audio_pipeline.as_ref().expect("pipeline").is_rendering(),
+            "the previous block has not been collected"
+        );
+
+        let channels = self.synthesizer.input_channel_count;
+        let block_length = self.synthesizer.pending_block_length();
+        let noise = crate::synth::draw_block_noise(&mut self.rng, channels, block_length);
+        let threads = self.synthesizer.channel_threads();
+
+        let pipeline = self.audio_pipeline.as_mut().expect("pipeline");
+        pipeline.dispatch(
+            &mut self.synthesizer,
+            noise,
+            block_length,
+            SYNTH_BLOCK_WIDTH,
+            threads,
+        );
+
+        self.rendered_samples += block_length;
+        block_length
+    }
+
+    /// Take the block the worker rendered last, if any, and keep its samples.
+    ///
+    /// Called before `end_frame`: that is where the input block the render read
+    /// is consumed, so the synthesizer has to be back by then.
+    pub fn collect_audio_block(&mut self) {
+        if let Some(pipeline) = self.audio_pipeline.as_mut() {
+            pipeline.collect(&mut self.synthesizer);
+        }
+
+        // The synthesizer is back, and this is the last moment it can be touched
+        // before `end_frame` consumes the block the last render read. The frame's
+        // input goes in here, not at dispatch, because the inline renderer writes
+        // it during the frame: `write_input` resamples against the ring buffer's
+        // write index, so writing after `end_input_block` has removed that block
+        // is a different arithmetic, not merely a different order.
+        if self.async_audio() {
+            if let Some(sample_rate) = self.pending_input_sample_rate.take() {
+                self.synthesizer.set_input_sample_rate(sample_rate);
+            }
+
+            let channels = self.synthesizer.input_channel_count;
+            for chunk in self.pending_input.chunks(channels.max(1)) {
+                self.synthesizer.write_input(chunk);
+            }
+            self.pending_input.clear();
+        }
+    }
+
+    /// How many audio samples have been handed to the renderer.
+    pub fn rendered_samples(&self) -> usize {
+        self.rendered_samples
     }
 
     /// `Simulator::readAudioOutput`
     pub fn read_audio_output(&mut self, buffer: &mut [i16]) -> usize {
-        self.synthesizer.read_audio_output(buffer)
+        match self.audio_pipeline.as_mut() {
+            Some(pipeline) => pipeline.read(buffer),
+            None => self.synthesizer.read_audio_output(buffer),
+        }
     }
 
     /// `Simulator::getSynthesizerInputLatency`
     pub fn synthesizer_latency(&self) -> f64 {
-        self.synthesizer.get_latency()
+        self.get_synthesizer_latency()
+    }
+
+    fn get_synthesizer_latency(&self) -> f64 {
+        if self.async_audio() {
+            self.synthesizer_latency
+        } else {
+            self.synthesizer.get_latency()
+        }
+    }
+
+    /// Render audio blocks on a worker thread, overlapping block `k` with frame
+    /// `k + 1`. Off by default: every trace and gate in this port was recorded
+    /// with the block rendered inline, and the two paths have to agree -- the
+    /// audio gate is what says they do.
+    pub fn set_async_audio(&mut self, enabled: bool) {
+        if enabled == self.async_audio() {
+            return;
+        }
+
+        if enabled {
+            self.synthesizer_latency = self.synthesizer.get_latency();
+            self.audio_pipeline = Some(crate::audio::AudioPipeline::new());
+        } else {
+            self.collect_audio_block();
+            if let Some(mut pipeline) = self.audio_pipeline.take() {
+                // The spare synthesizer the pipeline held is blank; give the
+                // caller back the real one, with any samples still unread.
+                let pending: Vec<i16> = pipeline.pending().to_vec();
+                if !pending.is_empty() {
+                    let mut buffer = vec![0i16; pending.len()];
+                    let count = pipeline.read(&mut buffer);
+                    buffer.truncate(count);
+                    self.synthesizer.write_audio_output(&buffer);
+                }
+            }
+        }
+    }
+
+    pub fn async_audio(&self) -> bool {
+        self.audio_pipeline.is_some()
     }
 
     /// `Simulator::getSynthesizerInputLatencyTarget`
@@ -771,6 +923,7 @@ impl Simulator {
         }
 
         self.synthesizer.end_input_block();
+        self.synthesizer_latency = self.synthesizer.get_latency();
 
         let frame_timestep = self.steps as f64 * self.get_timestep();
         if frame_timestep == 0.0 {

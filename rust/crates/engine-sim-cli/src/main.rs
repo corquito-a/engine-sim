@@ -74,6 +74,8 @@ usage: engine-sim-cli <script.mr> [options]
   --quiet            the summary only
   --timing           print the frame loop's own wall time to stderr, as
                      `timing,<frames>,<samples>,<seconds>` (measure_performance.sh)
+  --no-async-audio   render each audio block inline instead of on a worker
+                     thread overlapping the next frame  (default: overlapping)
 
 The starter is released after --starter seconds and the ignition is enabled, so
 the engine runs on its own; --no-starter and --no-ignition turn those off.
@@ -114,6 +116,8 @@ struct Options {
     search: Vec<String>,
     quiet: bool,
     timing: bool,
+    /// Render audio blocks on a worker, overlapping block `k` with frame `k + 1`.
+    async_audio: bool,
 }
 
 impl Default for Options {
@@ -139,6 +143,7 @@ impl Default for Options {
             ],
             quiet: false,
             timing: false,
+            async_audio: true,
         }
     }
 }
@@ -192,6 +197,7 @@ impl Options {
                 "--no-ignition" => options.ignition = false,
                 "--quiet" => options.quiet = true,
                 "--timing" => options.timing = true,
+                "--no-async-audio" => options.async_audio = false,
                 "--search" => {
                     if options.search == Options::default().search {
                         options.search.clear();
@@ -316,6 +322,11 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     simulator.engine.set_speed_control(options.throttle);
     simulator.engine.set_throttle(1.0 - options.throttle);
 
+    // Block `k` renders on a worker while frame `k + 1` simulates. Everything the
+    // synthesizer needs -- impulse responses, audio parameters -- is installed by
+    // now, so the synthesizer can start moving between threads.
+    simulator.set_async_audio(options.async_audio);
+
     let run = simulate(&mut simulator, &options);
 
     if let Some(path) = &options.wav {
@@ -438,7 +449,10 @@ fn simulate(simulator: &mut Simulator, options: &Options) -> Run {
         None
     };
 
-    while run.audio.len() < target_samples {
+    // Count samples handed to the renderer, not samples read back: with the
+    // overlapping renderer the last block is always still in flight, and a loop
+    // that waited for it would dispatch one block too many.
+    while simulator.rendered_samples() < target_samples {
         if frame >= max_frames {
             break;
         }
@@ -477,14 +491,27 @@ fn simulate(simulator: &mut Simulator, options: &Options) -> Run {
 
         let steps = simulator.simulation_steps();
         while simulator.simulate_step() {}
+
+        // The block dispatched at the end of the previous iteration has been
+        // rendering during the steps above; it has to be back before `end_frame`,
+        // which consumes the input block that render read.
+        simulator.collect_audio_block();
+        let collected = simulator.read_audio_output(&mut buffer);
+        run.audio.extend_from_slice(&buffer[..collected]);
+
         simulator.end_frame();
 
         run.steps += steps;
         run.engine_time += steps as f64 * simulator.get_timestep();
 
-        simulator.render_audio_block();
-        let produced = simulator.read_audio_output(&mut buffer);
-        run.audio.extend_from_slice(&buffer[..produced]);
+        // The block this frame renders: `render_audio_block` reports its length
+        // whether it was rendered here or dispatched to the worker, so the
+        // telemetry column is the same number in both modes.
+        let produced = simulator.render_audio_block();
+        if !options.async_audio {
+            let read = simulator.read_audio_output(&mut buffer);
+            run.audio.extend_from_slice(&buffer[..read]);
+        }
 
         run.rows.push(Row {
             frame,
@@ -512,6 +539,12 @@ fn simulate(simulator: &mut Simulator, options: &Options) -> Run {
 
         frame += 1;
     }
+
+    // The last block was dispatched before the loop's condition ended the run; it
+    // is part of that run, so join it and keep its samples.
+    simulator.collect_audio_block();
+    let collected = simulator.read_audio_output(&mut buffer);
+    run.audio.extend_from_slice(&buffer[..collected]);
 
     run.wall_seconds = started.elapsed().as_secs_f64();
     run
