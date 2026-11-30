@@ -3,7 +3,7 @@
 Six steps. Every one of them owes the same three things, and the order below is
 the order they can be paid in without any step having to be redone.
 
-Last verified: 2026-11-30 at `0a216c0`
+Last verified: 2026-11-30 at `c6a1801`
 
 **This file is the tracker.** It is the only place the state of item 4 lives — no
 issue tracker, no spreadsheet, no memory. The table below is the summary; the
@@ -758,6 +758,18 @@ Worth recording because it cost a session: this was diagnosed for a while as
 same source passed the gates under one toolchain and failed under the other.
 It was not the toolchain. The source was wrong on both, and the earlier
 passing run predates the batching.
+
+Re-run at the pin (`rustc 1.100.0`, installed from PyPI — `docs/toolchain-performance.md`
+§15), 2026-11-30, same four gates on the tree this section was merged as: the 13
+script gates including DRIVEN's 808 301 checkpoints, `run_dsp_parity.sh` 21 375
+outputs, `run_core_parity.sh` 89 640 checkpoints over 2 000 steps, and
+`run_audio_parity.sh` 130 runs / 5 056 230 samples with 39/39 renders matching.
+The counts are the 1.88 run's, bit for bit, on the compiler the project actually
+pins — which is the point: the earlier sentence says the toolchain was not the
+cause, and this is what that looks like when it is checked rather than assumed.
+`kohler_ch750` remains the one known reference gap. The 1.100 build needs two
+linking flags the npm toolchain does not (§15); linking options do not change
+codegen, and 21 375 / 89 640 identical outputs are how that was confirmed.
 
 ## 5. Threads across channels
 

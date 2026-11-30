@@ -54,6 +54,42 @@ Same source, four builds, one session, interleaved, best of five:
   once — it has to be re-measured whenever the compiler is pinned or changed.
   This is why `Cargo.toml` records the number it was chosen on, not just the value.
 
+### 2.1 The reversal, re-measured on the pin (2026-11-30)
+
+The table above decided the pin. Until this run it was the one claim in these
+documents that could not be checked again from inside the sandbox: §15 said the
+pinned compiler was not installable here, so every later session fell back to
+1.88. It is installable (§15), so the half of the table that was unavailable was
+measured again — same machine, both compilers, four builds, one session.
+
+`engine-sim-cli <staged wrapper> --seconds 1 --fps 60 --wav /dev/null --quiet
+--timing`, one second of audio (the convention of the columns above), best of
+five, thin and fat alternating each round, one discarded warm-up per binary and
+asset, machine otherwise idle.
+
+| asset | 1.100 thin | 1.100 fat | fat vs thin | 1.88 thin | 1.88 fat | thin vs fat |
+| --- | --- | --- | --- | --- | --- | --- |
+| `radial_9` | 1.036 | **0.997** | −3.8 % | **0.969** | 1.014 | −4.4 % |
+| `ferrari_f136_v8` | 0.994 | **0.950** | −4.4 % | **0.944** | 0.956 | −1.3 % |
+| `ferrari_412_t2` | 0.788 | **0.742** | −5.8 % | **0.711** | 0.739 | −3.8 % |
+
+- **The reversal reproduces.** Fat LTO wins on all three assets under 1.100
+  (−3.8 to −5.8 %, mean −4.7 %) and loses on all three under 1.88 (−1.3 to
+  −4.4 %, mean −3.2 %). The recorded run said −4.4 % and −4.0 %; the direction
+  and the magnitude both hold, which is what the pin rests on.
+- **One loose end, stated rather than smoothed:** `ferrari_f136_v8` under 1.88
+  is −1.3 % here against −3.9 % recorded. A one-second render swings a few
+  percent between runs, so that row is within the noise of the method above; the
+  other five rows agree with the record more closely than they agree with each
+  other across rounds.
+- The absolute times are lower than §1's throughout (0.74–1.04 s against
+  0.99–1.41 s). Same machine model, different session and a different background
+  load; §1's comparison stays as recorded, and this one is a pair measured
+  together, which is the only form in which a ratio travels.
+
+The 1.100.0 binary for this needed two linker flags the npm toolchain does not —
+see §15.
+
 ## 3. PGO
 
 Profile-guided optimisation is the biggest remaining lever, and it is measurable:
@@ -622,6 +658,23 @@ read this section ran gates on 1.88.0 instead of the pinned compiler. Everything
 in this file that says "1.88" was measured on exactly that -- including the four
 gates in `docs/plan-item4.md` §4.4, whose bit-exactness is the source's rather
 than the compiler's.
+
+The PyPI wheel does not link on its own, and the failure is not obvious. Its
+sysroot ships no self-contained linker, while 1.100's `x86_64-unknown-linux-gnu`
+asks for `lld`: a plain `cargo build` stops at *"the self-contained linker was
+requested, but it wasn't found in the target's sysroot, or in rustc's sysroot"*.
+Turning that off (`-C link-self-contained=no`) only moves the problem — `cc` is
+then handed `-fuse-ld=lld`, and there is no `ld.lld` here. The combination that
+works is to keep the system GNU linker:
+
+```sh
+export RUSTFLAGS="-C link-self-contained=no -C link-arg=-fuse-ld=bfd"
+```
+
+That is what the 1.100 numbers in §2.1 and the gates in `docs/plan-item4.md`
+§4.4 were built with, and the gates report the same counts as the 1.88 builds
+(21 375 / 89 640 / 39 of 39) — linking options do not change codegen, which is
+also why they can be added without re-recording anything.
 
 ### 15.1 The oracle's maths check had to be provable
 
