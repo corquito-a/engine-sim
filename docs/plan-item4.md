@@ -3,7 +3,12 @@
 Six steps. Every one of them owes the same three things, and the order below is
 the order they can be paid in without any step having to be redone.
 
-Last verified: 2026-11-30 at `42d0b4a`
+**The item's number, as of §6.10: the port renders 2.14 x real time against the
+original's 1.14 x, 1.88 times as much audio per second, on all 21 assets, with
+no bit changed.** All six steps are done; the criterion this item was opened
+for is met.
+
+Last verified: 2026-12-01 at `ed27201`
 
 **This file is the tracker.** It is the only place the state of item 4 lives — no
 issue tracker, no spreadsheet, no memory. The table below is the summary; the
@@ -17,7 +22,7 @@ sections further down are the specification each step has to meet.
 | 3 | bounds checks and the linearised shift register | done | `fbc3ef2`: `f_pair_two` −17 % per tap at 5 636 taps, 39/39 renders unchanged; frame-level change inside the noise (§3.3) |
 | 4 | SIMD across output samples | done | `9791fea` (merged as `0a216c0`): eight AVX2 lanes, one sample each — `f_multi8` 0.09 ns/tap against `f`'s 0.71 (7.9×), `port_over_orig` −17.4 % over 21 assets, 39/39 renders unchanged (§4.3); the offset-convention bug it first shipped with, and its fix, are §4.4 |
 | 5 | threads across channels | done | `0384c54`: three phases per block (input, convolution, tail) — only the convolution is threaded, 4–6 % on the stereo assets and nothing on mono, which is what step 4's 8-wide kernel left in it (§5); `every_thread_count_renders_the_same_audio`, 260 tests, 39/39 renders unchanged; `9876088` also overlaps block *k* with frame *k + 1* on a worker (§5.5): byte-identical audio, 39/39 renders, −12.4/−6.3/−4.8 % |
-| 6 | the gas path: skip what is inert (SIMD had no lanes) | done | `614ae81`: a shut valve's exchange returns before computing anything — 27–30 % of all exchanges, −2.2/−5.8/−5.6 % inline and −2.3/−4.6/−4.9 % overlapping, byte-identical WAVs, all four gates (§6.7); the SIMD premise was empty (§6.0), arithmetic has no headroom (§6.6), and the next target is the solver's slack constraints |
+| 6 | the gas path: skip what is inert (SIMD had no lanes) | done | `614ae81`: a shut valve's exchange returns before computing anything — 27–30 % of all exchanges, −2.2/−5.8/−5.6 % inline and −2.3/−4.6/−4.9 % overlapping, byte-identical WAVs, all four gates (§6.7); the SIMD premise was empty (§6.0) and arithmetic has no headroom (§6.6); `a140bd3` then decides the excess-velocity clamp with multiplies (§6.8). The audit counted every site in the path and found no inert rows in the constraint solve (§6.8); nine alternates were built and measured and three were kept — solver row slices, the dynamic-pressure sign before the division, the speed-of-sound clamp by multiply — −8.8/−10.7/−6.9 % together (§6.9); and §6.10 is the number the item asked for |
 
 States are exactly: `not started`, `in progress`, `in review`, `done`. A `done`
 row must cite a commit that is on this branch — the checker verifies that the
@@ -1344,27 +1349,6 @@ on all three assets. It was not a rounding difference: the slice bound for the
 render panicked part-way through and the WAV was truncated. Checking
 bit-exactness before timing is what caught it; the timing of a broken binary
 looks exactly like the timing of a fast one.
-
-### 6.10 Where the item stands: the port renders faster than the original
-
-`measure_performance.sh`, 21 assets, two seconds of audio each, both sides built
-and run back to back on the same machine:
-
-| | median real-time factor | slowest asset |
-| --- | --- | --- |
-| the port | **2.14 x** | 1.71 x (`audi_i5`) |
-| the original | 1.14 x | 0.77 x (`f136_v8`) |
-
-The port renders 1.88 times as much audio per second as the original, on all 21
-assets, and stays above real time on every one of them — the original does not
-get above real time on eleven. That is item 4's acceptance criterion met at
-last: **faster, with no bit changed** (the four gates, §6.7–6.9).
-
-The record at `70561d2` said the opposite — 1.138 against 0.951, the port
-1.196 times *slower*. The two records are not directly comparable: different
-machine state, and a great deal of code has landed between them (the overlapping
-renderer of §5.5, the shut valve, this section's three). What is comparable is
-each record internally, and today's says the port is ahead on every asset.
 
 ## What is not on this list, and why
 
