@@ -418,10 +418,42 @@ Identical on both sides at the new length (1 616 501 checkpoints for `DRIVEN`,
 - **Risk** — low; the traces are live, not recorded, so nothing needs re-recording.
 - **Outcome** — the claim becomes true. Do it regardless of the other choices.
 
-### 3.5 Unit-level drivetrain parity
+### 3.5 Unit-level drivetrain parity — **landed**
 
 Drive `Vehicle`, `Transmission`, `Dyno`, `Starter` and the clutch constraints
 directly with a table of inputs, both sides, no script and no engine.
+
+**Landed**: `crates/engine-sim-core/tests/drivetrain_cases.rs` is the table,
+`tools/parity/drivetrain_reference.cpp` computes it with the original's classes,
+`tools/parity/run_drivetrain_parity.sh` compares the two and records
+`tools/parity/values/drivetrain.txt`, and `tests/drivetrain_parity.rs` replays
+that record inside `cargo test` on any machine — no `g++`, no oracle.
+
+**1 012 cases, 2 696 values, all bit-identical**: vehicle speed, the linear-force
+to virtual-torque ratio, distance accumulation, the gear-count energy rescaler on
+both sides of zero and through both of `changeGear`'s guards, the clutch window
+from zero pressure to wide open, the dynamometer's enabled × held × sign matrix,
+its torque sign rule, the starter on both sides of zero and disconnected, and the
+drag constraint — the last one carrying the air-density constant, so a wrong
+molar mass or the wrong standard pressure shows up here rather than on a curve.
+The replay costs **0 ms** and the whole table is arithmetic, so it runs in CI on
+Linux *and* Windows.
+
+It bites: a 1e-7 relative change to the force/torque ratio makes **295 of the
+2 696** values disagree, naming the group, the case and both bit patterns.
+
+What it does not do, and what would come next: it evaluates each formula at the
+inputs the solver hands it, not a *trajectory*. The clutch's impulse under a
+shift while engaged, and the dynamometer holding at either end of its speed
+range, are time-stepped questions — `drivetrain_reference.cpp` would have to
+drive a two-body `RigidBodySystem` for both sides to answer them.
+
+One difference the table found on the way: the port's `Dynamometer` reads the
+crank speed from `SystemState` while the original reads the body itself
+(`dynamometer.cpp`). They agree at the top of a step, which is the only moment
+the table can see; inside a Gauss-Seidel step the port would read a stale value
+if the dynamometer were ever enabled. No script and no gate enables it, so the
+difference is latent rather than live — recorded here, not fixed here.
 
 - **Pro** — microseconds per case, so thousands of cases: gear × clutch × torque ×
   speed × mass, including the singular corners (zero speed, locked clutch,
@@ -503,7 +535,7 @@ Not doing, with reasons recorded:
 | piece | done when |
 |---|---|
 | CI | a PR shows `rust` (tests, Linux + Windows) and `parity` (all 13 gates, Linux); both required; a fixture-only change is flagged |
-| drivetrain unit harness | ≥ 1 000 cases across gear/clutch/torque/speed, bit-exact, under a second, in `cargo test` |
+| drivetrain unit harness | ≥ 1 000 cases across gear/clutch/torque/speed, bit-exact, under a second, in `cargo test` — **met**: 1 012 cases, 2 696 values, 0 ms |
 | drivetrain sweep | all 20 assets, 0.5 s of engine time each, drivetrain fields identical, under a minute, in the gate suite |
 | `DRIVE`/`DRIVEN` | take seconds, not frames; the docs' numbers restate what the run is — **met** `8a7374f` |
 | shell 2a | settings file byte-identical; step-count sequence identical for a fixed `dt` sequence; input table identical |

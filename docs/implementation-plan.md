@@ -179,6 +179,16 @@ Where the bugs will be: the classes, not the wiring.
   plus `tests/drivetrain_parity.rs` holding a recorded fixture so it also runs
   without the oracle.
 
+**Landed**: `tools/parity/run_drivetrain_parity.sh` (the gate, in the `gates`
+job), `tools/parity/drivetrain_reference.cpp` (the oracle half),
+`crates/engine-sim-core/examples/drivetrain_dump.rs` and
+`tests/drivetrain_cases.rs` (the table, shared with the test),
+`tests/drivetrain_parity.rs` (the replay) and
+`tools/parity/values/drivetrain.txt` (the record). 1 012 cases, 2 696 values,
+bit-identical, replay 0 ms. The five-field trajectory sketched above is *not*
+part of it: the table evaluates each formula at the inputs the solver hands it,
+and the time-stepped cases are the follow-up noted in `docs/next-steps.md` §3.5.
+
 **Acceptance:** ≥ 1 000 cases, bit-exact, under a second of wall clock, and it
 fails when a single coefficient in `Transmission::apply` is perturbed by 1 ulp.
 
