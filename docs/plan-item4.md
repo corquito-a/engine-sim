@@ -1509,6 +1509,57 @@ perturb what it measures — see
 the menu (measurement, exchanges, solve, build flags), the exactness graveyard,
 and the rule for closing the round.
 
+### 6.13 Round two: the ruler was wrong, so the target moved
+
+The one thing round two was certain about was `pow`: 299 of 301 `flow_rate`
+calls per step end in one, so it was 15 % of a step and the largest single item
+in the port. A microbenchmark with no probe in it (`examples/hot_bench.rs`,
+arguments replayed from 400 000 real calls) says otherwise.
+
+| | 6a said | measured now | why the difference |
+| --- | --- | --- | --- |
+| `flow_rate` | 90 ns | **20.0 ns** | 6a put a clock pair *inside* the function it was timing; a probe is ~30 ns |
+| `powf` | 30.8 ns | 18.4 ns | 6a's own note: its instrumented build ran 1.45x slower |
+| `powf` share of the formula | 34 % | **92 %** | the formula is essentially the call |
+| `powf` share of a step | 4.4 % | **~10 %** | 299 calls x 18.4 ns of a 60.3 us step |
+| `GasSystem::flow` | 237 ns | **111.7 ns** | same probe effect, and this box is faster |
+
+So `pow` is not 15 % of a step and the exchange bodies are not 40 % — it is the
+other way round:
+
+| piece of one step (radial_9, 60.3 us) | calls | us | share |
+| --- | --- | --- | --- |
+| exchanges entering `GasSystem::flow` | 229 | 25.6 | 42 % |
+| ├ `flow_rate` (all of `pow`) | 229 | 4.6 | 7.6 % |
+| └ **the body** at 111.7 − 20.0 | 229 | **21.0** | **35 %** |
+| blowby `flow_env` | 72 | 8.5 | 14 % |
+| `dissipate_excess_velocity` | 384 | 1.2 | 2 % |
+| preamble (geometry, wall energy, peak) | 72 | 1.3 | 2 % |
+| **the whole exchange block** | | **36.6** | **60.7 %** (measured) |
+
+Two of those rows were also wrong before this measurement: `dissipate` is 384
+calls per step, not 576, and it takes its slow path on radial_9 **zero times in
+5 776 128 calls** — the 7-multiply fast path added in 6.9 is the only path that
+runs, so it is 2 % of a step and not a target.
+
+**What the body's 92 ns is made of**, from the same benchmark: two
+`dynamic_pressure` (8.7 ns each), two `pressure` (2.4), four
+`bulk_kinetic_energy` (2.4 each), two `clamped_fraction_velocity` (up to 6.3 each
+when the clamp binds), `gain_n` with its three divisions, two reciprocal masses,
+the momentum and energy updates, and ~28 ns that is branches, loads and the
+calls the optimiser did not inline. Fifteen small operations, none dominant —
+which is the answer to "where next": there is no single lever in there, only a
+distribution.
+
+**Consequence for the menu.** The exact hoists of
+[`performance-round2-options.md`](performance-round2-options.md) §3 (per-gas
+constants, one temperature instead of two, the duplicated division) are worth
+1-3 ns of an 111.7 ns call — below the 3 % floor before they are written, and
+now that is a measurement rather than a guess. What can still clear the floor has
+to attack a whole block: the block-sparse sweep of the solve (C2), or the
+`dynamic_pressure` pair, which is 19 % of the body and whose `pressure()` the
+caller has already computed.
+
 ## What is not on this list, and why
 
 Rejected on exactness grounds, not revisited: FMA contraction, reassociation into
