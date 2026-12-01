@@ -686,6 +686,32 @@ That is what the 1.100 numbers in §2.1 and the gates in `docs/plan-item4.md`
 (21 375 / 89 640 / 39 of 39) — linking options do not change codegen, which is
 also why they can be added without re-recording anything.
 
+That line is not the whole story, because one channel does not inherit it.
+`cargo test --release` with no arguments also runs doctests, and cargo compiles
+those through `rustdoc`, which is given `RUSTDOCFLAGS` and never `RUSTFLAGS` --
+its command line carries the profile's `-C lto=fat` and none of the two flags
+above. The single doctest in the vendored `libm` (`libm_helper::Libm`, line 10)
+then aborts with the same self-contained-linker error, and the run reports
+**265 passed, 1 failed** where it should report 266 and none. Mirroring the
+variable closes it:
+
+```sh
+export RUSTDOCFLAGS="$RUSTFLAGS"
+```
+
+Verified: **266 passed, 0 failed**, doctest included. Nothing else changes --
+`cargo test --release --all-targets`, the command CI and `docs/next-steps.md`
+§0 use, does not run doctests at all, which is why CI was green while a plain
+`cargo test` on this sandbox was not.
+
+Supplying a real `rust-lld` instead does not work, and it is worth recording
+that it was tried: npm's `lld` copied to `lib/rustlib/x86_64-unknown-linux-gnu/
+bin/rust-lld`, to `lib/rustlib/x86_64-unknown-linux-gnu/lib/self-contained/
+rust-lld` or to `lib/rustlib/bin/rust-lld` still produces the same "wasn't
+found in the target's sysroot, or in rustc's sysroot" message, so rustc is not
+looking in any of the three and guessing further is not a good use of a
+session. The flags are the route.
+
 If a linker matching the toolchain's own LLVM is wanted, npm has one:
 `llvm-runtime-lld-linux-x64` (7 MB) carries `ld.lld` 23.1.5. It needs
 `libLLVM.so.23.1`, and the wheel already installed that file under a suffixed

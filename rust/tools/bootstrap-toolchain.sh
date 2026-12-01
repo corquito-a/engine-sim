@@ -135,6 +135,8 @@ install_from_pypi() {
     echo "note: it also ships no self-contained linker, and this target asks for lld."
     echo "      build with the system linker:"
     echo "        export RUSTFLAGS=\"-C link-self-contained=no -C link-arg=-fuse-ld=bfd\""
+    echo "      doctests are compiled by rustdoc, which does not get RUSTFLAGS:"
+    echo "        export RUSTDOCFLAGS=\"\$RUSTFLAGS\""
     return 0
 }
 
