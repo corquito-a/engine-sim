@@ -23,6 +23,10 @@
 //! frame is a sixtieth of a second of simulation -- the application's own frame
 //! -- and the synthesizer renders the ~735-sample blocks it renders at playback.
 //! `run_audio_parity.sh` is the caller that sets it.
+//!
+//! `PARITY_FIELDS` keeps only the named fields, comma separated. Left unset --
+//! which is every gate but the all-engine sweep -- the trace is every field. The
+//! reference harness reads the same variable, so both sides drop the same lines.
 
 use engine_sim_script::build;
 use engine_sim_script::engine_dump;
