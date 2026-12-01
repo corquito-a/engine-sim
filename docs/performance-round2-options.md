@@ -41,6 +41,10 @@ fidelity bug, not a speed-up.** "Measured" means a number from this machine.
 | D4 | threads | whole program | 0: the fluid is order-dependent | dead, see §6 |
 | D5 | `panic = "abort"` | whole program | 1–3 % typically | not built; breaks `should_panic` tests as written |
 
+> The `state` column records the menu as it was written, before the hunt. §9
+> supersedes rows A4, B1, B2, B4–B6, C4, D2 and D5 with measurements, and adds ten
+> candidates that were not on the menu at all.
+
 ---
 
 ## 1. What the profile already fixes, and the one number it does not
@@ -327,3 +331,119 @@ success in this project; 6.9 ended with six discards and three keeps.
    and 20 lines, and it either opens a 15 % target or closes it forever.
 5. **A1** — if (1) leaves the question open or (3) shows something unexpected,
    build the sampler; it changes how every later round is measured.
+
+
+---
+
+## 9. The hunt: nineteen candidates, none above the floor
+
+The instruction for this pass was to stop picking the menu apart one line at a
+time and instead test a wide field: every area, including ideas the menu did not
+contain, all measured, none believed from theory.
+
+**Method.** A harness ([`rust/tools/parity/perf/hunt/run_candidates.py`](../rust/tools/parity/perf/hunt/run_candidates.py),
+with four worked examples in `candidates.json` beside it) takes one candidate at
+a time, applies its source patch, rebuilds
+release, and
+renders all three assets (`radial_9`, `merlin_v12`, `main.mr`). It compares each
+WAV byte for byte against a pristine baseline render **before any timing**, then
+runs nine alternating rounds of `--timing` (baseline, candidate, candidate,
+baseline …) and reports the median of the paired ratios. Sources are restored
+from a snapshot after every candidate, and the baseline binary is rebuilt at the
+end, so no candidate can leak into the next.
+
+**The resolution of the method, measured.** Two builds with identical flags are
+byte-identical binaries — `cmp` says so — and they measured **−2.4 % and −0.1 %**
+on `radial_9` in separate 15-round runs. That is the noise floor of this machine:
+anything under about 2.5 points is not a result, which is why this project's rule
+is 3 %. The re-run from the tracked harness makes the same point twice: the
+`unchecked_sweep` patch measured **+0.7 %** on `radial_9` in the field run and
+**−2.9 %** an hour later in the re-run — one patch, one machine, a 3.6-point
+swing.
+
+**The field.** Per-asset median change against baseline, negative is faster.
+Every row marked *exact* rendered byte-identical audio on all three assets.
+
+| candidate | area | radial_9 | merlin_v12 | main.mr | verdict |
+|---|---|---|---|---|---|
+| `hoist_dynamic_pressure` (one `pressure()` shared by the `dynamic_pressure` pair) | exchanges | −0.9 % | −0.1 % | +1.0 % | inside noise |
+| `inline_state_calls` (10 accessors `#[inline]`) | exchanges | +0.5 % | −1.5 % | +0.7 % | inside noise |
+| `inline_always_accessors` (same 10, `#[inline(always)]`) | exchanges | −0.9 % | −1.0 % | +2.8 % | inside noise |
+| `hoist_chamber_div` (`bodies_volume / cylinder_height` once) | exchanges | −0.9 % | +1.2 % | −0.2 % | inside noise |
+| `choked_branch_cold` (choked branch out of line) | exchanges | −1.2 % | −0.5 % | +1.5 % | inside noise |
+| `prefetch_pair` (`_mm_prefetch` the other system at `flow` entry) | exchanges | −0.5 % | −0.2 % | +2.4 % | inside noise |
+| `pow_memo` (8192-slot direct-mapped `powf` cache) | exchanges | **+2.4 %** | **+2.3 %** | **+2.6 %** | **slower, and for a reason** |
+| `pow_inline` (`#[inline]` on the 334-line `pow`) | maths | +2.8 % | +1.5 % | −1.0 % | no; bigger body, worse loop |
+| `unchecked_sweep` (`get_unchecked` in both triangle sums) | solve | +0.7 % | −2.0 % | +0.8 % | inside noise |
+| `reuse_solve_buffers` (`reg`/`m` kept in the solver) | solve | −1.0 % | +3.1 % | −0.3 % | inside noise |
+| `skip_matrix_zero_fill` (`resize` instead of clear + fill) | solve | +0.3 % | −1.9 % | +0.8 % | inside noise |
+| `prefetch_sweep_rows` (prefetch the next row of `m`) | solve | +0.1 % | +0.2 % | +1.4 % | inside noise |
+| `gas_align64` (`#[repr(align(64))]` on `GasSystem`) | layout | +1.0 % | +0.6 % | +0.7 % | slightly worse: padding costs |
+| `field_order_hot_last` (hot `State` last, cold fields first) | layout | +2.1 % | −1.2 % | +1.8 % | inside noise |
+| `panic_abort` (`panic = "abort"` in release) | build | +0.5 % | −0.4 % | −1.8 % | nothing to unwind |
+| `lto_thin` (fat LTO → thin) | build | +1.4 % | +2.6 % | +1.7 % | confirms fat is worth 1.5–2.6 % |
+| `target_cpu_v2` (`-C target-cpu=x86-64-v2`) | build | −2.7 % | −1.8 % | +0.9 % | under the floor |
+| `target_cpu_v3` (`-C target-cpu=x86-64-v3`) | build | −2.4 % | −0.7 % | −0.6 % | under the floor |
+| *control*: the same `v3` binary again | build | −0.1 % | −0.1 % | −0.3 % | the noise floor itself |
+| `pow_ceiling_probe` — *not exact, deliberately* | probe | **−15.2 %** | **−15.3 %** | **−13.4 %** | the round's real ceiling |
+
+**What the three informative rows say.**
+
+`pow_memo` is the one candidate with a consistent sign: **+2.3 to +2.6 %**, slower
+on all three assets. A cache that never hits costs a hash and a load and saves
+nothing. `p_ratio` is `p_sink / p_source`, a ratio of two continuously changing
+pressures — it does not repeat, so the hit rate is zero. That is B1 answered by
+measurement, and B2 (batch and dedupe) inherits the answer: there are no
+duplicates to dedupe.
+
+`lto_thin` is the sanity check that the harness can see a real effect: fat LTO is
+**1.5–2.6 %** faster than thin on this machine, which matches the note in
+`Cargo.toml` and proves the method is not blind.
+
+`pow_ceiling_probe` replaces `powf` with a multiply-add, on purpose producing
+wrong audio, to price the one function that cannot be touched. It is **13–15 % of
+the whole render**. The port's `pow` is already the fastest *bit-exact*
+implementation there is — ARM's optimized-routines algorithm, the one glibc
+adopted, 0.54 ULP, 15–17 ns a call, ported precisely so that every platform
+agrees bit for bit and gated by `run_pow_parity.sh`. There is no cheaper exact
+`pow`; a cheaper one is a different function and therefore a different engine.
+
+**What the hunt closes.** B1 and B2 (no duplicate rate to exploit), C4 and the
+allocation hypothesis (`reuse_solve_buffers` is inside noise, so the per-solve
+`reg`/`m` allocations are not on the hot path), D5 (`panic = "abort"` changes
+nothing), the memory-layout hypothesis (`align(64)` is *worse* by 0.6–1.0 %, and
+field reordering is noise — the 28 ns of unaccounted body time is not false
+sharing), and the bounds-check hypothesis (`get_unchecked` in the sweep is
+noise, so LLVM already elided them).
+
+**What it leaves.** At the resolution this machine allows — about 2.5 points —
+**nothing in the exact space clears the 3 % floor.** §8's exit rule applies: the
+round closes with its numbers and the work moves to shell 2a.
+
+---
+
+## 10. After the hunt: the two ceilings that remain, and why they are ceilings
+
+**The arithmetic ceiling.** A render is now ~85 % work that is already minimal per
+operation. The remaining 13–15 % is `pow`, and `pow` is at its exact floor. The
+only way to a double-digit win would be to do the same arithmetic *four systems
+at a time*, which needs a structure-of-arrays rewrite of the gas state and a
+4-wide `pow` that is bit-identical to the scalar one lane by lane. Amdahl caps
+even a perfect implementation at 1 / (0.15 + 0.85/2) ≈ **1.74×**, and the second
+half of that sentence — a bit-exact 4-wide re-derivation of the glibc/ARM
+algorithm, which is branch-heavy table lookup — is the whole difficulty. That is
+a project, not a candidate, and it is the one item I would not start without a
+new decision from you.
+
+**The concurrency ceiling.** Frames are serial by data dependency and sub-steps
+within a frame are serial by construction; the only parallel axis is the cylinders
+inside one sub-step, where the intake manifold is shared. With a 60 µs step, a
+worker hand-off costs more than the work it would move. Dead by granularity, not
+by policy.
+
+**Everything else is under the ruler.** Nineteen candidates — eighteen exact,
+four of them build or flag variants, one wrong on purpose to price `pow` — plus a
+control that measured the ruler itself. The spread of the exact eighteen is
+−2.7 % to +3.1 %, the smallest and the largest both inside the noise the control
+found, and the sign flips between assets. That is what "at the ceiling" looks
+like when it is measured instead of asserted.

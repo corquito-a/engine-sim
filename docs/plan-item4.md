@@ -1560,6 +1560,56 @@ to attack a whole block: the block-sparse sweep of the solve (C2), or the
 `dynamic_pressure` pair, which is 19 % of the body and whose `pressure()` the
 caller has already computed.
 
+### 6.14 Round two closes: nineteen candidates, nothing above the floor
+
+6.13 fixed the ruler and left two named targets: the `dynamic_pressure` pair and
+the block-sparse sweep. Both were built and measured in this pass, along with
+seventeen more candidates across every area of the tree -- exchanges, the solve,
+layout, the maths crate, the build. The full table is §9 of
+[`performance-round2-options.md`](performance-round2-options.md); the short form:
+
+| candidate | area | radial_9 | merlin_v12 | main.mr |
+| --- | --- | --- | --- | --- |
+| `hoist_dynamic_pressure` | exchanges | −0.9 % | −0.1 % | +1.0 % |
+| `pow_memo` (8192-slot table) | exchanges | +2.4 % | +2.3 % | +2.6 % |
+| `reuse_solve_buffers` | solve | −1.0 % | +3.1 % | −0.3 % |
+| `unchecked_sweep` | solve | +0.7 % | −2.0 % | +0.8 % |
+| `gas_align64` / field reorder | layout | +1.0 % | +0.6 % | +0.7 % |
+| `lto_thin` (vs the shipped fat LTO) | build | +1.4 % | +2.6 % | +1.7 % |
+| `target_cpu=x86-64-v3` | build | −2.4 % | −0.7 % | −0.6 % |
+| `pow_ceiling_probe` (**not exact, by design**) | probe | **−15.2 %** | **−15.3 %** | **−13.4 %** |
+
+Three things came out of it that will outlast the round.
+
+**The 3 % rule is now a measured number, not a habit.** Two builds with identical
+flags are byte-identical binaries, and they measured −2.4 % and −0.1 % on
+`radial_9`; the same `unchecked_sweep` patch measured +0.7 % and then −2.9 % an
+hour later. Every candidate in the table sits inside that band. Eighteen of them
+were exact and none of them is a speed-up.
+
+**`pow` is 13-15 % of a whole render and it is finished.** The probe prices the
+one function that cannot be touched, and the port's `pow` is already ARM's
+optimized-routines algorithm -- the one glibc adopted, 0.54 ULP, 15-17 ns a call,
+ported literally so every platform agrees bit for bit. A cheaper exact `pow` does
+not exist; a cheaper one is a different function and therefore a different engine.
+The memo table is the proof by experiment: `p_ratio` is a ratio of two
+continuously moving pressures, so it never repeats, and the table was **2.3-2.6 %
+slower on all three assets**.
+
+**Everything else is a distribution, not a lever.** `align(64)` on `GasSystem` is
+*slower*; `panic = "abort"` and the per-solve allocations change nothing;
+`get_unchecked` in the sweep changes nothing (LLVM had already elided the
+bounds checks); `#[inline]` on the 334-line `pow` makes `radial_9` 2.8 % worse.
+The 28 ns of unaccounted body time is not false sharing and not a missing bounds
+check.
+
+**Consequence.** §8's exit rule applies -- no candidate clears 3 % on the median
+asset -- so the second performance round closes here with its numbers and the
+queue moves to shell 2a → 2b. The one thing the hunt leaves on the table is a
+structure-of-arrays rewrite with a bit-exact 4-wide `pow`, capped by Amdahl at
+1.74x and blocked on re-deriving a branch-heavy table-lookup algorithm lane for
+lane; that is a project, and it needs a new decision rather than another round.
+
 ## What is not on this list, and why
 
 Rejected on exactness grounds, not revisited: FMA contraction, reassociation into

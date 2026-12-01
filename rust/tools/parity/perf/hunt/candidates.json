@@ -1,0 +1,53 @@
+[
+ {
+  "name": "unchecked_sweep",
+  "area": "solve",
+  "edits": [
+   {
+    "file": "scs",
+    "old": "            let mut s0 = 0.0;\n            let mut s1 = 0.0;\n            for j in 0..i {\n                s0 += row[j] * k_data[j];\n            }\n            for j in (i + 1)..n {\n                s1 += row[j] * k_data[j];\n            }",
+    "new": "            let mut s0 = 0.0;\n            let mut s1 = 0.0;\n            unsafe {\n                let k_ptr = k_data.as_ptr();\n                for j in 0..i {\n                    s0 += *row.get_unchecked(j) * *k_ptr.add(j);\n                }\n                for j in (i + 1)..n {\n                    s1 += *row.get_unchecked(j) * *k_ptr.add(j);\n                }\n            }"
+   }
+  ]
+ },
+ {
+  "name": "pow_memo",
+  "area": "exchanges",
+  "edits": [
+   {
+    "file": "gas",
+    "old": "            let s = Maths::powf(p_ratio, 1.0 / hcr);",
+    "new": "            let s = pow_memo(p_ratio, 1.0 / hcr);"
+   },
+   {
+    "file": "gas",
+    "first": true,
+    "old": "impl GasSystem {",
+    "new": "#[inline]\nfn pow_memo(x: f64, y: f64) -> f64 {\n    static mut KEY: [u64; 8192] = [u64::MAX; 8192];\n    static mut VAL: [u64; 8192] = [0; 8192];\n    let key = x.to_bits() ^ y.to_bits().rotate_left(17);\n    let slot = (key as usize) & 8191;\n    unsafe {\n        if KEY[slot] == key {\n            return f64::from_bits(VAL[slot]);\n        }\n        let value = Maths::powf(x, y);\n        KEY[slot] = key;\n        VAL[slot] = value.to_bits();\n        value\n    }\n}\n\nimpl GasSystem {"
+   }
+  ]
+ },
+ {
+  "name": "gas_align64",
+  "area": "layout",
+  "edits": [
+   {
+    "file": "gas",
+    "old": "pub struct GasSystem {",
+    "new": "#[repr(align(64))]\npub struct GasSystem {"
+   }
+  ]
+ },
+ {
+  "name": "pow_ceiling_probe",
+  "area": "probe",
+  "probe": true,
+  "edits": [
+   {
+    "file": "gas",
+    "old": "            let s = Maths::powf(p_ratio, 1.0 / hcr);",
+    "new": "            let s = p_ratio * 0.7 + 0.3;"
+   }
+  ]
+ }
+]
