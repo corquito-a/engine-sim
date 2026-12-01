@@ -1292,6 +1292,80 @@ terminates on convergence (`min_delta = 0.1`), between 1.5 and 9.9 iterations on
 the assets. Skipping constraints would change the answer, which is the one thing
 this item forbids.
 
+### 6.9 Nine alternate solutions, measured
+
+The audit named the sites. This turns each of them into a candidate, builds it as
+its own binary, and times it against the same baseline — alternating rounds,
+three assets, byte-identical WAVs checked **before** any number is believed.
+
+One row is deliberately a no-op: the synthesizer's attenuation is never zero
+while an engine runs, so its "skip" branch never fires. It is kept as a **noise
+control**, and it is the most useful row in the table: it measures +2.5 / +0.1 /
++1.2 %, which is the floor. Per-asset noise is about ±2 % at nine rounds and up
+to ±3 % at five.
+
+| # | candidate | radial_9 | f136_v8 | merlin | verdict |
+| --- | --- | --- | --- | --- | --- |
+| 1 | solver: a row slice per sweep instead of an index multiply and a bounds check per element | −2.9 % | −4.1 % | −3.4 % | **kept** |
+| 2 | `dynamic_pressure`: decide `v <= 0` before the division | −1.3 % | −2.4 % | +0.1 % | **kept** |
+| 3 | speed of sound: clamp by multiplying, call `c()` only if the clamp can bind | −3.1 % | −1.1 % | −3.0 % | **kept** |
+| 4 | solver: the diagonal reciprocal once per solve instead of per sweep | +0.7 % | −1.0 % | +2.4 % | discarded |
+| 5 | `update_velocity`: return when the gas is at rest | −1.2 % | −0.6 % | +1.0 % | discarded |
+| 6 | chamber geometry cached per timestep | +0.1 % | −0.3 % | +1.7 % | discarded |
+| 7 | intake/exhaust constants cached by throttle, dead `current_afr` removed | +0.7 % | +2.3 % | +1.1 % | discarded |
+| 8 | synthesizer attenuation (never fires) | +2.5 % | +0.1 % | +1.2 % | control |
+| 9 | solver scratch buffers reused (§6.8: it was already slower) | +0.9 … +1.9 % | | | discarded |
+
+**The three that were kept, together: −8.8 % / −10.7 % / −6.9 %** (nine rounds).
+All four gates green and the WAVs identical on every engine tried.
+
+**Why the losers lost.** Two of them (5 and 6) were bounded by construction —
+they skip a few percent of calls of a function that is a couple of percent of
+the frame, so the prize was under the floor before they were built. The other
+two are more interesting: caching the intake's mixtures behind a throttle
+comparison (7) and taking the solver's diagonal once (4) each add a branch or an
+allocation to a path that runs tens of thousands of times per second, and the
+arithmetic they save is smaller than that. The lesson from 6b-1 holds: in this
+model, arithmetic that is already overlapped by the hardware is not where the
+time is.
+
+**Why the winners won.** Not because they compute less — the numbers are
+identical, bit for bit — but because they *address* less. The solver's inner
+loop was doing a multiply, an add and a bounds check to reach every element,
+several hundred million times per run; a row slice turns that into one indexed
+load. `dynamic_pressure` and `c()` are asked to decide things, and both were
+doing the expensive part of the work before asking: a division before the sign
+test, a square root before a clamp that almost never binds. Compute the decision
+first, the value only if it is needed.
+
+**A note on method.** The first build of candidate 1 differed from the baseline
+on all three assets. It was not a rounding difference: the slice bound for the
+`limits` matrix was written as `2 * stride` instead of `n * stride`, so the
+render panicked part-way through and the WAV was truncated. Checking
+bit-exactness before timing is what caught it; the timing of a broken binary
+looks exactly like the timing of a fast one.
+
+### 6.10 Where the item stands: the port renders faster than the original
+
+`measure_performance.sh`, 21 assets, two seconds of audio each, both sides built
+and run back to back on the same machine:
+
+| | median real-time factor | slowest asset |
+| --- | --- | --- |
+| the port | **2.14 x** | 1.71 x (`audi_i5`) |
+| the original | 1.14 x | 0.77 x (`f136_v8`) |
+
+The port renders 1.88 times as much audio per second as the original, on all 21
+assets, and stays above real time on every one of them — the original does not
+get above real time on eleven. That is item 4's acceptance criterion met at
+last: **faster, with no bit changed** (the four gates, §6.7–6.9).
+
+The record at `70561d2` said the opposite — 1.138 against 0.951, the port
+1.196 times *slower*. The two records are not directly comparable: different
+machine state, and a great deal of code has landed between them (the overlapping
+renderer of §5.5, the shut valve, this section's three). What is comparable is
+each record internally, and today's says the port is ahead on every asset.
+
 ## What is not on this list, and why
 
 Rejected on exactness grounds, not revisited: FMA contraction, reassociation into
