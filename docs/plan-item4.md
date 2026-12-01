@@ -3,12 +3,14 @@
 Six steps. Every one of them owes the same three things, and the order below is
 the order they can be paid in without any step having to be redone.
 
-**The item's number, as of §6.10: the port renders 2.14 x real time against the
-original's 1.14 x, 1.88 times as much audio per second, on all 21 assets, with
-no bit changed.** All six steps are done; the criterion this item was opened
-for is met.
+**The item's number, as recorded for item 4: the port renders 2.14 x real time
+against the original's 1.14 x, 1.88 times as much audio per second, on all 21
+assets, with no bit changed.** All six steps are done; the criterion this item
+was opened for is met. §6.11 came after that and takes a further 12.9 % off the
+port's frame — it measures both sides in its own pass, because an absolute
+real-time factor is only comparable within one.
 
-Last verified: 2026-12-01 at `ed27201`
+Last verified: 2026-12-01 at `ed17ae9`
 
 **This file is the tracker.** It is the only place the state of item 4 lives — no
 issue tracker, no spreadsheet, no memory. The table below is the summary; the
@@ -22,7 +24,7 @@ sections further down are the specification each step has to meet.
 | 3 | bounds checks and the linearised shift register | done | `fbc3ef2`: `f_pair_two` −17 % per tap at 5 636 taps, 39/39 renders unchanged; frame-level change inside the noise (§3.3) |
 | 4 | SIMD across output samples | done | `9791fea` (merged as `0a216c0`): eight AVX2 lanes, one sample each — `f_multi8` 0.09 ns/tap against `f`'s 0.71 (7.9×), `port_over_orig` −17.4 % over 21 assets, 39/39 renders unchanged (§4.3); the offset-convention bug it first shipped with, and its fix, are §4.4 |
 | 5 | threads across channels | done | `0384c54`: three phases per block (input, convolution, tail) — only the convolution is threaded, 4–6 % on the stereo assets and nothing on mono, which is what step 4's 8-wide kernel left in it (§5); `every_thread_count_renders_the_same_audio`, 260 tests, 39/39 renders unchanged; `9876088` also overlaps block *k* with frame *k + 1* on a worker (§5.5): byte-identical audio, 39/39 renders, −12.4/−6.3/−4.8 % |
-| 6 | the gas path: skip what is inert (SIMD had no lanes) | done | `614ae81`: a shut valve's exchange returns before computing anything — 27–30 % of all exchanges, −2.2/−5.8/−5.6 % inline and −2.3/−4.6/−4.9 % overlapping, byte-identical WAVs, all four gates (§6.7); the SIMD premise was empty (§6.0) and arithmetic has no headroom (§6.6); `a140bd3` then decides the excess-velocity clamp with multiplies (§6.8). The audit counted every site in the path and found no inert rows in the constraint solve (§6.8); nine alternates were built and measured and three were kept — solver row slices, the dynamic-pressure sign before the division, the speed-of-sound clamp by multiply — −8.8/−10.7/−6.9 % together (§6.9); and §6.10 is the number the item asked for |
+| 6 | the gas path: skip what is inert (SIMD had no lanes) | done | `614ae81`: a shut valve's exchange returns before computing anything — 27–30 % of all exchanges, −2.2/−5.8/−5.6 % inline and −2.3/−4.6/−4.9 % overlapping, byte-identical WAVs, all four gates (§6.7); the SIMD premise was empty (§6.0) and arithmetic has no headroom (§6.6); `a140bd3` then decides the excess-velocity clamp with multiplies (§6.8). The audit counted every site in the path and found no inert rows in the constraint solve (§6.8); nine alternates were built and measured and three were kept — solver row slices, the dynamic-pressure sign before the division, the speed-of-sound clamp by multiply — −8.8/−10.7/−6.9 % together (§6.9); and the number at the top of this file is the one the item asked for |
 
 States are exactly: `not started`, `in progress`, `in review`, `done`. A `done`
 row must cite a commit that is on this branch — the checker verifies that the
@@ -1349,6 +1351,80 @@ on all three assets. It was not a rounding difference: the slice bound for the
 render panicked part-way through and the WAV was truncated. Checking
 bit-exactness before timing is what caught it; the timing of a broken binary
 looks exactly like the timing of a fast one.
+
+### 6.11 The transpose product: four times fewer comparisons, no bit moved
+
+Item 4 closed with the fluid path. The solver's *other* product had not been
+opened: `SparseMatrix::multiply_transpose`, called once per Gauss–Seidel sweep,
+15–20 thousand times per two seconds of audio. Instrumented before anything was
+written — calls, row pairs, empty blocks, matching block pairs, nanoseconds:
+
+| asset | calls | block pairs compared | empty blocks | matching pairs per pair | time | share of frame |
+| --- | --- | --- | --- | --- | --- | --- |
+| radial_9 | 15 042 | 40 673 568 | 14.4 % | **0.25** | 314 ms | 17 % |
+| f136_v8 | 20 056 | 44 303 704 | 14.9 % | **0.31** | 354 ms | 22 % |
+| merlin_v12 | 14 061 | 63 119 829 | 13.4 % | **0.27** | 486 ms | 29 % |
+
+The scan compared every pair of rows and tested the 2×2 block ids at each, and a
+pair shares **0.25** bodies on average: about three quarters of it was
+comparisons that could not produce a term. The empty blocks were the smaller
+story — 14 % of blocks, ~5.5 % of one multiply, and their checks are inside the
+same scan, so removing them cannot remove the scan. Seven candidates, each its
+own binary, byte-identical WAVs checked before any number was believed:
+
+| # | candidate | radial_9 | f136_v8 | merlin | verdict |
+| --- | --- | --- | --- | --- | --- |
+| 1 | reject a pair with one XOR over the four packed ids (SWAR zero-byte test) | −6.2 % | −7.3 % | −9.9 % | works, superseded |
+| 2 | data slices and explicit 3-term sums — the "2-way unroll" idea | +0.4 % | 0.0 % | +1.0 % | discarded: loop control was never the cost |
+| 3 | 1 + 2 together | −7.3 % | −7.4 % | −11.1 % | works, superseded |
+| 4 | skip rows whose two blocks are both empty | −6.1 % | −6.1 % | −8.4 % | no better than 3 |
+| 5 | a non-empty column list, iterated instead of `0..height` | −6.5 % | −5.6 % | −9.6 % | no better than 3 |
+| 6 | **bucket `b_t`'s rows by body; visit only real matches** | **−12.1 %** | **−13.1 %** | **−14.5 %** | **kept** |
+| 7 | 6, but write only the rows a body actually touched | +0.5 % | +0.9 % | +0.4 % vs 6 | discarded |
+
+(Nine alternating rounds, medians, against the same baseline binary.)
+
+**Why the block-level pruning lost.** It was the candidate that looked obvious,
+and it is worth 0.04 % better than doing nothing: a rejected pair is five
+instructions, and looking up an index to avoid it costs more than that. The
+"2-way unroll" lost for the same reason from the other side — the loops it would
+unroll are two iterations long and were not where the time went.
+
+**Why the winner won.** Not by computing less — every number is identical — but
+by *addressing* less. One pass per call builds a bucket per body id listing the
+rows of `b_t` that hold it; each row of `self` then walks the buckets of the two
+bodies it actually contains, which is about four rows instead of the whole
+column. Per row: 52 comparisons become ~4 lookups, and the multiply-adds are the
+same multiply-adds.
+
+**No bit can move.** Every entry still accumulates `(k, l, m)` in that order
+from an accumulator that starts at `0.0`; the only thing that changes is *which*
+entries are visited, and an entry with no shared body keeps the `0.0` that
+`initialize` wrote into it — the exact value the old scan stored there. All 21
+assets render byte-identical WAVs; audio parity 39/39 renders and 130 runs
+against the C++; core parity 89 640 checkpoints bit-identical; 26/26 unit tests.
+
+The function itself: 314 → 58 ms, 354 → 72 ms, 486 → 81 ms, and 17–29 % of a
+frame becomes 4–6 %. `measure_performance.sh` over 21 assets, both sides built
+and run in the same pass:
+
+| | median real-time factor | vs the original |
+| --- | --- | --- |
+| before | 1.59 x | 2.22 x |
+| after | **1.80 x** | **2.51 x** |
+
+The port is faster on 21 of 21 assets and the loop median goes 1257 → 1113 ms;
+the original's own median moves 0.72 → 0.71 x in the same pass, which is the
+control saying the pass was clean. These absolute factors are **not** comparable
+with the 2.14 / 1.14 x recorded for item 4 — that pass ran on a faster machine
+(the original itself read 1.14 x there), which is the whole reason each record
+is a pass of its own.
+
+**What is left.** `SparseMatrix::multiply` (sparse × dense) is the sibling that
+looks similar and is not: it is written every entry by construction, and it
+measures 6.7–7.7 ms, half a percent of a frame. Nothing to win. The only thing
+in §6.11 still above the noise is the pair of 256-entry counting arrays built
+per call, which could be sized to the largest body id in use.
 
 ## What is not on this list, and why
 
