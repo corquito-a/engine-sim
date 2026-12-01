@@ -15,7 +15,7 @@ than in adjectives.
 | fact | number |
 |---|---|
 | tests | 261 (`cargo test --release --all-targets`), ~15 s warm, ~2.5 min from a cold target dir |
-| parity gates | 13, full suite **5 m 50 s** (`RUNNING` alone is ~2.5 min, `DRIVE` ~30 s, `DRIVEN` ~30 s, `ENGINES` ~40 s) |
+| parity gates | 13, full suite **5 m 32 s** — 291 s before `DRIVE_ALL`, on the same sandbox, back to back (`RUNNING` alone is ~2.5 min, `DRIVE` ~30 s, `DRIVEN` ~30 s, `DRIVE_ALL` ~40 s, `ENGINES` ~40 s) |
 | C++ oracle, from scratch | 10 s to clone `piranha`, **45 s** to stage both reference libraries, 5 s to link |
 | one drivetrain-sized run | 2 133 ms on the port for 2 s of engine time / 1 616 501 checkpoints; the oracle is about the same again, plus the diff (it was 930 ms for 764 159 while the run was 20 000 frames, §3.4) |
 | engine wrappers | 20, all with a `vehicle(...)` and a `transmission(...)` of their own |
@@ -356,7 +356,17 @@ gate for all 40 scripts. What is not compared is **behaviour**: that a given mas
 diff ratio, tyre radius and gear set actually move a car the way the original
 does.
 
-### 3.1 Extend `DRIVE` to all 20 engines
+### 3.1 Extend `DRIVE` to all 20 engines — **landed**
+
+**Landed** as `DRIVE_ALL` (plan §2.7): every engine driven through its own gearbox
+for 0.5 s of engine time, comparing the values a drivetrain moves. 20 of 20
+identical, 41 s in the suite, alongside the three deep two-second drives, which
+stay exactly where they were.
+
+It also caught a bug in the gate it was modelled on: `${DRIVE_GEAR:+...}` in a
+command's assignment prefix is a word produced by expansion, not an assignment,
+so `DRIVE` had only ever run in neutral while its comment said first gear. The
+three drives now engage; all three still match.
 
 - **Pro** — closes the hole directly and in the place people already run; ~2.3 s
   per engine measured, so +45–60 s.
@@ -377,7 +387,7 @@ does.
 - **Outcome** — acceptable only once CI runs it on a schedule and someone reads
   the result.
 
-### 3.3 Reduce what a sweep traces
+### 3.3 Reduce what a sweep traces — **landed**
 
 Compare a drivetrain field set (`crank_v_theta`, `filtered_speed`, `dyno_torque`,
 `frame_steps`) instead of all ~40 fields.
@@ -536,7 +546,7 @@ Not doing, with reasons recorded:
 |---|---|
 | CI | a PR shows `rust` (tests, Linux + Windows) and `parity` (all 13 gates, Linux); both required; a fixture-only change is flagged |
 | drivetrain unit harness | ≥ 1 000 cases across gear/clutch/torque/speed, bit-exact, under a second, in `cargo test` — **met**: 1 012 cases, 2 696 values, 0 ms |
-| drivetrain sweep | all 20 assets, 0.5 s of engine time each, drivetrain fields identical, under a minute, in the gate suite |
+| drivetrain sweep | all 20 assets, 0.5 s of engine time each, drivetrain fields identical, under a minute, in the gate suite — **met** `DRIVE_ALL`: 20/20 identical, 41 s |
 | `DRIVE`/`DRIVEN` | take seconds, not frames; the docs' numbers restate what the run is — **met** `8a7374f` |
 | shell 2a | settings file byte-identical; step-count sequence identical for a fixed `dt` sequence; input table identical |
 | shell 2b | `--null-device` output byte-identical to `engine-sim-cli --wav`; audible on Linux with a real device |
