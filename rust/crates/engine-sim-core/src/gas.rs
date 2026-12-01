@@ -398,6 +398,27 @@ impl GasSystem {
 
     // ------------------------------------------------------------------- bulk
 
+    /// `clamp(velocity, 0.0, system.c())`, without computing the speed of sound
+    /// when the clamp provably cannot bind.
+    #[inline]
+    fn clamped_fraction_velocity(system: &GasSystem, velocity: f64) -> f64 {
+        // c^2 = 2*e_k*hcr/(dof*AIR_MM*n) -- the volume cancels -- so
+        // velocity^2 < c^2 proves velocity < c. `velocity` is never negative
+        // here, so the clamp is then the identity. The 1e-9 is ~500 000x the
+        // arithmetic's own error and can only make this fail, never pass
+        // wrongly: when it fails the reference expression runs unchanged.
+        let n = system.n();
+        let dof = system.degrees_of_freedom as f64;
+        let lhs = velocity * velocity * dof * units::AIR_MOLECULAR_MASS * n;
+        let rhs = 2.0 * system.state.e_k * system.heat_capacity_ratio() * (1.0 - 1e-9);
+
+        if lhs <= rhs {
+            velocity
+        } else {
+            clamp(velocity, 0.0, system.c())
+        }
+    }
+
     /// `GasSystem::dissipateExcessVelocity`
     pub fn dissipate_excess_velocity(&mut self) {
         // Fast path: prove the clamp is not needed without a division or a
@@ -639,8 +660,9 @@ impl GasSystem {
         let sink_mass = sink.mass();
         let inv_sink_mass = 1.0 / sink_mass;
 
-        let c_source = source.c();
-        let c_sink = sink.c();
+        // `c_source` / `c_sink` are only used by the two clamps below, and are
+        // computed there only when the clamp could bind: see
+        // `clamped_fraction_velocity`.
 
         let source_initial_momentum_x = source.state.momentum[0];
         let source_initial_momentum_y = source.state.momentum[1];
@@ -650,8 +672,10 @@ impl GasSystem {
 
         // Momentum in the transferred fraction.
         if sink_cross_section != 0.0 {
-            let sink_fraction_velocity =
-                clamp((fraction_volume / sink_cross_section) / params.dt, 0.0, c_sink);
+            let sink_fraction_velocity = Self::clamped_fraction_velocity(
+                sink,
+                (fraction_volume / sink_cross_section) / params.dt,
+            );
             let sink_fraction_velocity_x = sink_fraction_velocity * dx;
             let sink_fraction_velocity_y = sink_fraction_velocity * dy;
             let sink_fraction_momentum_x = sink_fraction_velocity_x * fraction_mass;
@@ -662,10 +686,9 @@ impl GasSystem {
         }
 
         if source_cross_section != 0.0 && source_mass != 0.0 {
-            let source_fraction_velocity = clamp(
+            let source_fraction_velocity = Self::clamped_fraction_velocity(
+                source,
                 (fraction_volume / source_cross_section) / params.dt,
-                0.0,
-                c_source,
             );
             let source_fraction_velocity_x = source_fraction_velocity * dx;
             let source_fraction_velocity_y = source_fraction_velocity * dy;
