@@ -1492,6 +1492,23 @@ measures 6.7–7.7 ms, half a percent of a frame. Nothing to win. The only thing
 in §6.11 still above the noise is the pair of 256-entry counting arrays built
 per call, which could be sized to the largest body id in use.
 
+### 6.12 Round two: the menu, and the ruler that has been lying
+
+The profile at `392a927` says the frame is the simulation loop and nothing else:
+91-96 % of it in one thread, and with the audio worker on — the shipped
+configuration — the render costs 898 ms against 1001 ms for the same asset, so
+the 4-9 % the render shows in a single-threaded profile is already being hidden.
+
+Two of its numbers cannot both be true: 6a priced `flow_rate` at 90 ns and the
+counters say it is called 301 times per step, which would make it 45 % of a step
+while the whole exchange block measures 36.6 µs and `pow` alone is 9 µs. Every
+ceiling that depends on the exchange's internal split moves by a factor of two
+depending on the answer, so the round's first job is a ruler that does not
+perturb what it measures — see
+[`performance-round2-options.md`](performance-round2-options.md), which carries
+the menu (measurement, exchanges, solve, build flags), the exactness graveyard,
+and the rule for closing the round.
+
 ## What is not on this list, and why
 
 Rejected on exactness grounds, not revisited: FMA contraction, reassociation into
