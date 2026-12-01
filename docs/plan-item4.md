@@ -10,7 +10,7 @@ was opened for is met. §6.11 came after that and takes a further 12.9 % off the
 port's frame — it measures both sides in its own pass, because an absolute
 real-time factor is only comparable within one.
 
-Last verified: 2026-12-01 at `ed17ae9`
+Last verified: 2026-12-01 at `8a7374f`
 
 **This file is the tracker.** It is the only place the state of item 4 lives — no
 issue tracker, no spreadsheet, no memory. The table below is the summary; the
@@ -20,7 +20,7 @@ sections further down are the specification each step has to meet.
 |---|---|---|---|
 | 1 | portable maths: one library, both sides | done | `e591928`; all script-parity gates green, displacement line resolved (below) |
 | 1b | get step 1's 10 % back | done | `8b8e88b`: `pow` ported from ARM optimized-routines, 2.8x and bit-identical to the C; gate and unit tests in place |
-| 2 | the measuring stick: audio parity + performance record | done | `8dfa0b4`: 39 renders, 39 baseline hashes, the perf TSV pair; one gap found (§2.3), still the only one |
+| 2 | the measuring stick: audio parity + performance record | done | `8dfa0b4`: 39 renders, 39 baseline hashes, the perf TSV pair; one gap found (§2.3), still the only one; `8a7374f` turns the script gates' frame counts into durations (§2.6) |
 | 3 | bounds checks and the linearised shift register | done | `fbc3ef2`: `f_pair_two` −17 % per tap at 5 636 taps, 39/39 renders unchanged; frame-level change inside the noise (§3.3) |
 | 4 | SIMD across output samples | done | `9791fea` (merged as `0a216c0`): eight AVX2 lanes, one sample each — `f_multi8` 0.09 ns/tap against `f`'s 0.71 (7.9×), `port_over_orig` −17.4 % over 21 assets, 39/39 renders unchanged (§4.3); the offset-convention bug it first shipped with, and its fix, are §4.4 |
 | 5 | threads across channels | done | `0384c54`: three phases per block (input, convolution, tail) — only the convolution is threaded, 4–6 % on the stereo assets and nothing on mono, which is what step 4's 8-wide kernel left in it (§5); `every_thread_count_renders_the_same_audio`, 260 tests, 39/39 renders unchanged; `9876088` also overlaps block *k* with frame *k + 1* on a worker (§5.5): byte-identical audio, 39/39 renders, −12.4/−6.3/−4.8 % |
@@ -487,6 +487,39 @@ floor every before/after table in steps 3–6 has to clear before it means
 anything: a change that lands inside ±9 % on a single asset of a single run has
 not been measured, it has been sampled. Both runs: 21 assets, 2 s of audio each,
 port ~0.76× real time against the original's ~0.64×, slowest asset 0.59×.
+
+### 2.6 Durations, not frame counts
+
+A frame is one simulation step, so a count of frames is not an amount of engine
+time. `DRIVE` and `DRIVEN` asked for 20 000 of them, which was 1 s on the 20 kHz
+assets and 0.5 s on the 40 kHz bike, and the gates' own comments said "two
+seconds" either way. The worse half was the starter: `DRIVEN` releases it after
+one second, which on a one-second window is the last frame, so the gate had only
+ever traced an engine *overpowering a connected starter* and never one running
+free of it.
+
+Both gates now take seconds and ask the engine for its own frequency
+(`frames_for` — the rule `RUNNING` already used after its fixed 8 000 frames
+turned out to be 0.20 s on one engine and 1.14 s on another). The windows are two
+seconds, so the release at one second sits inside the run:
+
+| gate | before | after |
+| --- | --- | --- |
+| `DRIVEN`, `main.mr` (20 kHz) | 20 000 frames = 1 s, starter released on the last frame | 2 s, starter released at 1 s |
+| `DRIVE`, the bike (40 kHz) | 20 000 frames = 0.5 s | 2 s |
+| `DRIVE`, the two fixtures (20 kHz) | 20 000 frames = 1 s | 2 s |
+| `RUNNING`, 20 engines | 0.5 s, computed inline | 0.5 s, same helper |
+
+Identical on both sides at the new length: `DRIVEN` 1 616 501 checkpoints, the
+bike's drive 3 056 459, the two fixtures 1 616 501 each, `RUNNING` unchanged. The
+script suite goes 270 s → 291 s; one drive run on the port is 2 133 ms for
+1 616 501 checkpoints (it was 930 ms for 764 159, on the same box).
+
+The header of that script also carried the `OPTIMIZE` paragraph twice, called the
+three `DRIVE` scripts "two", and reported eleven engines catching inside the
+`RUNNING` window where the gate says thirteen (`mr-interpreter-plan.md` §8.8) —
+all of it the same class of error as the frame counts, which is why the durations
+were fixed first.
 
 ## 3. Bounds checks and the linearised shift register
 

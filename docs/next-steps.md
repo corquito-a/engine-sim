@@ -17,7 +17,7 @@ than in adjectives.
 | tests | 261 (`cargo test --release --all-targets`), ~15 s warm, ~2.5 min from a cold target dir |
 | parity gates | 13, full suite **5 m 50 s** (`RUNNING` alone is ~2.5 min, `DRIVE` ~30 s, `DRIVEN` ~30 s, `ENGINES` ~40 s) |
 | C++ oracle, from scratch | 10 s to clone `piranha`, **45 s** to stage both reference libraries, 5 s to link |
-| one drivetrain-sized run | 930 ms on the port for 20 000 frames / 764 159 checkpoints; the oracle is about the same again, plus the diff |
+| one drivetrain-sized run | 2 133 ms on the port for 2 s of engine time / 1 616 501 checkpoints; the oracle is about the same again, plus the diff (it was 930 ms for 764 159 while the run was 20 000 frames, §3.4) |
 | engine wrappers | 20, all with a `vehicle(...)` and a `transmission(...)` of their own |
 | real time | 1.30 x average, slowest asset 1.02 x, setup 0.4–0.7 s (4.0 s for the nine-cylinder radial) — **on the machine that recorded it**. A 2.60 GHz Xeon, same code with the fat-LTO profile: **1.11 x average, slowest 0.88 x** (`radial_9`), setup 0.11–0.41 s after O1/O5a; without fat LTO the same box gives 1.06 x / 0.86 x. See [`toolchain-performance.md`](toolchain-performance.md). The original is 0.75 x average there, so the port still wins every asset, but the absolute figure is a property of the box |
 | shell upstream | `engine_sim_application.cpp` 1 136 lines + `ui_*` 842 + `application_settings.h`; assessment §9 prices the Windows/Direct3D glue at ~35 k LOC, not portable |
@@ -393,15 +393,22 @@ Compare a drivetrain field set (`crank_v_theta`, `filtered_speed`, `dyno_torque`
 - **Outcome** — better signal per byte, at the price of a new mode in both runners
   and an explicit statement of what is *not* compared.
 
-### 3.4 Fixed engine time instead of fixed frames
+### 3.4 Fixed engine time instead of fixed frames — **landed**
 
-`DRIVE`/`DRIVEN` still use 20 000 *frames*, which is one simulation step each —
-0.5 s on the 40 kHz TRX520 and 4 s on the 5 kHz 412 T2. Same trap `RUNNING` had.
-`DRIVEN` adds a second one: `main.mr` runs at 20 kHz, so its window is exactly
-1.0 s and the starter is released at 1.0 s — the last frame. Measured, it fires at
-frame 4 649 and reaches 4 567 rpm, but always while *overpowering a connected
-starter*; the gate has never traced an engine running free of one. The recipe
-needs a release it can reach, not just a new frame count.
+`DRIVE`/`DRIVEN` used 20 000 *frames*, which is one simulation step each — 0.5 s on
+the 40 kHz TRX520 and 1 s on the 20 kHz assets. Same trap `RUNNING` had. `DRIVEN`
+had a second one: `main.mr` runs at 20 kHz, so its window was exactly 1.0 s and
+the starter was released at 1.0 s — the last frame. Measured, it fired at frame
+4 649 and reached 4 567 rpm, but always while *overpowering a connected starter*;
+the gate had never traced an engine running free of one. The recipe needed a
+release it could reach, not just a new frame count.
+
+**Landed** (`8a7374f`, plan §2.6): both gates take seconds and ask the engine for
+its own frequency, and the windows are two seconds, so the starter's release at
+one second is inside the run — the second second of `DRIVEN` and of every `DRIVE`
+is a free-running engine, which is the first time either gate has traced one.
+Identical on both sides at the new length (1 616 501 checkpoints for `DRIVEN`,
+3 056 459 for the bike's drive); the suite goes 270 s → 291 s.
 
 - **Pro** — makes "two seconds of driving" true for every engine; costs nothing
   (same total); removes an inconsistency that has already produced one wrong
@@ -498,7 +505,7 @@ Not doing, with reasons recorded:
 | CI | a PR shows `rust` (tests, Linux + Windows) and `parity` (all 13 gates, Linux); both required; a fixture-only change is flagged |
 | drivetrain unit harness | ≥ 1 000 cases across gear/clutch/torque/speed, bit-exact, under a second, in `cargo test` |
 | drivetrain sweep | all 20 assets, 0.5 s of engine time each, drivetrain fields identical, under a minute, in the gate suite |
-| `DRIVE`/`DRIVEN` | take seconds, not frames; the docs' numbers restate what the run is |
+| `DRIVE`/`DRIVEN` | take seconds, not frames; the docs' numbers restate what the run is — **met** `8a7374f` |
 | shell 2a | settings file byte-identical; step-count sequence identical for a fixed `dt` sequence; input table identical |
 | shell 2b | `--null-device` output byte-identical to `engine-sim-cli --wav`; audible on Linux with a real device |
 | shell 2c | a window that draws only values from gated sources; explicitly not a port of the original's UI |
