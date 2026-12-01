@@ -7,3 +7,6 @@ license.workspace = true
 
 [dependencies]
 engine-sim-script = { path = "../engine-sim-script" }
+
+[dev-dependencies]
+engine-sim-maths = { path = "../engine-sim-maths" }

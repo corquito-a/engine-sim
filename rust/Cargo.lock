@@ -6,6 +6,7 @@ version = 4
 name = "engine-sim-app"
 version = "0.1.0"
 dependencies = [
+ "engine-sim-maths",
  "engine-sim-script",
 ]
 
