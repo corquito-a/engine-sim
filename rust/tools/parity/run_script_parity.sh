@@ -20,12 +20,14 @@
 #
 #   DRIVEN the same script with the keys pressed: `PARITY_IGNITION=1`, the
 #          starter held for one second and released, the throttle wide open, and
-#          20 000 frames instead of 400 -- two seconds of an engine that is
-#          actually running. The RUN gate only ever turns the engine over, so it
+#          two seconds of engine time instead of 400 frames -- `frames_for` below
+#          turns the duration into that engine's own frame count. An engine that
+#          is actually running, and for the second second running free of the
+#          starter. The RUN gate only ever turns the engine over, so it
 #          cannot see when a cylinder fires; this one can, because every firing
 #          has to land on the same crank angle on both sides.
 #
-#   DRIVE  two scripts in `tools/parity/engines/`, driven in first gear with the
+#   DRIVE  three scripts in `tools/parity/engines/`, driven in first gear with the
 #          clutch engaged: the Honda wrapper, which publishes the bike it came
 #          from, and an engine built straight from an asset's engine node, which
 #          publishes neither. The engine's torque has to move the script's
@@ -40,17 +42,11 @@
 #          has to run identically with and without it, which is what makes
 #          leaving it out safe rather than merely convenient.
 #
-#   OPTIMIZE `NodeProgram::optimize` -- constant folding plus dead-node pruning --
-#          which the application never calls and the port therefore does not
-#          have. Every script that builds an engine, and every execute fixture,
-#          has to run identically with and without it, which is what makes
-#          leaving it out safe rather than merely convenient.
-#
 #   RUNNING every engine asset with the keys pressed: ignition on, the starter
 #          released after 0.3 s, wide open, free-revving, half a second of
 #          *engine* time (frames are timesteps, so the count comes from each
 #          engine's simulation frequency) -- all 20 engines rather than the three
-#          `DRIVE` takes to two seconds.
+#          scripts `DRIVE` drives for two.
 #
 #   GRAPH  every script in `tools/parity/graph/` is built into a node graph by
 #          the original (`IrCompilationUnit::build`) and compared against the
@@ -260,16 +256,38 @@ else
     echo "recorded rust/crates/engine-sim-script/fixtures/main_engine.trace"
 fi
 
+# A *frame* is one simulation step, not a fixed amount of time: how long a run is
+# depends on the engine's simulation frequency, which is 20 kHz for the assets and
+# 40 kHz for the bike, so the same count of frames asks a different question on
+# each. Every run below therefore takes **seconds** and asks the engine how many
+# frames that is. RUNNING already learned this the hard way -- its old 8 000 frames
+# were 0.20 s on the 40 kHz TRX520 and 1.14 s on the 7 kHz Merlin -- and a gate
+# whose comment says "two seconds" while it runs one is a gate that lies.
+frames_for() {
+    local script="$1" seconds="$2" frequency
+    frequency=$("$GRAPH_DUMP" --engine "$script" | awk -F, '$2 == "simulation_frequency" { print $3 }')
+    if [ -z "$frequency" ]; then
+        echo "FAIL: $script publishes no simulation_frequency, so it has no duration" >&2
+        return 1
+    fi
+    python3 -c "import struct; print(int(round(struct.unpack('>d', bytes.fromhex('$frequency'))[0] * $seconds)))"
+}
+
 # The RUN gate cranks: the starter is held for all 400 frames and the ignition is
 # off, which is the application before `S` and `A` are pressed. Nothing in it
 # fires, so nothing in it can catch a difference in combustion. This gate presses
 # the keys -- ignition on, starter held for a second and released, throttle wide
-# open -- and runs twenty thousand frames, two seconds of a running engine, where
-# every firing has to land on the same crank angle on both sides. `PARITY_THROTTLE`
-# is the engine's *speed control*, the channel the application's keys drive, and
-# one is wide open.
+# open -- and runs two seconds of a running engine, where every firing has to land
+# on the same crank angle on both sides. Two, not one: the starter is released at
+# one second, so with a one-second window it was released on the *last frame* and
+# the gate had only ever traced an engine overpowering a connected starter. The
+# second second is the first time it traces one running free of it.
+# `PARITY_THROTTLE` is the engine's *speed control*, the channel the application's
+# keys drive, and one is wide open.
 echo "== gate DRIVEN: a running engine, both sides =="
-DRIVEN_STEPS=20000
+DRIVEN_SECONDS=${DRIVEN_SECONDS:-2}
+DRIVEN_STEPS=$(frames_for assets/main.mr "$DRIVEN_SECONDS") || exit 1
+echo "-- $DRIVEN_SECONDS s of engine time at main.mr's frequency: $DRIVEN_STEPS frames"
 
 PARITY_STEPS="$DRIVEN_STEPS" PARITY_THROTTLE=1 PARITY_STARTER_SECONDS=1 PARITY_IGNITION=1 \
     "$SCRIPT_TRACE" assets/main.mr > "$WORK/driven.port.trace" 2> "$WORK/driven.port.err" \
@@ -296,9 +314,12 @@ fi
 # reach the trace when the engine is in gear, so both runs engage first and let the
 # clutch out at wide-open throttle.
 echo "== gate DRIVE: the script's own vehicle and transmission =="
+DRIVE_SECONDS=${DRIVE_SECONDS:-2}
 drive_one() {
     local name="$1" script="$2" ir="$3"
-    local steps="${4:-$DRIVEN_STEPS}"
+    local seconds="${4:-$DRIVE_SECONDS}"
+    local steps
+    steps=$(frames_for "$script" "$seconds") || exit 1
 
     PARITY_STEPS="$steps" PARITY_THROTTLE=1 PARITY_IGNITION=1 \
         PARITY_STARTER_SECONDS="${DRIVE_STARTER:-1}" \
@@ -314,7 +335,7 @@ drive_one() {
         || { echo "FAIL: the oracle could not drive $script"; head -20 "$WORK/$name.err"; exit 1; }
 
     if diff -q "$WORK/$name.trace" "$WORK/$name.port.trace" >/dev/null; then
-        echo "PASS: $(wc -l < "$WORK/$name.trace") checkpoints, $script"
+        echo "PASS: $(wc -l < "$WORK/$name.trace") checkpoints, $seconds s, $script"
     else
         echo "FAIL: $script diverges in the drivetrain"
         diff "$WORK/$name.trace" "$WORK/$name.port.trace" | head -20
@@ -340,16 +361,18 @@ DRIVE_FALLBACK="$HERE/engines/drivetrain_from_application.mr"
 drive_one drive_fallback "$DRIVE_FALLBACK" "$WORK/drive_fallback.ir"
 
 # Every engine asset, running. `ENGINES` runs all 22 with the starter held and the
-# ignition off -- one firing cycle short of an engine -- and `DRIVE` runs three of
-# them for two seconds. This one gives every engine a spark and a wide-open
-# throttle for 6 000 frames (the starter lets go after a second), so a wrong
+# ignition off -- one firing cycle short of an engine -- and `DRIVE` drives three of
+# them for two seconds. This one gives every engine a spark and a wide-open throttle
+# for half a second of engine time (the starter lets go after 0.3 s), so a wrong
 # firing order, a wrong advance curve or a `rand()` consumed out of order has to
 # show up on the engine it belongs to rather than only on the three in `DRIVE`.
 # Free-revving, because in gear an engine that starts from rest spends the whole
 # window being dragged round at cranking speed: `chamber_lit` stays zero and the
-# gate would be measuring the clutch. Eleven of these fire inside 0.8 s of audio
-# and nine do not -- the Merlin's starter cannot turn it at all in that time -- and
+# gate would be measuring the clutch. Thirteen of these catch inside the window and
+# seven do not -- the Merlin's starter cannot turn it at all in that time -- and
 # both states are worth comparing, so the count is reported rather than required.
+# (It was reported as eleven when the window was a fixed 6 000 frames, which was a
+# different amount of engine time on every one of them.)
 echo "== gate RUNNING: every engine asset, cranking to running =="
 #
 # A *frame* is one simulation step (`startFrame(timestep * 0.1)`), so a fixed
@@ -368,10 +391,7 @@ running_fired=0
 for wrapper in "$HERE"/engines/engines_*.mr; do
     "$IR_DUMP" "$wrapper" > "$WORK/running.ir" 2>/dev/null || continue
 
-    frequency=$("$GRAPH_DUMP" --engine "$wrapper" | awk -F, '$2 == "simulation_frequency" { print $3 }')
-    frames=$(python3 -c "import struct; print(int(round(struct.unpack('>d', bytes.fromhex('$frequency'))[0] * $RUNNING_SECONDS)))")
-
-    drive_one "running_$(basename "$wrapper" .mr)" "$wrapper" "$WORK/running.ir" "$frames"
+    drive_one "running_$(basename "$wrapper" .mr)" "$wrapper" "$WORK/running.ir" "$RUNNING_SECONDS"
     running_count=$((running_count + 1))
     trace="$WORK/running_$(basename "$wrapper" .mr).trace"
     # one process, not a pipe: under `pipefail` a satisfied `grep -q` is a SIGPIPE
