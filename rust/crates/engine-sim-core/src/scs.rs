@@ -246,27 +246,78 @@ impl SparseMatrix {
     pub fn multiply_transpose(&self, b_t: &SparseMatrix, target: &mut Matrix) {
         target.initialize(b_t.height, self.height, 0.0);
 
-        for i in 0..self.height {
-            for j in 0..b_t.height {
-                let mut dot = 0.0;
-                for k in 0..ENTRIES {
-                    let block0 = self.blocks[i * ENTRIES + k];
-                    if block0 == 0xFF {
-                        continue;
-                    }
+        // `b_t` rows bucketed by the body they hold, so the pairs that share a
+        // body are found by walking the bucket instead of comparing all
+        // `self.height * b_t.height` block pairs. Only about a quarter of those
+        // pairs share a body at all, so most of the old scan was comparisons
+        // that led nowhere. A row is listed once per distinct body; the `l`
+        // loop below still visits both entries in order, so every entry keeps
+        // the exact `(k, l, m)` summation order it had before.
+        const BODIES: usize = 256;
+        let mut counts = [0u32; BODIES];
+        for j in 0..b_t.height {
+            let b0 = b_t.blocks[j * ENTRIES];
+            let b1 = b_t.blocks[j * ENTRIES + 1];
+            if b0 != 0xFF {
+                counts[b0 as usize] += 1;
+            }
+            if b1 != 0xFF && b1 != b0 {
+                counts[b1 as usize] += 1;
+            }
+        }
 
+        let mut starts = [0u32; BODIES + 1];
+        for b in 0..BODIES {
+            starts[b + 1] = starts[b] + counts[b];
+        }
+
+        let mut cursor = starts;
+        let mut rows = vec![0u32; starts[BODIES] as usize];
+        for j in 0..b_t.height {
+            let b0 = b_t.blocks[j * ENTRIES];
+            let b1 = b_t.blocks[j * ENTRIES + 1];
+            if b0 != 0xFF {
+                rows[cursor[b0 as usize] as usize] = j as u32;
+                cursor[b0 as usize] += 1;
+            }
+            if b1 != 0xFF && b1 != b0 {
+                rows[cursor[b1 as usize] as usize] = j as u32;
+                cursor[b1 as usize] += 1;
+            }
+        }
+
+        let mut acc = vec![0.0; b_t.height];
+
+        for i in 0..self.height {
+            acc.fill(0.0);
+
+            for k in 0..ENTRIES {
+                let block0 = self.blocks[i * ENTRIES + k];
+                if block0 == 0xFF {
+                    continue;
+                }
+
+                let left = &self.data[i * ENTRIES * STRIDE + k * STRIDE..][..STRIDE];
+                let first = starts[block0 as usize] as usize;
+                let last = starts[block0 as usize + 1] as usize;
+
+                for &jj in &rows[first..last] {
+                    let j = jj as usize;
                     for l in 0..ENTRIES {
-                        let block1 = b_t.blocks[j * ENTRIES + l];
-                        if block0 == block1 {
+                        if b_t.blocks[j * ENTRIES + l] == block0 {
+                            let right = &b_t.data[j * ENTRIES * STRIDE + l * STRIDE..][..STRIDE];
                             for m in 0..STRIDE {
-                                dot += self.data[i * ENTRIES * STRIDE + k * STRIDE + m]
-                                    * b_t.data[j * ENTRIES * STRIDE + l * STRIDE + m];
+                                acc[j] += left[m] * right[m];
                             }
                         }
                     }
                 }
+            }
 
-                target.set(j, i, dot);
+            // Untouched entries keep the 0.0 `initialize` wrote, which is the
+            // value the scan below used to store into them.
+            for (j, a) in acc.iter().enumerate() {
+                target.set(j, i, *a);
             }
         }
     }
