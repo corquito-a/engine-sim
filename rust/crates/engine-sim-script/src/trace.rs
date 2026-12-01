@@ -11,7 +11,30 @@
 use engine_sim_core::simulator::Simulator;
 use engine_sim_core::units;
 
+/// `PARITY_FIELDS` restricts the trace to a comma-separated list of field names.
+/// Unset -- which is every gate that existed before the all-engine sweep -- means
+/// every field, so nothing about those runs changes. The sweep sets it to the
+/// handful of values a drivetrain moves, because a trace is mostly audio: half a
+/// second of engine time is eleven thousand sample lines per side.
+fn wanted(name: &str) -> bool {
+    static FIELDS: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let fields = FIELDS.get_or_init(|| {
+        std::env::var("PARITY_FIELDS")
+            .ok()
+            .filter(|value| !value.is_empty())
+    });
+
+    match fields {
+        None => true,
+        Some(list) => list.split(',').any(|field| field == name),
+    }
+}
+
 fn emit(out: &mut String, step: usize, name: &str, value: f64) {
+    if !wanted(name) {
+        return;
+    }
+
     out.push_str(&format!("{},{},{:016x}\n", step, name, value.to_bits()));
 }
 

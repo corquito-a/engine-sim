@@ -1623,7 +1623,9 @@ static void loadEngineAndTrace(Engine *engine, int stepCount) {
     PhysicsSimulator *simulator = createEngineSimulator(engine);
 
     // Optional: drive the engine instead of just cranking it. Both are off by
-    // default, so every gate's trace is the one it always was.
+    // default, so every gate's trace is the one it always was. (`PARITY_FIELDS`,
+    // which keeps a subset of the trace, is read in `emit`, the one place every
+    // line goes through, so it applies to the samples and the fields alike.)
     TraceOptions options;
 
     if (const char *throttle = std::getenv("PARITY_THROTTLE")) {

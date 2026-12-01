@@ -36,6 +36,12 @@
 #          gear ratios, the clutch's limit, the car's mass and drag -- reaches
 #          the trace either way.
 #
+#   DRIVE_ALL every engine asset, driven through its own gearbox for half a second
+#          of *engine* time, comparing only the values a drivetrain moves
+#          (`PARITY_FIELDS`) -- the rest of a trace is audio, eleven thousand
+#          sample lines per side for that window. `DRIVE` is the deep version of
+#          this for three scripts; this is the wide one for all twenty.
+#
 #   OPTIMIZE `NodeProgram::optimize` -- constant folding plus dead-node pruning --
 #          which the application never calls and the port therefore does not
 #          have. Every script that builds an engine, and every execute fixture,
@@ -315,21 +321,34 @@ fi
 # clutch out at wide-open throttle.
 echo "== gate DRIVE: the script's own vehicle and transmission =="
 DRIVE_SECONDS=${DRIVE_SECONDS:-2}
+
+# First gear with the clutch out, which is what the three drives below say they do
+# and what their comments always said. Until the `drive_one` fix these were empty
+# and every drive ran in neutral -- the gear ratios never reached a trace.
+DRIVE_GEAR=${DRIVE_GEAR:-1}
+DRIVE_CLUTCH=${DRIVE_CLUTCH:-1}
 drive_one() {
     local name="$1" script="$2" ir="$3"
     local seconds="${4:-$DRIVE_SECONDS}"
     local steps
     steps=$(frames_for "$script" "$seconds") || exit 1
 
-    PARITY_STEPS="$steps" PARITY_THROTTLE=1 PARITY_IGNITION=1 \
-        PARITY_STARTER_SECONDS="${DRIVE_STARTER:-1}" \
-        ${DRIVE_GEAR:+PARITY_GEAR=$DRIVE_GEAR} ${DRIVE_CLUTCH:+PARITY_CLUTCH=$DRIVE_CLUTCH} \
+    # `env`, not a prefix assignment list: `${DRIVE_GEAR:+PARITY_GEAR=...}` is a
+    # word produced by expansion, not an assignment the shell recognises, so the
+    # prefix form silently dropped the gear and turned the expansion itself into
+    # the command name -- `PARITY_GEAR=1: command not found`. Which means every
+    # `DRIVE` before this one ran in neutral, and its own comment said otherwise.
+    local drive_env=()
+    [ -n "${DRIVE_GEAR:-}" ] && drive_env+=("PARITY_GEAR=$DRIVE_GEAR")
+    [ -n "${DRIVE_CLUTCH:-}" ] && drive_env+=("PARITY_CLUTCH=$DRIVE_CLUTCH")
+
+    env PARITY_STEPS="$steps" PARITY_THROTTLE=1 PARITY_IGNITION=1 \
+        PARITY_STARTER_SECONDS="${DRIVE_STARTER:-1}" "${drive_env[@]}" \
         "$SCRIPT_TRACE" "$script" > "$WORK/$name.port.trace" 2> "$WORK/$name.port.err" \
         || { echo "FAIL: the port could not drive $script"; head -20 "$WORK/$name.port.err"; exit 1; }
 
-    PARITY_STEPS="$steps" PARITY_THROTTLE=1 PARITY_IGNITION=1 \
-        PARITY_STARTER_SECONDS="${DRIVE_STARTER:-1}" \
-        ${DRIVE_GEAR:+PARITY_GEAR=$DRIVE_GEAR} ${DRIVE_CLUTCH:+PARITY_CLUTCH=$DRIVE_CLUTCH} \
+    env PARITY_STEPS="$steps" PARITY_THROTTLE=1 PARITY_IGNITION=1 \
+        PARITY_STARTER_SECONDS="${DRIVE_STARTER:-1}" "${drive_env[@]}" \
         "$WORK/script_reference" --run "$script" "$ir" "$steps" \
             > "$WORK/$name.trace" 2> "$WORK/$name.err" \
         || { echo "FAIL: the oracle could not drive $script"; head -20 "$WORK/$name.err"; exit 1; }
@@ -359,6 +378,34 @@ drive_one drive_mixed "$DRIVE_MIXED" "$WORK/drive_mixed.ir"
 DRIVE_FALLBACK="$HERE/engines/drivetrain_from_application.mr"
 "$IR_DUMP" "$DRIVE_FALLBACK" > "$WORK/drive_fallback.ir"
 drive_one drive_fallback "$DRIVE_FALLBACK" "$WORK/drive_fallback.ir"
+
+# Every engine asset, driven through its own gearbox. `DRIVE` drives three scripts
+# for two seconds, deeply; this drives all twenty for half a second each, and
+# compares only the values a drivetrain moves, because the rest of a trace is
+# audio -- a second of engine time is twenty-two thousand sample lines per side.
+# The engine-time window is the one `RUNNING` uses, and the gear and clutch are
+# engaged so the load reaches the crank rather than free-revving past it.
+echo "== gate DRIVE_ALL: every engine, in its own gearbox =="
+DRIVE_ALL_SECONDS=${DRIVE_ALL_SECONDS:-0.5}
+DRIVE_ALL_FIELDS=${DRIVE_ALL_FIELDS:-crank_theta,crank_v_theta,crank_cycle_angle,dyno_torque,frame_steps}
+export PARITY_FIELDS="$DRIVE_ALL_FIELDS"
+DRIVE_STARTER=0.3
+DRIVE_GEAR=1
+DRIVE_CLUTCH=1
+
+drive_all_count=0
+for wrapper in "$HERE"/engines/engines_*.mr; do
+    "$IR_DUMP" "$wrapper" > "$WORK/drive_all.ir" 2>/dev/null || continue
+    drive_one "drive_all_$(basename "$wrapper" .mr)" "$wrapper" "$WORK/drive_all.ir" "$DRIVE_ALL_SECONDS"
+    drive_all_count=$((drive_all_count + 1))
+done
+
+unset PARITY_FIELDS
+DRIVE_STARTER=
+DRIVE_GEAR=
+DRIVE_CLUTCH=
+
+echo "-- $drive_all_count engines driven for $DRIVE_ALL_SECONDS s each, comparing $DRIVE_ALL_FIELDS"
 
 # Every engine asset, running. `ENGINES` runs all 22 with the starter held and the
 # ignition off -- one firing cycle short of an engine -- and `DRIVE` drives three of

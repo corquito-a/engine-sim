@@ -521,6 +521,39 @@ three `DRIVE` scripts "two", and reported eleven engines catching inside the
 all of it the same class of error as the frame counts, which is why the durations
 were fixed first.
 
+### 2.7 The all-engine sweep, and a gate that had never been in gear
+
+The last piece of `docs/next-steps.md` §3 is the wide version of `DRIVE`: every
+engine through its own gearbox for half a second of engine time. Two things came
+out of it, and the first was already wrong before the sweep existed.
+
+**`DRIVE` ran in neutral, and said it did not.** `drive_one` passed the gear and
+the clutch as `${DRIVE_GEAR:+PARITY_GEAR=$DRIVE_GEAR}` in the command's
+assignment prefix. A word produced by expansion is not an assignment word: with
+the variables set, bash took `PARITY_GEAR=1` for the command name and the port
+never started (`PARITY_GEAR=1: command not found`); with them unset, as they were
+in this script, the expansion vanished and every drive ran with the transmission
+in the neutral it starts in. Step 2's comment — first gear, clutch out, wide open
+— described a run that had never happened, and the gear ratios never reached a
+trace. `env` takes the assignments now, and the three deep drives do run in first
+gear: all three still match the original (3 056 459, 1 616 501 and 1 616 501
+checkpoints), so the transmission under load is verified for the first time
+rather than assumed.
+
+**The sweep.** `DRIVE_ALL` drives all twenty assets for 0.5 s of engine time each
+and compares `crank_theta`, `crank_v_theta`, `crank_cycle_angle`, `dyno_torque`
+and `frame_steps`. It needs `PARITY_FIELDS` on both sides (§3.3): a trace is
+mostly audio — half a second of engine time is eleven thousand sample lines per
+side — so the subset is what makes twenty of them affordable. Both tracers
+already emitted every line through one `emit`, so the filter is one function in
+`core_trace_common.h` and one in `trace.rs`; unset means every field, which is
+every gate that existed before it.
+
+| | checkpoints | note |
+| --- | --- | --- |
+| the sweep | 12 718 – 100 057 per engine | 20 engines, all identical |
+| its cost | 41 s | the suite goes 291 s → 332 s |
+
 ## 3. Bounds checks and the linearised shift register
 
 **State:** `done` (`fbc3ef2`). Cheapest of the four kernels; bookkeeping

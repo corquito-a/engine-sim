@@ -26,11 +26,36 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
 
+/// `PARITY_FIELDS` restricts the trace to a comma-separated list of field names.
+/// Unset -- which is every gate that existed before the all-engine sweep -- means
+/// every field, so nothing about those runs changes. The sweep sets it to the
+/// handful of values a drivetrain moves, because a trace is mostly audio: a
+/// second of engine time is twenty-two thousand sample lines per side.
+static bool wantsField(const char *name) {
+    static const char *fields = std::getenv("PARITY_FIELDS");
+    if (fields == nullptr || *fields == '\0') return true;
+
+    const std::size_t length = std::strlen(name);
+    for (const char *p = fields; *p != '\0';) {
+        const char *end = std::strchr(p, ',');
+        const std::size_t span = (end == nullptr) ? std::strlen(p) : (std::size_t)(end - p);
+
+        if (span == length && std::strncmp(p, name, span) == 0) return true;
+        if (end == nullptr) break;
+        p = end + 1;
+    }
+
+    return false;
+}
+
 static void emit(int step, const char *name, double value) {
+    if (!wantsField(name)) return;
+
     unsigned long long bits;
     std::memcpy(&bits, &value, sizeof(bits));
     std::printf("%d,%s,%016llx\n", step, name, bits);
