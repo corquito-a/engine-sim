@@ -635,27 +635,39 @@ impl GaussSeidelSleSolver {
         let mut max_difference = 0.0;
         let n = k.height();
 
+        // Same arithmetic, addressed directly: one row slice per sweep instead
+        // of an index multiply and a bounds check per element.
+        let stride = left.width;
+        let left_data = &left.data[..n * stride];
+        let r_stride = right.width;
+        let right_data = &right.data[..n * r_stride];
+        let l_stride = limits.width;
+        let limits_data = &limits.data[..n * l_stride];
+        let k_data = &mut k.data[..n];
+
         for i in 0..n {
+            let row = &left_data[i * stride..i * stride + n];
+
             let mut s0 = 0.0;
             let mut s1 = 0.0;
             for j in 0..i {
-                s0 += left.get(j, i) * k.get(0, j);
+                s0 += row[j] * k_data[j];
             }
             for j in (i + 1)..n {
-                s1 += left.get(j, i) * k.get(0, j);
+                s1 += row[j] * k_data[j];
             }
 
-            let k_next_i = (1.0 / left.get(i, i)) * (right.get(0, i) - s0 - s1);
+            let k_next_i = (1.0 / row[i]) * (right_data[i * r_stride] - s0 - s1);
 
-            let limit_min = limits.get(0, i);
-            let limit_max = limits.get(1, i);
+            let limit_min = limits_data[i * l_stride];
+            let limit_max = limits_data[i * l_stride + 1];
             let x = limit_min.max(limit_max.min(k_next_i));
 
-            let min_k = 1e-3_f64.max(k.get(0, i).abs());
-            let delta = (x - k.get(0, i)).abs() / min_k;
+            let min_k = 1e-3_f64.max(k_data[i].abs());
+            let delta = (x - k_data[i]).abs() / min_k;
             max_difference = if delta > max_difference { delta } else { max_difference };
 
-            k.set(0, i, x);
+            k_data[i] = x;
         }
 
         max_difference < self.min_delta
