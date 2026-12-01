@@ -179,7 +179,9 @@ def check_ownership(changed):
         "this change touches code a plan step owns, but not the plan:",
     ]
     for step in sorted(touched):
-        lines.append(f"  step {step} ({STEP_NAMES[step]}): {', '.join(sorted(touched[step]))}")
+        name = STEP_NAMES.get(str(step), "")
+        label = f"step {step} ({name})" if name else f"step {step}"
+        lines.append(f"  {label}: {', '.join(sorted(touched[step]))}")
     lines.append("")
     lines.append(
         "Update the status table in docs/plan-item4.md — the state, the evidence "

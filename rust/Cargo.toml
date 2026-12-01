@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/engine-sim-app",
     "crates/engine-sim-core",
     "crates/engine-sim-maths",
     "crates/engine-sim-script",

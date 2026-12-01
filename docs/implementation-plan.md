@@ -241,6 +241,44 @@ gated crate.
 4. **Wire the CLI through the new crate** (`--settings` uses `settings.rs`), so the
    shell's state has exactly one definition and the CLI is what proves it.
 
+**Landed so far (part 1).**
+
+* `rust/crates/engine-sim-app` — `settings.rs`: `Configuration::from_settings`,
+  which is `configure()` minus the window call, as values: the eleven linear
+  colours and the five unit strings. `srgbiToLinear` has to be ported rather than
+  called — `ysColor` is in delta-studio, a submodule that is not vendored here —
+  so `rust/tools/parity/shell_reference.cpp` transcribes the upstream code
+  verbatim, and the port is a **table of 256 `f32` values**: eight bits per
+  channel means `inverseGammaSrgb` is only ever asked for `k / 255.0f`, `k` in
+  `0..=255`, and the table is the original's answer for every one of them. The
+  tests pin the eleven colours of the default settings as raw bit patterns, hash
+  all 256 entries, check monotonicity and both endpoints, and give all eleven
+  fields distinct values so a copy-paste that reads the wrong member shows up as
+  a wrong colour.
+* **A finding, from the first CI run:** the formula version of that conversion
+  does *not* reproduce the original, and the reason is not sRGB. The C++ ends in
+  `::pow(u, 2.4f)`; this workspace's `f32` `powf` (`libm`) returns `0x3f6571ea`
+  where the glibc `powf` the C++ calls returns `0x3f6571e9`, for the input that
+  pink's red channel uses — one ulp, and enough to change a colour's last bit.
+  Nothing in the audio path is affected: every `Maths::powf` there is `f64`, and
+  `pow` has its own ported implementation with its own gate. It is **`f32`
+  `powf` that has no such gate**, and `maths_bits` does not sample the input that
+  disagrees. That is worth a row of its own; the shell sidesteps it with the
+  table, which is exact on every platform by construction.
+* `rust/crates/engine-sim-core/src/pacing.rs` — the latency controller as a
+  function: `steps_for_frame(rounded_steps, synthesizer_latency, target)`, with
+  the C++'s two casts (including `((0 - 1) * 0.9) as int == 0`, which is why a
+  zero-step frame stays at zero). `Simulator::start_frame` calls it, so there is
+  one definition, and `frame_steps` in every recorded core trace is the gate that
+  the extraction changed nothing.
+
+**Still to do (part 2).** `input.rs` — the key→action table out of
+`src/engine_sim_application.cpp:202-925`, with a characterisation test that cites
+the source line for each row; `--app-state` on both `script_reference` (driving
+`shell_reference.cpp`) and `graph_dump`, and the `APPSTATE` gate over the 40
+scripts that compares them; the CLI's settings path routed through
+`settings.rs`.
+
 **Acceptance:** `APPSTATE` gate green for all 40 scripts; the input table test
 covers every key the application reads; no new dependency.
 

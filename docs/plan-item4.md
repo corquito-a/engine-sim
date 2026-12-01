@@ -1610,6 +1610,23 @@ structure-of-arrays rewrite with a bit-exact 4-wide `pow`, capped by Amdahl at
 1.74x and blocked on re-deriving a branch-heavy table-lookup algorithm lane for
 lane; that is a project, and it needs a new decision rather than another round.
 
+### 6.15 What passes through this plan without belonging to it
+
+Two files that this document owns on behalf of steps 1 and 6 changed for shell
+2a, and neither change is item 4's work:
+
+* `rust/Cargo.toml` gained `crates/engine-sim-app` — the new crate, its tests and
+  its gate belong to Phase 3 of [`implementation-plan.md`](implementation-plan.md)
+  and to [`next-steps.md`](next-steps.md) §2, not to this document.
+* `rust/crates/engine-sim-core/src/simulator.rs` had `startFrame`'s latency
+  steering lifted into `pacing::steps_for_frame`, so the 1.1/0.9 rule has one
+  definition and can be asserted. The extraction is proved harmless by the trace
+  gate that already exists: `frame_steps` is compared for every step of every
+  recorded drive, and those traces are unchanged.
+
+Recorded here so the ownership check stays meaningful rather than being widened
+until it says nothing.
+
 ## What is not on this list, and why
 
 Rejected on exactness grounds, not revisited: FMA contraction, reassociation into

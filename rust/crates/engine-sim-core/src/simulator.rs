@@ -497,16 +497,12 @@ impl Simulator {
         }
 
         let timestep = self.get_timestep();
-        self.steps = ((dt * self.simulation_speed) / timestep).round() as usize;
-
-        let target_latency = self.target_synthesizer_latency;
-        let synthesizer_latency = self.get_synthesizer_latency();
-        if synthesizer_latency < target_latency {
-            self.steps = ((self.steps + 1) as f64 * 1.1) as usize;
-        } else if synthesizer_latency > target_latency {
-            let adjusted = ((self.steps as f64 - 1.0) * 0.9) as i64;
-            self.steps = if adjusted < 0 { 0 } else { adjusted as usize };
-        }
+        let rounded_steps = ((dt * self.simulation_speed) / timestep).round() as usize;
+        self.steps = crate::pacing::steps_for_frame(
+            rounded_steps,
+            self.get_synthesizer_latency(),
+            self.target_synthesizer_latency,
+        );
 
         if self.steps > 0 {
             for intake in self.engine.intakes.iter_mut() {
