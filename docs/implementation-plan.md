@@ -241,6 +241,33 @@ gated crate.
 4. **Wire the CLI through the new crate** (`--settings` uses `settings.rs`), so the
    shell's state has exactly one definition and the CLI is what proves it.
 
+**Landed so far (part 1).**
+
+* `rust/crates/engine-sim-app` — `settings.rs`: `Configuration::from_settings`,
+  which is `configure()` minus the window call, as values: the eleven linear
+  colours and the five unit strings. `srgbiToLinear` is ported from the two
+  functions it is built from — `inverseGammaSrgb` and `srgbToLinear` — in `f32`,
+  with `pow` through `engine-sim-maths`, the workspace's own libm. It has to be
+  ported rather than called: `ysColor` is in delta-studio, a submodule that is
+  not vendored here, so `rust/tools/parity/shell_reference.cpp` transcribes the
+  upstream code verbatim and the test pins the eleven colours of the default
+  settings against that C++ build, as raw `f32` bit patterns. A second test gives
+  all eleven fields distinct values, so a copy-paste that assigns one member from
+  another member's settings shows up as a wrong colour.
+* `rust/crates/engine-sim-core/src/pacing.rs` — the latency controller as a
+  function: `steps_for_frame(rounded_steps, synthesizer_latency, target)`, with
+  the C++'s two casts (including `((0 - 1) * 0.9) as int == 0`, which is why a
+  zero-step frame stays at zero). `Simulator::start_frame` calls it, so there is
+  one definition, and `frame_steps` in every recorded core trace is the gate that
+  the extraction changed nothing.
+
+**Still to do (part 2).** `input.rs` — the key→action table out of
+`src/engine_sim_application.cpp:202-925`, with a characterisation test that cites
+the source line for each row; `--app-state` on both `script_reference` (driving
+`shell_reference.cpp`) and `graph_dump`, and the `APPSTATE` gate over the 40
+scripts that compares them; the CLI's settings path routed through
+`settings.rs`.
+
 **Acceptance:** `APPSTATE` gate green for all 40 scripts; the input table test
 covers every key the application reads; no new dependency.
 

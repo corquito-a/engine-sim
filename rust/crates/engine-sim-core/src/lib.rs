@@ -42,6 +42,7 @@ pub mod fuel;
 pub mod function;
 pub mod gas;
 pub mod ignition;
+pub mod pacing;
 pub mod parts;
 pub mod scs;
 pub mod simulator;
