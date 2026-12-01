@@ -157,13 +157,20 @@ jobs:
           set -o pipefail
           bash tools/parity/run_script_parity.sh 2>&1 | tee script-parity.log
 
-      - name: DSP and core traces
+      - name: DSP, core and drivetrain traces
         env:
           WORK: ${{ runner.temp }}/parity
         run: |
           set -o pipefail
           bash tools/parity/run_dsp_parity.sh 2>&1 | tee dsp-parity.log
           bash tools/parity/run_core_parity.sh 2>&1 | tee core-parity.log
+          # The drivetrain table is replayed by `cargo test` on both OSes from its
+          # recorded fixture, so this run adds no coverage of the *port*. It is
+          # here for the other direction: the fixture is only as good as the run
+          # that recorded it, and nothing else in CI can notice when the original
+          # and the record drift apart. Two seconds, on a reference the previous
+          # two steps have already staged.
+          bash tools/parity/run_drivetrain_parity.sh 2>&1 | tee drivetrain-parity.log
 
       - name: Audio parity and the performance record
         env:
