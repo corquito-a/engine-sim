@@ -400,6 +400,34 @@ impl GasSystem {
 
     /// `GasSystem::dissipateExcessVelocity`
     pub fn dissipate_excess_velocity(&mut self) {
+        // Fast path: prove the clamp is not needed without a division or a
+        // square root. With `p = 2*e_k/(dof*V)`, `rho = AIR_MM*n/V` and
+        // `v = |momentum|/(AIR_MM*n)`:
+        //
+        //     c^2 = p*hcr/rho = 2*e_k*hcr/(dof*AIR_MM*n)
+        //     v^2 = |momentum|^2/(AIR_MM*n)^2
+        //     c^2 >= v^2  <=>  2*e_k*hcr*AIR_MM*n >= dof*|momentum|^2
+        //
+        // That is seven multiplies and a compare, against four divisions and a
+        // square root below. The margin only ever makes the fast path *fail*,
+        // never pass wrongly: it demands the inequality hold with 1e-9 to spare,
+        // which is 500 000 times the arithmetic's own error, so the operation it
+        // skips cannot change the decision. Anything not proven falls through to
+        // the reference body unchanged -- `the_excess_velocity_fast_path_agrees`
+        // checks that on random states including ones straddling the boundary.
+        {
+            let n = self.n();
+            let hcr = self.heat_capacity_ratio();
+            let dof = self.degrees_of_freedom as f64;
+            let m_x = self.state.momentum[0];
+            let m_y = self.state.momentum[1];
+            let lhs = 2.0 * self.state.e_k * hcr * units::AIR_MOLECULAR_MASS * n;
+            let rhs = dof * (m_x * m_x + m_y * m_y) * (1.0 + 1e-9);
+            if lhs >= rhs {
+                return;
+            }
+        }
+
         let v_x = self.velocity_x();
         let v_y = self.velocity_y();
         let v_squared = v_x * v_x + v_y * v_y;
@@ -986,6 +1014,35 @@ impl GasSystem {
 }
 
 #[cfg(test)]
+impl GasSystem {
+    /// `dissipate_excess_velocity` as it was before the fast path: the body the
+    /// fast path must agree with, extracted verbatim.
+    fn dissipate_excess_velocity_full(&mut self) {
+        let v_x = self.velocity_x();
+        let v_y = self.velocity_y();
+        let v_squared = v_x * v_x + v_y * v_y;
+        let c = self.c();
+        let c_squared = c * c;
+
+        if c_squared >= v_squared || v_squared == 0.0 {
+            return;
+        }
+
+        let k_squared = c_squared / v_squared;
+        let k = k_squared.sqrt();
+
+        self.state.momentum[0] *= k;
+        self.state.momentum[1] *= k;
+
+        self.state.e_k += 0.5 * self.mass() * (v_squared - c_squared);
+
+        if self.state.e_k < 0.0 {
+            self.state.e_k = 0.0;
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1270,6 +1327,68 @@ mod tests {
         }
 
         assert_eq!(compared, cases.len() * 2);
+    }
+
+    /// The pre-test in `dissipate_excess_velocity` must never claim "no clamp"
+    /// where the reference clamps. Randomised, and deliberately adversarial:
+    /// half the states put `v^2` within a few percent of `c^2`, where a wrong
+    /// margin would show up.
+    #[test]
+    fn the_excess_velocity_fast_path_agrees() {
+        let mut seed: u64 = 0x9E3779B97F4A7C15;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+
+        let mut claimed = 0;
+        for i in 0..200_000 {
+            let dof = if i % 2 == 0 { 5 } else { 3 };
+            let mut base = GasSystem::default();
+            base.initialize(
+                units::pressure(0.05 + 20.0 * next(), units::ATM),
+                units::volume(5.0 + 500.0 * next(), units::CC),
+                units::celcius(-40.0 + 3000.0 * next()),
+                Mix::DEFAULT,
+                dof,
+            );
+
+            // Scale the momentum relative to the speed of sound so that a good
+            // share of the cases sit near M = 1.
+            let c = base.c();
+            let mass = base.mass();
+            let mach = if i % 2 == 0 { 0.0 + 1.4 * next() } else { 1.0 - 0.02 * next() };
+            let angle = 2.0 * constants::PI * next();
+            base.state.momentum[0] = mach * c * mass * angle.cos();
+            base.state.momentum[1] = mach * c * mass * angle.sin();
+
+            let mut fast = base.clone();
+            fast.dissipate_excess_velocity();
+
+            // The fast path returns before touching anything; the reference runs
+            // the whole body. If the fast path claimed the no-op, the two must
+            // be identical.
+            let before = base.clone();
+            let mut reference = base.clone();
+            reference.dissipate_excess_velocity_full();
+
+            let m_x = base.state.momentum[0];
+            let m_y = base.state.momentum[1];
+            let lhs = 2.0 * base.state.e_k * base.heat_capacity_ratio()
+                * units::AIR_MOLECULAR_MASS * base.n();
+            let rhs = dof as f64 * (m_x * m_x + m_y * m_y) * (1.0 + 1e-9);
+            if lhs >= rhs {
+                claimed += 1;
+                states_are_identical(&before, &fast, "fast path must not touch the system");
+                states_are_identical(&fast, &reference, "fast path claimed a clamp-free state");
+            }
+
+            states_are_identical(&fast, &reference, "fast path changed the result");
+        }
+
+        assert!(claimed > 100_000, "only {claimed} of 200 000 took the fast path");
     }
 
 }
