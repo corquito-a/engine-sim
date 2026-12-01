@@ -69,8 +69,18 @@ static const char *colorNames[11] = {
 };
 
 int main(int argc, char **argv) {
+    // `--table`: every input `srgbiToLinear` can be given -- one byte per
+    // channel is `k / 255.0f` for k in 0..=255, and alpha is passed through --
+    // as bit patterns, which is the data the Rust port's table is built from.
+    if (argc == 2 && std::strcmp(argv[1], "--table") == 0) {
+        for (int k = 0; k < 256; ++k) {
+            std::printf("%d\t%08x\n", k, bits(srgbToLinear(k / 255.0f, 0.0f, 0.0f, 0.0f).x));
+        }
+        return 0;
+    }
+
     // argv: fullscreen power torque speed pressure boost r... (11 colours)
-    if (argc != 18) { std::fprintf(stderr, "usage: 18 args\n"); return 2; }
+    if (argc != 18) { std::fprintf(stderr, "usage: 18 args, or --table\n"); return 2; }
     Settings s;
     s.startFullscreen = std::atoi(argv[1]) != 0;
     s.powerUnits = argv[2]; s.torqueUnits = argv[3]; s.speedUnits = argv[4];
