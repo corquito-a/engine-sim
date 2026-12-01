@@ -1345,6 +1345,27 @@ render panicked part-way through and the WAV was truncated. Checking
 bit-exactness before timing is what caught it; the timing of a broken binary
 looks exactly like the timing of a fast one.
 
+### 6.10 Where the item stands: the port renders faster than the original
+
+`measure_performance.sh`, 21 assets, two seconds of audio each, both sides built
+and run back to back on the same machine:
+
+| | median real-time factor | slowest asset |
+| --- | --- | --- |
+| the port | **2.14 x** | 1.71 x (`audi_i5`) |
+| the original | 1.14 x | 0.77 x (`f136_v8`) |
+
+The port renders 1.88 times as much audio per second as the original, on all 21
+assets, and stays above real time on every one of them — the original does not
+get above real time on eleven. That is item 4's acceptance criterion met at
+last: **faster, with no bit changed** (the four gates, §6.7–6.9).
+
+The record at `70561d2` said the opposite — 1.138 against 0.951, the port
+1.196 times *slower*. The two records are not directly comparable: different
+machine state, and a great deal of code has landed between them (the overlapping
+renderer of §5.5, the shut valve, this section's three). What is comparable is
+each record internally, and today's says the port is ahead on every asset.
+
 ## What is not on this list, and why
 
 Rejected on exactness grounds, not revisited: FMA contraction, reassociation into
