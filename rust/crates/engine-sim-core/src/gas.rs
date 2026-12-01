@@ -894,8 +894,15 @@ impl GasSystem {
             return 0.0;
         }
 
+        // The mass is positive, so the sign of the velocity is the sign of the
+        // dot product: the division only has to happen for faces that pass.
+        let dot = dx * self.state.momentum[0] + dy * self.state.momentum[1];
+        if dot <= 0.0 {
+            return 0.0;
+        }
+
         let inverse_mass = 1.0 / self.mass();
-        let v = inverse_mass * (dx * self.state.momentum[0] + dy * self.state.momentum[1]);
+        let v = inverse_mass * dot;
 
         if v <= 0.0 {
             return 0.0;
