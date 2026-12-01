@@ -1216,6 +1216,82 @@ not with a refactor.
 39 baselines: all green, with `radial_9`, `f136_v8` and `main.mr` byte-identical
 in both audio modes.
 
+### 6.8 The audit: every calculation in the path, and whether it is needed
+
+§6.7 found one site by asking a question of one function. This asks it of the
+whole path, in a fixed order: **count** how often each site is asked to do
+nothing, **size** the prize by deleting the work and timing the result, then
+**prove** the skip bit-exact or leave it alone.
+
+**The census.** One instrumented build, counters at every branch-able site, six
+engines, two seconds each at 60 fps:
+
+| site | calls per run | provably inert |
+| --- | --- | --- |
+| `GasSystem::flow` (all four exchanges) | 4.48–6.08 M | **26.7–32.5 %** shut valve |
+| `GasSystem::flow_env` (blowby) | 0.64–1.35 M | 0 % on five engines, **100 %** on `f136_v8` |
+| `dissipate_excess_velocity` | 4.48–7.09 M | **98.7–100 %** |
+| `update_velocity` | 3.20–4.48 M | 0 rows empty; at-rest momentum 0.3–9.0 % |
+| `dynamic_pressure` | 21.9–30.4 M | 45–60 % return at `v <= 0` — already handled |
+| `c()` | 10.5–16.0 M | never returns early |
+| `dissipate_velocity` | **0** | never called |
+| `pressure_equilibrium_max_flow` | **0** | never called |
+| chamber sub-steps with both valves shut | 0.64–1.35 M | **19.5–37 %** |
+| `Intake::process`, `ExhaustSystem::process` | every sub-step | no inert case |
+| synthesizer attenuation zero | never | — |
+| constraint solve | 15–40 k sub-steps | no inert rows, see below |
+
+**The prizes, measured.** Each row is a separate build, alternating A/B rounds,
+medians:
+
+| candidate | prize | verdict |
+| --- | --- | --- |
+| shut valve (§6.7) | −2.2 … −5.8 % | **landed** |
+| `dissipate_excess_velocity` deleted outright | −1.1 … −4.1 % | upper bound |
+| `dissipate_excess_velocity` exact fast path | −0.1 … −1.6 % | **landed** |
+| `flow_env` guard | +0.4 % on the one engine it fires on | rejected |
+| solver scratch buffers reused | **+0.9 … +1.9 %** (slower) | rejected |
+| …and the zero-fill also skipped | **+2.3 … +6.2 %** (slower) | rejected |
+| `update_velocity` at rest | bounded by the at-rest share | not worth a build |
+| dead code (`dissipate_velocity`, `pressure_equilibrium_max_flow`) | 0 | noted, still present |
+
+**`dissipate_excess_velocity`.** Four divisions and a square root per call, to
+discover on 98.7–100 % of them that the gas is nowhere near the speed of sound.
+The clamp needs `c^2 >= v^2`; substituting `p = 2*e_k/(dof*V)`,
+`rho = AIR_MM*n/V` and `v = |momentum|/(AIR_MM*n)`, the volume cancels and the
+test becomes
+
+    2*e_k*hcr*AIR_MM*n  >=  dof*|momentum|^2
+
+seven multiplies and a compare, no division and no square root. The margin on
+the right-hand side is 1e-9, some 500 000 times the arithmetic's own error, and
+it can only ever make the fast path *fail*: anything not proven falls through to
+the reference body unchanged, so the skipped work cannot change a decision.
+`the_excess_velocity_fast_path_agrees` runs 200 000 randomised states, half of
+them deliberately within a few percent of Mach 1, and requires agreement on
+every one. Gates and WAVs identical on the assets.
+
+**The solver, and a lesson about "obvious" waste.** The constraint solve looked
+like the richest target: it allocated a fresh sparse matrix and a fresh dense
+`m x m` matrix on every sub-step (15–40 thousand times per two seconds, up to
+36 KB each) and zero-filled both before overwriting every entry. Reusing the
+buffers instead made it **slower by 0.9–1.9 %**, and skipping the zero-fill as
+well made it **slower still by 2.3–6.2 %**. The likely mechanism is that the
+fill is not waste: it pulls the buffer into cache before the multiplication
+writes it, and removing it turns those writes into read-for-ownership misses.
+What looked like pure overhead was doing useful prefetch. The change was
+reverted; the numbers are here so nobody spends a week on it.
+
+**What the audit leaves.** The fluid path is now mostly arithmetic that is
+needed, and the two largest remaining sites are the ones that cannot be skipped
+by this argument: `dynamic_pressure` (21.9–30.4 M calls, half of them already
+returning at `v <= 0`) and `c()` (10.5–16.0 M calls with no early-out), both of
+which feed values the solver consumes. The constraint solve has no inert rows:
+every constraint participates in every Gauss–Seidel sweep, and the sweep already
+terminates on convergence (`min_delta = 0.1`), between 1.5 and 9.9 iterations on
+the assets. Skipping constraints would change the answer, which is the one thing
+this item forbids.
+
 ## What is not on this list, and why
 
 Rejected on exactness grounds, not revisited: FMA contraction, reassociation into
