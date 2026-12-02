@@ -262,9 +262,15 @@ gated crate.
   pink's red channel uses — one ulp, and enough to change a colour's last bit.
   Nothing in the audio path is affected: every `Maths::powf` there is `f64`, and
   `pow` has its own ported implementation with its own gate. It is **`f32`
-  `powf` that has no such gate**, and `maths_bits` does not sample the input that
-  disagrees. That is worth a row of its own; the shell sidesteps it with the
-  table, which is exact on every platform by construction.
+  `powf` that has no such gate**, and `maths_bits` does not sample the inputs that
+  disagree.
+  `rust/crates/engine-sim-app/tests/powf_gap.rs` measures how big that is over the
+  shell's domain: **23 of 256 inputs differ, every one by exactly one ulp** — nine
+  percent of the curve at byte resolution, first at `k = 17`. The shell sidesteps
+  it with the table, which is exact on every platform by construction, but the
+  gap itself wants a row of its own: either port glibc's `powf` the way `pow` was
+  ported, or sweep `powf` in the maths gate and record the disagreeing arguments
+  wherever they are.
 * `rust/crates/engine-sim-core/src/pacing.rs` — the latency controller as a
   function: `steps_for_frame(rounded_steps, synthesizer_latency, target)`, with
   the C++'s two casts (including `((0 - 1) * 0.9) as int == 0`, which is why a
