@@ -40,6 +40,15 @@ that was never merged.
 | toolchain research, DSP gate fix, per-platform parity decision | PR #51 |
 | the gates enforced in CI: CRLF acceptance, Windows path handling, this file | PR #52 |
 
+### Touches that are not this item's
+
+`rust/Cargo.toml` is owned by step 1, so a change to the workspace's member list
+lands here even when no step moves. `crates/engine-sim-play` —
+`docs/implementation-plan.md` Phase 4, the device rather than the window — was
+added that way: a new member crate with two workspace-internal edges
+(`engine-sim-cli`, `engine-sim-core`), no dependency of an existing crate changed,
+no step's code touched, and every gate in this file re-run on the pull request.
+
 ### How this file stays current
 
 Three rules, and one of them is mechanical:

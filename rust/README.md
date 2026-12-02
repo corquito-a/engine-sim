@@ -412,6 +412,69 @@ longer clones a cylinder head per cylinder per step. `docs/mr-interpreter-plan.m
 §8.7 has the measurements, and the wrong instrument that first reported the port
 as slower than it is.
 
+## Playing it
+
+`crates/engine-sim-play` is the command line's sibling: the same runner
+(`engine_sim_cli::{load, build, simulate}`) with the samples going somewhere other
+than a wave file.
+
+```sh
+# Render at full speed and write the result: the CI path.
+cargo run --release -p engine-sim-play -- assets/main.mr \
+    --null-device --seconds 2 --wav /tmp/out.wav
+
+# Render against a real-time clock and say how the machine did.
+cargo run --release -p engine-sim-play -- assets/main.mr --pacing --seconds 5
+
+# Play it, on Linux, if the build has the sound card.
+cargo run --release -p engine-sim-play --features alsa -- \
+    assets/main.mr --device --seconds 10
+
+# Play it and drive it from the keyboard.
+cargo run --release -p engine-sim-play --features alsa -- \
+    assets/main.mr --device --keys
+```
+
+Everything `engine-sim-cli` documents -- `--seconds`, `--fps`, `--throttle`,
+`--dyno`, `--gear`, `--shift`, `--clutch`, `--starter`, `--lift`, `--csv`,
+`--wav` -- works the same way here, because it is the same parser and the same
+loop. `engine-sim-play --help` prints the player's own flags above the shared
+list.
+
+Three sinks, and only one of them needs a device:
+
+* **`--null-device`** -- discards the samples as fast as the loop will go. This
+  is the CI path, and with `--wav` it is byte-identical to the CLI's file: the
+  `PLAY` gate (`tools/parity/run_play_parity.sh`) renders three scripts through
+  both front ends and requires `cmp` to agree, so the gate tests the runner
+  twice rather than two implementations once.
+* **`--pacing`** -- the same sink on a sleep-until-deadline clock, so a run takes
+  as long as the audio it renders, and reports `pacing,frames,wall,engine
+  seconds,real-time factor,late blocks,blocks,latency` on stderr. Reported, never
+  asserted: a real-time factor on a shared runner describes the runner. A late
+  block is counted and not slept on, and no sample is lost -- the paced run's wave
+  file is byte-identical to the unpaced one, and the gate checks that too.
+* **`--device`** -- the sound card, `--features alsa`, hand-declared `extern "C"`
+  because this tree cannot fetch `cpal`. **It has been compiled and never run**:
+  no CI machine has an audio device, so `cargo check --features alsa` is the
+  whole of its testing. Treat the first listening test as its verification.
+  `ENGINE_SIM_ALSA_DEVICE` picks the device name (default `default`), which is
+  what PipeWire or a second card needs.
+
+The keyboard (`--keys`) implements the part of the application's input that a
+terminal can express: `a` toggles the ignition, `s` the starter, and `q`, `w`,
+`e`, `r` set the throttle to 0.01, 0.1, 0.2 and 1.0 -- the application's own
+letters. `stty -icanon -echo` gives bytes, and bytes have no key-up, so the
+application's *held* keys are latched here and `--throttle`, `--starter`,
+`--gear` and `--shift` remain the exact, scriptable way to set the same things.
+The terminal's settings are saved with `stty -g` and restored on the way out,
+including on an error.
+
+What is absent, exactly: no Windows or macOS sink (the `extern "C"` adapter is
+ALSA's; a WASAPI or CoreAudio one is the same shape and has not been written), no
+window and no gauges (that is the application shell, `docs/implementation-plan.md`
+Phases 5-6), and no recording -- the wave file is the recording.
+
 ## Where the port stands
 
 The `.mr` pipeline is complete — front end, resolution, validation, node graph and
@@ -453,9 +516,15 @@ What is left is the app shell.
   the engine and `simulator` installs them, so the trace's audio is a
   convolution over the real samples. Gated by `WAVE`.
 * **M6 — the command line**, `crates/engine-sim-cli`: a script in, a wave file and
-  a CSV out, with the application's own keys as flags.
-* **App shell** (window, render, UI, audio output) last; it is where the port can
-  finally diverge from the C++ without losing fidelity.
+  a CSV out, with the application's own keys as flags. Its runner is a library
+  (`engine_sim_cli::{Options, build, simulate}`), so the player is a second front
+  end on one implementation rather than a second implementation.
+* **The device, not the window** — `crates/engine-sim-play`: the same runner into
+  a null sink (as fast as possible, or paced to real time) or into ALSA, plus a
+  terminal keyboard. The sinks are above; the audio *output* is the only part of
+  the shell that exists so far, and on Linux only.
+* **App shell** (window, render, UI) last; it is where the port can finally
+  diverge from the C++ without losing fidelity.
 
 ## The `.mr` IR substrate
 

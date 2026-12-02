@@ -82,6 +82,15 @@ jobs:
         with:
           workspaces: rust -> target
 
+      # The sound card is behind an opt-in feature, and `cargo test` never turns
+      # it on -- so without this it would be code nobody compiles until the first
+      # person who wants to hear the engine. `cargo check` does not link, so this
+      # needs no libasound: it proves the `extern "C"` block is well-formed and
+      # nothing more. Running it still requires a device, which no runner has.
+      - name: Check the sound card path compiles (never run here)
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo check --locked -p engine-sim-play --features alsa
+
       - name: Build and test
         run: |
           set -o pipefail
@@ -157,6 +166,16 @@ jobs:
           set -o pipefail
           bash tools/parity/run_script_parity.sh 2>&1 | tee script-parity.log
 
+      # Two front ends, one runner. The player's null device and the CLI have to
+      # write the same wave file -- and a paced run has to write it too, because
+      # pacing decides when a block is handed on and never what is in it. This is
+      # the cheapest gate in the job (seconds, not minutes) and the only one that
+      # would notice the device path changing a sample.
+      - name: PLAY gate
+        run: |
+          set -o pipefail
+          bash tools/parity/run_play_parity.sh 2>&1 | tee play-parity.log
+
       # `f32` `powf` is the one function in the port that is not musl's, and the
       # reason is a measurement rather than a preference: musl's `powf` differed
       # from the `powf` the original C++ was built with on 23 of the 256 inputs
@@ -201,7 +220,7 @@ jobs:
           {
             echo "### \`parity gates (ubuntu)\` failed"
             echo ""
-            for log in plan script-parity powf-parity audio-parity performance dsp-parity core-parity; do
+            for log in plan script-parity play-parity powf-parity audio-parity performance dsp-parity core-parity; do
               if [ -f "rust/$log.log" ]; then
                 echo "<details><summary>$log.log</summary>"
                 echo ""

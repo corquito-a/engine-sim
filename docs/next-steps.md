@@ -265,15 +265,20 @@ ported and why.
 
 ### 2.4 A thin shell: audio device + text/console control surface
 
-`engine-sim-play` crate: `cpal` output, keyboard/text input, the CLI's frame loop
-paced by a clock, minimal readouts.
+`engine-sim-play` crate: output, keyboard/text input, the CLI's frame loop paced
+by a clock, minimal readouts. *(As landed: the output is about 150 lines of
+hand-declared `extern "C"` against ALSA rather than `cpal`, because the tree
+cannot fetch crates -- every dependency here is workspace-internal -- and because
+the alternative was a vendored `cpal` plus `alsa-sys`. The device sits behind the
+same trait either way; see `docs/implementation-plan.md` Phase 4.)*
 
 - **Pro** — a genuinely usable thing in ~300–500 lines: you can start an engine,
   open the throttle, shift, and hear it in real time; reuses everything already
   gated; the device is behind a trait so CI uses a null sink and compares the
   rendered block stream to `engine-sim-cli --wav`.
-- **Con** — not the original UI: no gauges, no plots, no settings screen; and
-  `cpal` breaks the "dependency-free" property, so it must be its own crate.
+- **Con** — not the original UI: no gauges, no plots, no settings screen; a real
+  audio binding breaks the "dependency-free" property, so it must be its own
+  crate (and the hand-written one is Linux's only, which is why the player is).
 - **Risk** — audio device availability/behaviour differs per platform (buffer
   underruns become a *sound* problem, not a numeric one); CI cannot test the
   device path, only the trait.
@@ -331,10 +336,11 @@ accident:
   ~206–800), and the latency controller as an object you can assert on (its output
   already appears in the traces as `frame_steps`). Portable, dependency-free, and
   it closes most of the row's *meaning*.
-- **2b — a device, not a window.** `engine-sim-play`: `cpal` sink + keyboard, the
+- **2b — a device, not a window.** `engine-sim-play`: an ALSA sink + keyboard, the
   CLI loop paced by a clock, `--null-device` for CI where the rendered stream must
   equal `engine-sim-cli`'s byte for byte. This is the deliverable a person can
-  actually use, and the only unverified inch is the OS buffer.
+  actually use, and the only unverified inch is the OS buffer -- which, as it
+  turned out, is `< 200` lines and has never been run: see the acceptance row.
 - **2c — pixels, only if wanted.** `winit` + `egui`, the *minimum* surface (open a
   script, throttle, gear, rpm/speed, start/stop) — explicitly **not** a port of
   the original's UI, and documented as a new front end rather than a ported one.
@@ -549,5 +555,5 @@ Not doing, with reasons recorded:
 | drivetrain sweep | all 20 assets, 0.5 s of engine time each, drivetrain fields identical, under a minute, in the gate suite — **met** `DRIVE_ALL`: 20/20 identical, 41 s |
 | `DRIVE`/`DRIVEN` | take seconds, not frames; the docs' numbers restate what the run is — **met** `8a7374f` |
 | shell 2a | settings file byte-identical; step-count sequence identical for a fixed `dt` sequence; input table identical — **met**: part 1 is `engine-sim-app` with `configure()`'s derived state pinned to the C++ bits and the latency controller extracted into `engine-sim-core::pacing` (gated by `frame_steps` in every core trace); part 2 is `input.rs` (39 reads over 38 keys, pinned to the C++ line each came from) and the `APPSTATE` gate, which compares `script_reference --app-state` against `graph_dump --app-state` over all 40 scripts |
-| shell 2b | `--null-device` output byte-identical to `engine-sim-cli --wav`; audible on Linux with a real device |
+| shell 2b | `--null-device` output byte-identical to `engine-sim-cli --wav` — **met**: `PLAY` gate, three scripts × {cli, null, paced}, `cmp` clean; audible on Linux with a real device — **not verified**: the ALSA path is compiled (`cargo check --features alsa`) and has never been run, because no machine in this project's CI has had a speaker |
 | shell 2c | a window that draws only values from gated sources; explicitly not a port of the original's UI |

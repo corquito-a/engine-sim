@@ -34,6 +34,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-sim-play"
+version = "0.1.0"
+dependencies = [
+ "engine-sim-cli",
+ "engine-sim-core",
+]
+
+[[package]]
 name = "engine-sim-script"
 version = "0.1.0"
 dependencies = [
