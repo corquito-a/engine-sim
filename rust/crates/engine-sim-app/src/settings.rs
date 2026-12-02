@@ -22,16 +22,14 @@
 //! /tmp/shell_reference --table
 //! ```
 //!
-//! A table rather than a formula because the formula *cannot* be made exact
-//! here: `inverseGammaSrgb` ends in `::pow(u, 2.4f)`, and this workspace's
-//! `f32` `powf` is not bit-identical to the glibc `powf` the C++ calls. The
-//! first CI run of the formula found the difference at the input this shell
-//! happens to use for pink's red channel: `libm` returns `0x3f6571ea` where
-//! glibc returns `0x3f6571e9`, one ulp -- and `tests/powf_gap.rs` shows it is not
-//! one unlucky value: **23 of the 256 inputs differ, each by one ulp**. That is a
-//! finding about `engine-sim-maths`, not about sRGB -- see the note in
-//! `docs/implementation-plan.md` -- and it is why the ports of the *audio* path,
-//! which are all `f64`, are unaffected but the shell must not call `powf`.
+//! A table rather than a formula for two reasons. The first is that the formula
+//! is `inverseGammaSrgb`'s, and a table of the original's answers cannot drift
+//! with a compiler or a library. The second is history: when this was written,
+//! this workspace's `f32` `powf` was musl's from `libm`, glibc's was not, and
+//! **23 of the 256 inputs differed, each by one ulp** (`tests/powf_gap.rs`).
+//! `f32` `powf` is now the ARM optimized-routines algorithm the C++ was calling,
+//! and that test measures zero differences -- but the table stays, because the
+//! table is what the *original* answered, not what any library answers.
 //!
 //! The table is pinned three ways: the eleven colours of the default settings as
 //! raw bit patterns, a hash over all 256 entries, and monotonicity, so an entry

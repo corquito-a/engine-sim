@@ -21,6 +21,13 @@
 //! and the `engine_sim_maths_abi` marker it checks for. One implementation, one
 //! set of bits, on Linux and on Windows.
 //!
+//! Six of the seven are musl's. `powf` is not: the single-precision `powf` in
+//! musl and in glibc are not the same function, and the gap showed up as 23 of
+//! 256 samples of a rendered colour (`crates/engine-sim-app/tests/powf_gap.rs`).
+//! It is now the pure-Rust port of ARM optimized-routines `powf` at v26.07
+//! (`tools/parity/arm-powf`, `src/powf.rs`), which is the implementation the
+//! host's `libm` was actually running, and the gap is zero.
+//!
 //! `sqrt` is deliberately not here: the square root is exactly rounded by IEEE
 //! 754, every conforming implementation returns the same bits for every input,
 //! and the port and the oracle both compile it to the hardware instruction.
@@ -37,7 +44,10 @@ pub use libm::{acos, cos, exp, sin, tan, tanh};
 
 mod pow;
 mod pow_data;
+mod powf;
+mod powf_data;
 pub use pow::pow;
+pub use powf::powf;
 
 /// The seven functions, as methods, for code that is generic over the width.
 ///
@@ -99,7 +109,7 @@ impl Maths for f32 {
         libm::expf(self)
     }
     fn powf(self, exponent: Self) -> Self {
-        libm::powf(self, exponent)
+        crate::powf(self, exponent)
     }
 }
 
@@ -108,7 +118,7 @@ impl Maths for f32 {
 /// The parity scripts refuse to compare numbers produced by different values of
 /// this constant, because two versions of the same function are two different
 /// engines.
-pub const ABI: u32 = 1;
+pub const ABI: u32 = 2;
 
 /// Exported so a linked oracle can prove which implementation it got.
 #[no_mangle]
@@ -213,6 +223,6 @@ pub mod c {
 
     #[no_mangle]
     pub extern "C" fn powf(x: f32, y: f32) -> f32 {
-        libm::powf(x, y)
+        crate::powf(x, y)
     }
 }
