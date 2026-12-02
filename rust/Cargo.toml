@@ -6,6 +6,7 @@ members = [
     "crates/engine-sim-maths",
     "crates/engine-sim-script",
     "crates/engine-sim-cli",
+    "crates/engine-sim-play",
 ]
 
 [workspace.package]

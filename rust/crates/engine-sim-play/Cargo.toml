@@ -1,0 +1,21 @@
+[package]
+name = "engine-sim-play"
+description = "Plays an Engine Simulator .mr script to a device, or to nothing at a chosen speed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "engine-sim-play"
+path = "src/main.rs"
+
+[dependencies]
+engine-sim-cli = { path = "../engine-sim-cli" }
+engine-sim-core = { path = "../engine-sim-core" }
+
+[features]
+# The sound card, which is opt-in because it links libasound and because nothing
+# in CI has ever run it -- see `src/alsa.rs`. `default` is empty on purpose: the
+# null sink has to be what a plain `cargo build` gets.
+default = []
+alsa = []

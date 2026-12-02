@@ -353,8 +353,45 @@ one thin adapter.
 4. **README section** with a recording-free "how to run it" and the exact limits:
    Linux+ALSA tested or not, Windows absent, GUI absent.
 
-**Acceptance:** `PLAY` gate green; `cargo run -p engine-sim-play -- --null-device
---seconds 2` byte-identical to the CLI; the ALSA path documented as unverified.
+**Landed.**
+
+* **One runner, two front ends.** The bulk of `engine-sim-cli` moved into a library
+  (`crates/engine-sim-cli/src/lib.rs`): `Options` and its parser, the engine setup
+  (`build`), the frame loop (`simulate`), `Row`/`Run`, `summary`, the CSV writer and
+  the wave file. `src/main.rs` is now only the command: parse, decide where the
+  samples go, write the files. The loop writes to a trait — `AudioSink { write(&[i16])
+  -> usize; latency_samples(); close() }`, which is the plan's `Sink` with one
+  definition instead of two — and calls a `Controller` once per frame before
+  `start_frame`, so a keyboard can reach the engine without the loop knowing what a
+  keyboard is. Both were added for the player, and neither may change a sample: the
+  `PLAY` gate is what says so.
+* **`rust/crates/engine-sim-play`** — `--null-device` (`NullSink`, as fast as the
+  loop will go), `--pacing` (`PacedSink`, sleep-until-deadline over the same sink)
+  and `--device` (`AlsaSink`, `--features alsa`, hand-declared `extern "C"`: about
+  150 lines including the hardware-parameter dance, `snd_pcm_writei` with
+  `snd_pcm_recover` for an underrun, `snd_pcm_delay` for the reported latency, and
+  `drain` + `close` on the way out). `ENGINE_SIM_ALSA_DEVICE` picks the device name.
+* **The keyboard is `--keys`**: a `BTreeMap<char, Action>` fed by a thread reading
+  stdin, with `stty -icanon -echo` (saved by `stty -g`, restored by a `Drop` type).
+  The application's own letters — `a`, `s`, `q`, `w`, `e`, `r` — and its held keys
+  *latched*, because a terminal gives bytes and bytes have no key-up. `--throttle`,
+  `--starter`, `--gear` and `--shift` remain the exact way to set the same things.
+* **The ALSA adapter is unverified and says so in its module doc.** It has been
+  compiled — `cargo check -p engine-sim-play --features alsa` runs in CI's tests job
+  — and never run, because no CI machine has a device. That is the whole of its
+  claim, here and in the README.
+* **The `PLAY` gate** (`rust/tools/parity/run_play_parity.sh`) renders three scripts
+  (`assets/main.mr`, a bike, the nine-cylinder radial) for two seconds each, three
+  ways — CLI, null device, paced — and requires `cmp` to agree, byte for byte.
+  Pacing is gated too, because "a late block is counted and no sample is lost" is a
+  claim only a file comparison can hold. The `pacing,` line must exist; its numbers
+  (frames, wall seconds, engine seconds, real-time factor, late blocks, blocks,
+  latency) are reported and never asserted.
+* **Where to run it** — `rust/README.md` §"Playing it", with the limits stated: no
+  Windows or macOS sink, no window, no gauges, and ALSA compiled but never heard.
+
+**Acceptance:** `PLAY` gate green; `engine-sim-play --null-device --seconds 2 --wav`
+byte-identical to `engine-sim-cli --wav`; the ALSA path documented as unverified.
 
 ---
 
