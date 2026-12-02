@@ -520,10 +520,13 @@ mod tests {
 
         assert!(Trigger::Idle.fires(idle));
         assert!(!Trigger::Idle.fires(held));
-        assert!(
-            !Trigger::Idle.fires(released),
-            "idle is `!IsKeyDown`, not the release edge"
-        );
+
+        // And the frame the key comes up is *also* an idle frame: `IsKeyDown` is
+        // false once the key is up, so `!IsKeyDown` is true on the release edge
+        // and every frame after it. That is why `Y` cannot be modelled with
+        // `Trigger::Released` -- a release edge would hold the clutch for one
+        // frame and then hand it back to the spring-damper.
+        assert!(Trigger::Idle.fires(released));
     }
 
     /// `Space` is read twice, and the two reads are different actions.
