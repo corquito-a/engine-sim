@@ -11,8 +11,15 @@
 //!   `processEngineInput()`, as a table each row of which cites the line it came
 //!   from, plus the state machine that turns a frame's key state into actions.
 //!
-//! The frame pacer follows. Nothing here draws, opens a device or reads a clock;
-//! the crate has no dependency outside the workspace.
+//! The third piece, the frame pacer, is not here: it is
+//! `engine-sim-core::pacing::steps_for_frame`, because the thing that has to
+//! *call* it is the core's own `Simulator::start_frame` and the gate that pins
+//! it is the `frame_steps` in every recorded core trace. Moving it out of the
+//! core to keep this crate symmetrical would have put a function between the
+//! simulator and itself for no reason.
+//!
+//! Nothing here draws, opens a device or reads a clock; the crate has no
+//! dependency outside the workspace.
 
 pub mod input;
 pub mod settings;

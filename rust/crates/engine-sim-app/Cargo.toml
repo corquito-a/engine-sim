@@ -1,6 +1,6 @@
 [package]
 name = "engine-sim-app"
-description = "The application shell's decidable half: settings, input and pacing"
+description = "The application shell's decidable half: settings and input"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

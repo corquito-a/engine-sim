@@ -228,7 +228,8 @@ gated crate.
      the synthesizer's latency target, produce the step count the frame gets
      (the 1.1 / 0.9 steering the CLI already reproduces through
      `Simulator::start_frame`). One function, side-effect free, so it can be
-     asserted rather than inferred.
+     asserted rather than inferred. *(Landed in `engine-sim-core/src/pacing.rs`,
+     not here: see "Landed so far (part 1)" for why.)*
 2. **Oracle support** — extend `script_reference` with `--app-state`: run the
    script, then print `configure()`'s outputs (the eleven linear colours, five unit
    strings) so `graph_dump --app-state` can be compared. This is the gate that
