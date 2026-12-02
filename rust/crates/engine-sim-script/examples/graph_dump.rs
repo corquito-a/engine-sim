@@ -15,7 +15,9 @@
 //! prints whatever its side-effecting nodes wrote. `--objects` runs it and then
 //! prints the objects the data nodes generate -- the curves `function` nodes
 //! build out of the samples `add_sample` pushed onto them. `--settings` prints
-//! the application settings the script wrote, which no object holds.
+//! the application settings the script wrote, which no object holds, and
+//! `--app-state` prints what `EngineSimApplication::configure()` derives from
+//! them (`engine-sim-app`'s `Configuration`), which is the APPSTATE gate.
 //!
 //! The phases are `resolveAll`'s, in order, because the graph is built from what
 //! resolution decided: definitions, circularity, expansion, then `build`.
@@ -81,6 +83,7 @@ fn main() {
     let mut execute = false;
     let mut objects = false;
     let mut settings = false;
+    let mut app_state = false;
     let mut engine = false;
     let mut arguments = std::env::args().skip(1);
 
@@ -92,10 +95,11 @@ fn main() {
             Some(argument) if argument == "--execute" => execute = true,
             Some(argument) if argument == "--objects" => objects = true,
             Some(argument) if argument == "--settings" => settings = true,
+            Some(argument) if argument == "--app-state" => app_state = true,
             Some(argument) if argument == "--engine" => engine = true,
             Some(argument) => break argument,
             None => {
-                eprintln!("usage: graph_dump [--values|--execute|--objects|--settings|--engine] [--rules=piranha|engine-sim] <root.mr> [search-path...]");
+                eprintln!("usage: graph_dump [--values|--execute|--objects|--settings|--app-state|--engine] [--rules=piranha|engine-sim] <root.mr> [search-path...]");
                 std::process::exit(2);
             }
         }
@@ -207,6 +211,30 @@ fn main() {
             ("color_green", settings.color_green),
         ] {
             println!("S,{},{}", name, value);
+        }
+
+        return;
+    }
+
+    // One layer above `--settings`: `EngineSimApplication::configure()` as the
+    // application would run it. The oracle is `script_reference --app-state`,
+    // which converts the same settings with the same transcription of
+    // delta-studio's `ysColor`; the APPSTATE gate compares the two over every
+    // script in `assets/`. This is the whole point of `engine-sim-app`: the
+    // derivation has one definition, and this is what proves it against the
+    // original.
+    if app_state {
+        let mut program = engine_sim_script::program::Program::new(graph);
+        if let Err(message) = program.execute() {
+            eprintln!("runtime error: {}", message);
+            std::process::exit(1);
+        }
+
+        let configuration =
+            engine_sim_app::settings::Configuration::from_settings(&program.settings);
+
+        for line in configuration.app_state_lines() {
+            println!("{}", line);
         }
 
         return;

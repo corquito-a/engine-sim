@@ -14,6 +14,7 @@ dependencies = [
 name = "engine-sim-cli"
 version = "0.1.0"
 dependencies = [
+ "engine-sim-app",
  "engine-sim-core",
  "engine-sim-script",
 ]
@@ -36,6 +37,7 @@ dependencies = [
 name = "engine-sim-script"
 version = "0.1.0"
 dependencies = [
+ "engine-sim-app",
  "engine-sim-core",
 ]
 

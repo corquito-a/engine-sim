@@ -23,6 +23,13 @@
 //   script_reference --settings <root.mr> <dump.txt>
 //       build, initialize and execute, then dump the application settings the
 //       script wrote (`S,...` lines).
+//   script_reference --app-state <root.mr> <dump.txt>
+//       the same, one layer up: what `EngineSimApplication::configure()` would
+//       derive from those settings -- the five unit strings and the eleven
+//       linear colours, as `name<TAB>value` lines with each colour as four
+//       `f32` bit patterns. This is the oracle for `graph_dump --app-state`,
+//       which calls `Configuration::from_settings`; the APPSTATE gate compares
+//       them over every script in `assets/`.
 //   script_reference --objects <root.mr> <dump.txt>
 //       build, initialize, execute, then generate and dump the objects the data
 //       nodes produce (`O,...` lines) -- the first of M4's classes, `function`.
@@ -74,6 +81,7 @@
 #undef protected
 
 #include "core_trace_common.h"
+#include "yds_color_transcript.h"
 
 // The shell of the scripting layer, minus the window/rendering half.
 // `piranha/test/test_rules.cpp`: the rules the original's own test suite runs
@@ -1876,7 +1884,7 @@ int main(int argc, char **argv) {
             && mode != "--errors" && mode != "--graph"
             && mode != "--values" && mode != "--execute"
             && mode != "--engine" && mode != "--objects"
-            && mode != "--settings") || argc < 4) {
+            && mode != "--settings" && mode != "--app-state") || argc < 4) {
         std::fprintf(stderr, "unknown mode '%s'\n", mode.c_str());
         return 2;
     }
@@ -2083,6 +2091,55 @@ int main(int argc, char **argv) {
         std::printf("S,color_yellow,%d\n", settings.colorYellow);
         std::printf("S,color_blue,%d\n", settings.colorBlue);
         std::printf("S,color_green,%d\n", settings.colorGreen);
+        return 0;
+    }
+
+    // One layer above `--settings`: `configure()` as the application would run
+    // it. `EngineSimApplication::configure` (src/engine_sim_application.cpp:543)
+    // converts each colour with `ysColor::srgbiToLinear`, whose transcription is
+    // in `yds_color_transcript.h` -- the same one `shell_reference.cpp` uses.
+    // The port's `Configuration::from_settings` has to produce these lines.
+    if (mode == "--app-state") {
+        piranha::NodeProgram program;
+        root->build(&program);
+        program.initialize();
+        if (!program.execute()) {
+            std::fprintf(stderr, "script execution failed\n");
+            return 1;
+        }
+
+        const ApplicationSettings &settings = es_script::Compiler::output()->applicationSettings;
+
+        std::printf("start_fullscreen\t%d\n", settings.startFullscreen ? 1 : 0);
+        std::printf("power_units\t%s\n", settings.powerUnits.c_str());
+        std::printf("torque_units\t%s\n", settings.torqueUnits.c_str());
+        std::printf("speed_units\t%s\n", settings.speedUnits.c_str());
+        std::printf("pressure_units\t%s\n", settings.pressureUnits.c_str());
+        std::printf("boost_units\t%s\n", settings.boostUnits.c_str());
+
+        // `configure()`'s order, and only the colours: the unit strings are the
+        // settings' own, which is what the port copies.
+        const yds_color::Binding colors[] = {
+            { "background", settings.colorBackground },
+            { "foreground", settings.colorForeground },
+            { "shadow", settings.colorShadow },
+            { "highlight1", settings.colorHighlight1 },
+            { "highlight2", settings.colorHighlight2 },
+            { "pink", settings.colorPink },
+            { "red", settings.colorRed },
+            { "orange", settings.colorOrange },
+            { "yellow", settings.colorYellow },
+            { "blue", settings.colorBlue },
+            { "green", settings.colorGreen },
+        };
+
+        for (const yds_color::Binding &color : colors) {
+            const yds_color::Vec4 linear = yds_color::srgbiToLinear((unsigned int)color.rgb);
+            std::printf("color_%s\t%08x %08x %08x %08x\n", color.name,
+                        yds_color::bits(linear.x), yds_color::bits(linear.y),
+                        yds_color::bits(linear.z), yds_color::bits(linear.w));
+        }
+
         return 0;
     }
 

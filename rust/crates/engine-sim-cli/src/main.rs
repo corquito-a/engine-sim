@@ -76,6 +76,12 @@ usage: engine-sim-cli <script.mr> [options]
                      `timing,<frames>,<samples>,<seconds>` (measure_performance.sh)
   --no-async-audio   render each audio block inline instead of on a worker
                      thread overlapping the next frame  (default: overlapping)
+  --app-state        print what `EngineSimApplication::configure()` derives from
+                     the script's settings -- the unit strings and the eleven
+                     linear colours -- and exit. This is the same output as
+                     `graph_dump --app-state` and `script_reference --app-state`,
+                     from the same code, which is what proves the shell's state
+                     has one definition.
 
 The starter is released after --starter seconds and the ignition is enabled, so
 the engine runs on its own; --no-starter and --no-ignition turn those off.
@@ -118,6 +124,8 @@ struct Options {
     timing: bool,
     /// Render audio blocks on a worker, overlapping block `k` with frame `k + 1`.
     async_audio: bool,
+    /// Print `configure()`'s derived state and exit.
+    app_state: bool,
 }
 
 impl Default for Options {
@@ -144,6 +152,7 @@ impl Default for Options {
             quiet: false,
             timing: false,
             async_audio: true,
+            app_state: false,
         }
     }
 }
@@ -198,6 +207,7 @@ impl Options {
                 "--quiet" => options.quiet = true,
                 "--timing" => options.timing = true,
                 "--no-async-audio" => options.async_audio = false,
+                "--app-state" => options.app_state = true,
                 "--search" => {
                     if options.search == Options::default().search {
                         options.search.clear();
@@ -278,6 +288,20 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     program
         .execute()
         .map_err(|message| format!("the script failed: {}", message))?;
+
+    // `EngineSimApplication::configure()` with the window removed, through the
+    // crate the application will use rather than a copy of its arithmetic. The
+    // reference's `--app-state` is what this is compared against.
+    if options.app_state {
+        let configuration =
+            engine_sim_app::settings::Configuration::from_settings(&program.settings);
+
+        for line in configuration.app_state_lines() {
+            println!("{}", line);
+        }
+
+        return Ok(());
+    }
 
     let mut simulator = build::simulator(&mut program)?;
 

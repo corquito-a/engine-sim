@@ -287,15 +287,33 @@ gated crate.
   one definition, and `frame_steps` in every recorded core trace is the gate that
   the extraction changed nothing.
 
-**Still to do (part 2).** `input.rs` — the key→action table out of
-`src/engine_sim_application.cpp:202-925`, with a characterisation test that cites
-the source line for each row; `--app-state` on both `script_reference` (driving
-`shell_reference.cpp`) and `graph_dump`, and the `APPSTATE` gate over the 40
-scripts that compares them; the CLI's settings path routed through
-`settings.rs`.
+**Landed so far (part 2).**
+
+* `rust/crates/engine-sim-app/src/input.rs` — the key→action table: 39 reads over
+  38 keys, one row each, in source order, with the line it came from and whether
+  the C++ reads it with `IsKeyDown` (held), `ProcessKeyDown` (the press edge) or
+  `!IsKeyDown` (`Y`, which holds the clutch *engaged* and would be wrong as a
+  release edge). `InputState { pressed, held, released }` and `Trigger::fires`
+  are the state machine. The test is a **transcription test, not a parity gate**:
+  it parses `src/engine_sim_application.cpp` and requires the table to be exactly
+  the `(line, key, read)` triples in that file, so a change to either side fails
+  it. There is no oracle for this mapping — it is C++ code, not data.
+* **`--app-state` on three programs, one definition.** `script_reference
+  --app-state` converts the script's settings with a transcription of
+  delta-studio's `ysColor`, now shared with `shell_reference.cpp` as
+  `rust/tools/parity/yds_color_transcript.h`; `graph_dump --app-state` and
+  `engine-sim-cli --app-state` both call `Configuration::from_settings` and print
+  `Configuration::app_state_lines`. The `APPSTATE` gate runs inside the existing
+  per-script loop in `run_script_parity.sh`, over the same 40 scripts as
+  OBJECTS/SETTINGS, and diffs the two.
+* The plan called the CLI's flag `--settings`; it is `--app-state`, because what
+  it prints is `configure()`'s derived state rather than the settings, and
+  because all three programs now spell it the same way.
 
 **Acceptance:** `APPSTATE` gate green for all 40 scripts; the input table test
-covers every key the application reads; no new dependency.
+covers every key the application reads; no new dependency (the two new edges,
+`engine-sim-script → engine-sim-app` as a *dev* dependency and
+`engine-sim-cli → engine-sim-app`, are workspace-internal).
 
 ---
 
