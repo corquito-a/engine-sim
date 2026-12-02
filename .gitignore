@@ -13,3 +13,7 @@ compile_commands.json
 
 # Rust build artifacts (see rust/README.md)
 rust/target/
+
+# `rust/tools/bootstrap-toolchain.sh` installs the pinned compiler here when no
+# rustup is available: ~560 MB, never committed. See docs/toolchain-performance.md §15.
+.toolchain/

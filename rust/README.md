@@ -90,14 +90,24 @@ Two shape changes are unavoidable:
 
 ## Building and testing
 
-The sandbox has no rustup and no access to `static.rust-lang.org`, so a minimal
-toolchain is bootstrapped from the official release tarballs republished on the
-npm registry:
+The sandbox has no rustup and no access to `static.rust-lang.org`, so the pinned
+toolchain is installed by this repository's own script, which reads the pin out
+of `rust-toolchain.toml` and fetches that compiler from the mirrors that *are*
+reachable (PyPI's `rustc-bin` wheels first, npm's `@rustbin` components second):
 
 ```bash
-./tools/bootstrap-toolchain.sh                 # installs rustc + rust-std + cargo to /tmp/rust-toolchain
-export PATH="/tmp/rust-toolchain/bin:$PATH"
-export CARGO_HOME=/tmp/cargo-home
+rust/tools/bootstrap-toolchain.sh          # ~10 s into .toolchain/rust, writes .toolchain/env.sh
+source .toolchain/env.sh                   # PATH, LD_LIBRARY_PATH, CARGO_HOME, and RUSTFLAGS if the wheel has no linker
+rust/tools/bootstrap-toolchain.sh --check  # after a reset: exit 1 if the toolchain went away
+```
+
+`.toolchain/` is git-ignored and about 510 MB. Where a snapshot cap makes that a
+bad trade -- an Arena sandbox, for instance -- install outside the checkout
+instead; `/tmp/rust-toolchain` is the prefix `tools/parity/*.sh` already prepend
+to `PATH`:
+
+```bash
+RUST_PREFIX=/tmp/rust-toolchain CARGO_HOME=/tmp/cargo-home rust/tools/bootstrap-toolchain.sh
 ```
 
 The crate has **no external dependencies**, so it builds offline once the

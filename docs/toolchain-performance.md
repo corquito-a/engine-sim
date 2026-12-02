@@ -637,12 +637,34 @@ source .toolchain/env.sh                     # PATH, LD_LIBRARY_PATH, CARGO_HOME
 The version is read from `rust-toolchain.toml`, so pinning and installing cannot
 drift apart, and the prefix defaults to `.toolchain/rust` **inside the
 checkout**: this environment resets anything outside the workspace folder
-between sessions, and a toolchain outside it is a 560 MB reinstall before the
-first `cargo test`. `.toolchain/` is listed in `.git/info/exclude`, so it is in
-the repository's tree but never in `git status` — 560 MB is not going into a
-commit, and the one-command install is the whole point of not doing so.
+between sessions, and a toolchain outside it is a 510 MB reinstall before the
+first `cargo test`. `.toolchain/` is in `.gitignore` (earlier revisions said
+`.git/info/exclude`, which was only true of the clone that added it by hand), so
+it is in the repository's tree but never in `git status` — 510 MB is not going
+into a commit, and the ten-second install is the whole point of not doing so.
 `CARGO_HOME` lives next to it for the same reason: the registry cache is the
 other half of a rebuild.
+
+Three things the script does that the first revision did not, all of them paid
+for by a session that started without a toolchain:
+
+- **`--check`** answers "did the reset take it with it?" without touching the
+  network, and exits 1 when the pin is missing or is a different compiler. That
+  makes the restore one line: `bootstrap-toolchain.sh --check ||
+  bootstrap-toolchain.sh`.
+- **it smoke-tests the result** by compiling and linking a `fn main() {}`. The
+  PyPI wheels carry **no linker** — rustc 1.100 then defaults to the
+  self-contained one, which is not in the wheel either — so `rustc hello.rs`
+  fails with *"the self-contained linker was requested, but it wasn't found"*.
+  When that is the case the script puts the system-linker flags into
+  `env.sh`/`--env` (`-C link-self-contained=no -C link-arg=-fuse-ld=bfd`). They
+  choose a linker and change no generated code, which is why every trace and WAV
+  baseline in this repository still stands; the npm components ship `rust-lld`
+  and get no flags at all, decided by looking for it in the installed tree.
+- **it replaces a prefix rather than merging into it.** Installing 1.100.0 over a
+  1.99.0 tree left the older `rust-lld` behind, and the install then looked like
+  it had a linker it did not have — the smoke test caught it, the replace fixed
+  it.
 
 `static.rust-lang.org` is unreachable from here, so two mirrors are used, in
 this order:

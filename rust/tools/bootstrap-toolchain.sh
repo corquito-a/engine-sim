@@ -3,14 +3,24 @@
 #
 #   ./bootstrap-toolchain.sh              install <repo>/.toolchain/rust
 #   ./bootstrap-toolchain.sh --env        print the exports that select it
+#   ./bootstrap-toolchain.sh --check      exit 1 unless the pin is installed
+#   ./bootstrap-toolchain.sh [prefix]     install somewhere else (~10 s)
 #   RUST_VERSION=1.88.0 ./bootstrap-toolchain.sh   install a different one
 #
 # The version comes from `rust/rust-toolchain.toml` -- the same file `cargo`
 # reads -- so pinning and installing cannot drift apart, and the prefix defaults
 # to `.toolchain/rust` *inside the checkout*: this environment resets anything
 # outside the workspace between sessions, and a toolchain outside it is a
-# 560 MB reinstall. `.toolchain/` is in `.git/info/exclude`, so it never shows
-# up in `git status`; see `docs/toolchain-performance.md` §14.
+# 510 MB reinstall. `.toolchain/` is in `.gitignore`, so it never shows up in
+# `git status`; see `docs/toolchain-performance.md` §15. In a sandbox whose
+# snapshots are capped well below 510 MB, prefer
+# `RUST_PREFIX=/tmp/rust-toolchain`: that is the prefix `tools/parity/*.sh`
+# already put on `PATH`, and nothing large lands in the checkout.
+#
+# `--check` is the "did the reset take the toolchain with it?" question, and it
+# touches no network. A run of the install path also smoke-tests the result by
+# compiling and linking a `fn main() {}`, so a wheel that cannot link here says
+# so immediately instead of at the first `cargo test`.
 #
 # `static.rust-lang.org` is unreachable from this sandbox, so there are two
 # mirrors and they are tried in this order:
@@ -58,21 +68,71 @@ if [ -z "${RUST_VERSION:-}" ]; then
     fi
 fi
 
+# The PyPI wheels are a compiler with no linker of its own, and rustc 1.100 asks
+# for the self-contained one on this target by default: `rustc hello.rs` then
+# fails with "the self-contained linker was requested, but it wasn't found".
+# The npm components do ship `rust-lld`, so this is measured rather than assumed,
+# and the flags say `bfd` -- the system `ld` -- because that is what is installed
+# here. They change linking only, never generated code, so the WAV baselines and
+# every parity trace in the repository still stand.
+linker_flags() {
+    if [ -x "$PREFIX/lib/rustlib/$TARGET/bin/gcc-ld/ld.lld" ]; then
+        return 0
+    fi
+
+    printf '%s' "-C link-self-contained=no -C link-arg=-fuse-ld=bfd"
+}
+
 env_text() {
+    local flags
+    flags="$(linker_flags)"
+
     cat <<EOF
 export PATH="$PREFIX/bin:\$PATH"
 export LD_LIBRARY_PATH="$PREFIX/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
 export CARGO_HOME="$CARGO_HOME_DIR"
 EOF
+
+    if [ -n "$flags" ]; then
+        cat <<EOF
+# This distribution ships no linker; use the system one. rustdoc compiles
+# doctests and does not read RUSTFLAGS on its own.
+export RUSTFLAGS="$flags"
+export RUSTDOCFLAGS="\$RUSTFLAGS"
+EOF
+    fi
 }
 
-if [ "${1:-}" = "--env" ]; then
+usage() {
+    # The doc comment above, up to the line where the mirrors start.
+    sed -n '2,/^# `static\.rust-lang\.org`/p' "${BASH_SOURCE[0]}" | sed '$d' \
+        | sed 's/^# \{0,1\}//'
+}
+
+MODE="install"
+PREFIX_GIVEN=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --env) MODE="env" ;;
+        --check) MODE="check" ;;
+        --help|-h) usage; exit 0 ;;
+        -*) echo "error: unknown option '$1'" >&2; usage >&2; exit 2 ;;
+        *)
+            if [ "$PREFIX_GIVEN" = 1 ]; then
+                echo "error: one prefix at most" >&2
+                exit 2
+            fi
+            PREFIX="$1"
+            PREFIX_GIVEN=1
+            ;;
+    esac
+    shift
+done
+
+if [ "$MODE" = "env" ]; then
     env_text
     exit 0
-fi
-
-if [ -n "${1:-}" ] && [ "${1:-}" != "--env" ]; then
-    PREFIX="$1"
 fi
 
 installed_version() {
@@ -87,16 +147,80 @@ write_env_file() {
     fi
 }
 
-if [ "$(installed_version || true)" = "$RUST_VERSION" ] && [ -x "$PREFIX/bin/cargo" ]; then
-    write_env_file
-    echo "toolchain $RUST_VERSION already installed at $PREFIX"
-    "$PREFIX/bin/rustc" --version
-    "$PREFIX/bin/cargo" --version
+# A prefix inside the checkout is 560 MB and must never appear in `git status`.
+# `.gitignore` carries `.toolchain/`; this is the belt for a prefix elsewhere in
+# the tree and the braces for a clone whose `.gitignore` predates that line.
+ensure_ignored() {
+    case "$PREFIX" in
+        "$REPO_ROOT"/*) ;;
+        *) return 0 ;;
+    esac
+
+    git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+    git -C "$REPO_ROOT" check-ignore -q "$PREFIX" && return 0
+
+    local relative="${PREFIX#"$REPO_ROOT"/}"
+    mkdir -p "$REPO_ROOT/.git/info"
+    printf '/%s/\n' "$relative" >>"$REPO_ROOT/.git/info/exclude"
+    echo "note: added /$relative/ to .git/info/exclude so it stays out of git status"
+}
+
+# `rustc hello.rs` is the only way to know that a distribution can link here:
+# wheels differ in what they carry (`1.100.0.post3` has the self-contained lld,
+# earlier ones did not), and a toolchain that compiles but cannot link fails at
+# the first `cargo test` with a message about `ld`.
+smoke_test() {
+    local probe="$WORK/smoke.rs" log="$WORK/smoke.log" flags
+    local -a extra=()
+
+    flags="$(linker_flags)"
+    if [ -n "$flags" ]; then
+        read -r -a extra <<<"$flags"
+    fi
+
+    printf 'fn main() {}\n' >"$probe"
+
+    if "$PREFIX/bin/rustc" --edition 2021 "$probe" -o "$WORK/smoke" "${extra[@]}" \
+        >"$log" 2>&1; then
+        return 0
+    fi
+
+    echo "warning: rustc $RUST_VERSION cannot link; cargo builds will fail:" >&2
+    sed 's/^/    /' "$log" | head -6 >&2
+    echo "    try a different system linker with -C link-arg=-fuse-ld=<bfd|gold|mold>" >&2
+}
+
+if [ "$MODE" = "check" ]; then
+    actual="$(installed_version || true)"
+
+    if [ -z "$actual" ]; then
+        echo "not installed: no rustc at $PREFIX/bin/rustc" >&2
+        echo "install it with: ${BASH_SOURCE[0]}" >&2
+        exit 1
+    fi
+
+    if [ "$actual" != "$RUST_VERSION" ]; then
+        echo "wrong version at $PREFIX: $actual, the pin is $RUST_VERSION" >&2
+        echo "install the pin with: ${BASH_SOURCE[0]}" >&2
+        exit 1
+    fi
+
+    echo "ok: rustc $actual at $PREFIX (the pin)"
     exit 0
 fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+
+if [ "$(installed_version || true)" = "$RUST_VERSION" ] && [ -x "$PREFIX/bin/cargo" ]; then
+    write_env_file
+    ensure_ignored
+    echo "toolchain $RUST_VERSION already installed at $PREFIX"
+    "$PREFIX/bin/rustc" --version
+    "$PREFIX/bin/cargo" --version
+    smoke_test
+    exit 0
+fi
 
 # PyPI first: `rustc-bin==<pin>.*` (the wildcard admits the `.postN` repackagings
 # of the same compiler, and nothing above it -- `1.100.1` is a different rustc).
@@ -128,15 +252,9 @@ install_from_pypi() {
         return 1
     fi
 
-    mkdir -p "$PREFIX"
-    cp -r "$work/pypi/rust/." "$PREFIX/"
+    replace_prefix "$work/pypi/rust"
     echo "installed ${RUST_VERSION} from PyPI (rustc-bin): rustc, cargo, rustdoc"
     echo "note: that wheel ships no rustfmt and no clippy; run them where rustup can reach a dist server, or in CI"
-    echo "note: it also ships no self-contained linker, and this target asks for lld."
-    echo "      build with the system linker:"
-    echo "        export RUSTFLAGS=\"-C link-self-contained=no -C link-arg=-fuse-ld=bfd\""
-    echo "      doctests are compiled by rustdoc, which does not get RUSTFLAGS:"
-    echo "        export RUSTDOCFLAGS=\"\$RUSTFLAGS\""
     return 0
 }
 
@@ -162,6 +280,21 @@ fetch_component() {
     ( cd "$WORK/$name/package" && ./install.sh --prefix="$PREFIX" --disable-ldconfig >/dev/null )
 }
 
+# A prefix that is replaced rather than merged into: an older toolchain under the
+# same path leaves files this one does not ship -- a stale `rust-lld` is exactly
+# the kind of leftover that makes the next install look better than it is.
+replace_prefix() {
+    local source="$1"
+
+    if [ -d "$PREFIX" ] && [ -n "$(ls -A "$PREFIX" 2>/dev/null)" ]; then
+        echo "replacing the existing prefix at $PREFIX"
+        rm -rf "$PREFIX"
+    fi
+
+    mkdir -p "$PREFIX"
+    cp -r "$source/." "$PREFIX/"
+}
+
 mkdir -p "$PREFIX" "$CARGO_HOME_DIR"
 
 if install_from_pypi "$WORK"; then
@@ -181,6 +314,7 @@ else
 fi
 
 write_env_file
+ensure_ignored
 
 echo
 echo "installed at $PREFIX (from $ROUTE):"
@@ -193,6 +327,8 @@ if [ "$actual" != "$RUST_VERSION" ]; then
     exit 1
 fi
 
+smoke_test
+
 echo
 if [ "$PREFIX" = "$DEFAULT_PREFIX" ]; then
     echo "select it with:  source \"$REPO_ROOT/.toolchain/env.sh\""
@@ -200,4 +336,5 @@ else
     echo "select it with:"
     env_text | sed 's/^/  /'
 fi
-echo "(CARGO_HOME is $CARGO_HOME_DIR so the registry cache lives in the checkout too)"
+echo "(CARGO_HOME is $CARGO_HOME_DIR so the registry cache lives next to the toolchain)"
+echo "check it another time with:  ${BASH_SOURCE[0]} --check"
