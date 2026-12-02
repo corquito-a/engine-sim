@@ -69,7 +69,6 @@ The dynamometer's torque is the constraint's reaction, so it is negative while t
 engine drives it: `--dyno 3000` reports the engine's output as -torque.
 ";
 
-
 /// What the command line asked for.
 pub struct Options {
     pub script: String,
@@ -192,7 +191,10 @@ impl Options {
                     }
 
                     if !options.script.is_empty() {
-                        return Err(format!("two scripts given: `{}` and `{}`", options.script, other));
+                        return Err(format!(
+                            "two scripts given: `{}` and `{}`",
+                            options.script, other
+                        ));
                     }
 
                     options.script = other.to_string();
@@ -213,11 +215,17 @@ impl Options {
         }
 
         if !(0.0..=1.0).contains(&options.throttle) {
-            return Err(format!("--throttle is a position from 0 to 1, not {}", options.throttle));
+            return Err(format!(
+                "--throttle is a position from 0 to 1, not {}",
+                options.throttle
+            ));
         }
 
         if !(0.0..=1.0).contains(&options.clutch) {
-            return Err(format!("--clutch is a pressure from 0 to 1, not {}", options.clutch));
+            return Err(format!(
+                "--clutch is a pressure from 0 to 1, not {}",
+                options.clutch
+            ));
         }
 
         if options.shift_seconds < 0.0 {
@@ -332,7 +340,8 @@ pub fn search_paths(options: &Options) -> Vec<&str> {
 
 /// Resolve the script and run it: the front end half of `loadScript`.
 pub fn load(options: &Options, search: &[&str]) -> Result<Program, String> {
-    let mut program = resolve::program(&options.script, search).map_err(|error| format!("{}", error))?;
+    let mut program =
+        resolve::program(&options.script, search).map_err(|error| format!("{}", error))?;
 
     program
         .execute()
@@ -601,7 +610,9 @@ final {:.1} Nm ({:.1} kW)\n",
             run.rows.last().map(|row| -row.power).unwrap_or(0.0) / units::KW,
         ));
     } else {
-        text.push_str("dyno      not engaged (--dyno <rpm> holds the engine and fills torque/power)\n");
+        text.push_str(
+            "dyno      not engaged (--dyno <rpm> holds the engine and fills torque/power)\n",
+        );
     }
 
     text.push_str(&format!(

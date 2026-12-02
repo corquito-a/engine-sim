@@ -123,8 +123,8 @@ impl AlsaSink {
     /// the call that failed and what ALSA said, because the first person to run
     /// this will be reading the message with no way to attach a debugger to it.
     pub fn open(device: &str) -> Result<Self, String> {
-        let name = CString::new(device)
-            .map_err(|_| format!("`{}` is not a device name", device))?;
+        let name =
+            CString::new(device).map_err(|_| format!("`{}` is not a device name", device))?;
 
         let mut pcm: *mut snd_pcm_t = std::ptr::null_mut();
 
@@ -155,7 +155,10 @@ impl AlsaSink {
             let code = snd_pcm_hw_params_malloc(&mut params);
 
             if code < 0 {
-                return Err(format!("could not allocate hardware parameters: {}", error_text(code)));
+                return Err(format!(
+                    "could not allocate hardware parameters: {}",
+                    error_text(code)
+                ));
             }
 
             let settings = [
@@ -210,7 +213,10 @@ impl AlsaSink {
             snd_pcm_hw_params_free(params);
 
             if code < 0 {
-                return Err(format!("could not install hardware parameters: {}", error_text(code)));
+                return Err(format!(
+                    "could not install hardware parameters: {}",
+                    error_text(code)
+                ));
             }
         }
 

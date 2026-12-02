@@ -1,0 +1,221 @@
+//! The player's own contract: the same bytes as the CLI, a report when it was
+//! asked for one, and refusals that say what to do.
+//!
+//! The `PLAY` gate (`rust/tools/parity/run_play_parity.sh`) makes the same
+//! comparison in CI's gates job -- three scripts, two seconds each, three ways.
+//! This is the same claim in `cargo test`, which is the half that also runs on
+//! **Windows**, where the gate does not run at all: the sinks are portable and
+//! the gate job is Linux-only, so without these the device-free path would be
+//! unproven on the platform the original application is from.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// Test runs stand in the repository root, which is where the default import
+/// search paths (`../../es/`, `../es/`, `es/`) and `assets/main.mr` make sense.
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .expect("the repository root")
+}
+
+/// The sibling front end, found beside the test binary.
+///
+/// `CARGO_BIN_EXE_*` is only set for binaries of *this* package, and the CLI
+/// belongs to another one, so the path is derived instead. A `-p engine-sim-play`
+/// run does not build the CLI, and there is nothing to compare against then;
+/// `cargo test --all-targets` from the workspace root -- what CI runs -- builds
+/// every binary and this finds it.
+fn cli_binary() -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        "engine-sim-cli.exe"
+    } else {
+        "engine-sim-cli"
+    };
+
+    let path = std::env::current_exe().ok()?.parent()?.parent()?.join(name);
+
+    if path.is_file() {
+        Some(path)
+    } else {
+        eprintln!(
+            "skipping: {} is not built; run `cargo test --all-targets` from `rust/`",
+            path.display()
+        );
+        None
+    }
+}
+
+fn run(binary: &Path, arguments: &[&str]) -> Output {
+    Command::new(binary)
+        .args(arguments)
+        .current_dir(repo_root())
+        .output()
+        .expect("the binary runs")
+}
+
+fn play(arguments: &[&str]) -> Output {
+    run(Path::new(env!("CARGO_BIN_EXE_engine-sim-play")), arguments)
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// A scratch path under the system temporary directory, unique per test.
+fn scratch(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("engine-sim-play-{}-{}", std::process::id(), name))
+}
+
+const SCRIPT: &str = "assets/main.mr";
+const SECONDS: &str = "0.2";
+
+/// The whole point of the crate: a different front end, the same sample stream.
+#[test]
+fn the_null_device_writes_the_cli_s_bytes() {
+    let Some(cli) = cli_binary() else {
+        return;
+    };
+
+    let reference = scratch("null-cli.wav");
+    let rendered = scratch("null-play.wav");
+
+    let reference_run = run(
+        &cli,
+        &[
+            SCRIPT,
+            "--quiet",
+            "--seconds",
+            SECONDS,
+            "--wav",
+            reference.to_str().unwrap(),
+        ],
+    );
+    let rendered_run = play(&[
+        "--null-device",
+        SCRIPT,
+        "--quiet",
+        "--seconds",
+        SECONDS,
+        "--wav",
+        rendered.to_str().unwrap(),
+    ]);
+
+    assert!(reference_run.status.success(), "{}", stderr(&reference_run));
+    assert!(rendered_run.status.success(), "{}", stderr(&rendered_run));
+
+    let expected = std::fs::read(&reference).expect("the CLI's wave file");
+    let actual = std::fs::read(&rendered).expect("the player's wave file");
+
+    assert_eq!(
+        expected.len(),
+        actual.len(),
+        "{} bytes from the CLI against {} from the player",
+        expected.len(),
+        actual.len()
+    );
+    assert!(
+        expected == actual,
+        "the two front ends wrote different bytes"
+    );
+
+    let _ = std::fs::remove_file(&reference);
+    let _ = std::fs::remove_file(&rendered);
+}
+
+/// `--pacing` decides *when* a block is handed on, never what is in it -- and a
+/// block that arrives late is counted rather than lost, which is why a paced run
+/// still has to match to the byte.
+#[test]
+fn pacing_changes_the_clock_not_the_samples() {
+    let Some(cli) = cli_binary() else {
+        return;
+    };
+
+    let reference = scratch("paced-cli.wav");
+    let rendered = scratch("paced-play.wav");
+
+    let reference_run = run(
+        &cli,
+        &[
+            SCRIPT,
+            "--quiet",
+            "--seconds",
+            SECONDS,
+            "--wav",
+            reference.to_str().unwrap(),
+        ],
+    );
+    let rendered_run = play(&[
+        "--pacing",
+        SCRIPT,
+        "--quiet",
+        "--seconds",
+        SECONDS,
+        "--wav",
+        rendered.to_str().unwrap(),
+    ]);
+
+    assert!(reference_run.status.success(), "{}", stderr(&reference_run));
+    assert!(rendered_run.status.success(), "{}", stderr(&rendered_run));
+
+    let expected = std::fs::read(&reference).expect("the CLI's wave file");
+    let actual = std::fs::read(&rendered).expect("the paced wave file");
+
+    assert!(expected == actual, "pacing changed the samples");
+
+    // Reported, never asserted: the numbers describe the machine. The line's
+    // existence is the contract.
+    let report = stderr(&rendered_run);
+    let line = report
+        .lines()
+        .find(|line| line.starts_with("pacing,"))
+        .expect("--pacing prints its report");
+
+    assert!(
+        line.split(',').count() == 8,
+        "the report is frames, wall, engine seconds, rate, late blocks, blocks and \
+         latency: {}",
+        line
+    );
+
+    let _ = std::fs::remove_file(&reference);
+    let _ = std::fs::remove_file(&rendered);
+}
+
+/// A build without the sound card has to say so rather than pick a default that
+/// silently throws the audio away.
+#[test]
+fn no_sink_is_refused_with_a_list_of_them() {
+    let output = play(&[SCRIPT, "--seconds", SECONDS]);
+
+    assert!(!output.status.success(), "a run with no sink does not pass");
+    assert!(
+        stderr(&output).contains("--null-device"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(stderr(&output).contains("--pacing"), "{}", stderr(&output));
+}
+
+/// `--keys` needs a terminal; without one it must fail with something a person
+/// can act on, not a bare ioctl error.
+#[test]
+fn keys_without_a_terminal_says_so() {
+    let output = Command::new(env!("CARGO_BIN_EXE_engine-sim-play"))
+        .args(["--null-device", "--keys", SCRIPT, "--seconds", SECONDS])
+        .current_dir(repo_root())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("the binary runs");
+
+    // A CI runner has no terminal either, which is the case being pinned; on a
+    // developer's machine with one, the run would succeed and there is nothing
+    // to assert, so only the failing case is checked.
+    if output.status.success() {
+        return;
+    }
+
+    assert!(stderr(&output).contains("terminal"), "{}", stderr(&output));
+}
