@@ -157,6 +157,17 @@ jobs:
           set -o pipefail
           bash tools/parity/run_script_parity.sh 2>&1 | tee script-parity.log
 
+      # `f32` `powf` is the one function in the port that is not musl's, and the
+      # reason is a measurement rather than a preference: musl's `powf` differed
+      # from the `powf` the original C++ was built with on 23 of the 256 inputs
+      # of the sRGB conversion (`crates/engine-sim-app/tests/powf_gap.rs`). The
+      # gate is cheap -- 3.9 M arguments, seconds on each side -- and this is the
+      # only place with a compiler, so it runs here rather than by hand.
+      - name: powf parity gate
+        run: |
+          set -o pipefail
+          bash tools/parity/run_powf_parity.sh 2>&1 | tee powf-parity.log
+
       - name: DSP, core and drivetrain traces
         env:
           WORK: ${{ runner.temp }}/parity
@@ -190,7 +201,7 @@ jobs:
           {
             echo "### \`parity gates (ubuntu)\` failed"
             echo ""
-            for log in plan script-parity audio-parity performance dsp-parity core-parity; do
+            for log in plan script-parity powf-parity audio-parity performance dsp-parity core-parity; do
               if [ -f "rust/$log.log" ]; then
                 echo "<details><summary>$log.log</summary>"
                 echo ""

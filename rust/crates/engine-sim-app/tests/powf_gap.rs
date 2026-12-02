@@ -5,10 +5,12 @@
 //! (`::pow((u + 0.055f) / 1.055f, 2.4f)` in delta-studio's `yds_color.cpp`). The
 //! original is a C++ build, so that call is the platform's `powf`: glibc's on
 //! Linux, MSVC's on Windows. This workspace does not use the platform's: it
-//! routes f32 `powf` through `engine-sim-maths`, which is `libm`, the Rust port
-//! of musl's implementation, chosen so the engine is deterministic everywhere.
+//! routes f32 `powf` through `engine-sim-maths`, chosen so the engine is
+//! deterministic everywhere.
 //!
-//! The two do not always agree, and this test pins where.
+//! It used to route through `libm`, the Rust port of musl's `powf`, and the two
+//! did not agree. This test is the measurement that found it, and it is still
+//! here: the number it pins is now zero.
 //!
 //! ## Why the shell does not care
 //!
@@ -21,22 +23,28 @@
 //!
 //! It is the only measurement in the repository that says how far this
 //! workspace's f32 `powf` is from the compiler the original was built with, and
-//! it is deterministic: `libm` is vendored at 0.2.11 and its results do not
-//! depend on the host. If the crate is ever upgraded, or if someone replaces the
-//! table with the formula, this test is what notices.
+//! it is deterministic: the port has no host-dependent path. If `powf` is ever
+//! changed, or if someone replaces the table with the formula, this test is what
+//! notices.
 //!
 //! ## The number
 //!
-//! **23 of the 256 inputs differ, every one of them by exactly one ulp.** Not a
-//! curiosity at one unlucky value: nine percent of the curve, at byte
-//! resolution. The first is `k = 17` (`17 / 255`), where the original returns
-//! `0x3bb7ad6f` and this workspace's `powf` returns `0x3bb7ad6e`.
+//! **Zero of the 256 inputs differ.** With `libm` 0.2.11 it was 23, every one by
+//! exactly one ulp -- nine percent of the curve at byte resolution, the first at
+//! `k = 17` (`17 / 255`), where the original returns `0x3bb7ad6f` and musl's
+//! `powf` returns `0x3bb7ad6e`.
 //!
-//! That is a property of `libm` 0.2.11 against glibc 2.36 over the shell's
-//! domain, and it is deterministic. It says nothing about the rest of `powf`'s
-//! domain, which nothing measures yet: the maths gate sweeps `powf` over sampled
-//! arguments and does not sample these. Widening it (`oracle_maths.sh`,
-//! `maths_bits`) is the fix, and this test is the argument for it.
+//! `f32` `powf` is now the pure-Rust port of ARM optimized-routines `powf`
+//! (`engine-sim-maths/src/powf.rs`), which is the algorithm glibc's `powf` is
+//! built on, so the two agree on the whole domain and not just this curve. The
+//! evidence for "the whole domain" is
+//! `rust/tools/parity/run_powf_parity.sh`: the vendored C and the port, a
+//! million arguments, bit for bit. It runs in CI.
+//!
+//! This test stays because it is the only measurement that compares the port
+//! against *the compiler the original was built with* rather than against
+//! another copy of the same source, and because the shell's table is only
+//! redundant while the two agree.
 
 use engine_sim_app::settings::srgbi_to_linear;
 use engine_sim_maths::Maths;
@@ -82,11 +90,11 @@ fn the_gap_between_libm_and_the_original_is_what_the_table_says() {
 
     println!("mismatches: {mismatches} of 256, worst {worst} ulp, first {first:08x?}");
 
-    // Pinned so that a `libm` upgrade, or a change that puts the formula back,
+    // Pinned so that a change to `powf`, or a change that puts the formula back,
     // has to come here and look at the numbers.
     assert_eq!(
         (mismatches, worst),
-        (23, 1),
+        (0, 0),
         "the f32 powf gap moved: {mismatches} of 256 inputs differ, worst {worst} ulp, \
          first at k = {first:?}"
     );
