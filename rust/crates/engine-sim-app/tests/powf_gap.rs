@@ -25,10 +25,18 @@
 //! depend on the host. If the crate is ever upgraded, or if someone replaces the
 //! table with the formula, this test is what notices.
 //!
-//! The count is a property of `libm` 0.2.11 against glibc 2.36, over the 256
-//! inputs the shell uses. It says nothing about the rest of the curve, which
-//! nothing measures yet: widening the maths gate (`oracle_maths.sh`,
-//! `maths_bits`) to sweep `powf` is the fix, and this test is the reason to.
+//! ## The number
+//!
+//! **23 of the 256 inputs differ, every one of them by exactly one ulp.** Not a
+//! curiosity at one unlucky value: nine percent of the curve, at byte
+//! resolution. The first is `k = 17` (`17 / 255`), where the original returns
+//! `0x3bb7ad6f` and this workspace's `powf` returns `0x3bb7ad6e`.
+//!
+//! That is a property of `libm` 0.2.11 against glibc 2.36 over the shell's
+//! domain, and it is deterministic. It says nothing about the rest of `powf`'s
+//! domain, which nothing measures yet: the maths gate sweeps `powf` over sampled
+//! arguments and does not sample these. Widening it (`oracle_maths.sh`,
+//! `maths_bits`) is the fix, and this test is the argument for it.
 
 use engine_sim_app::settings::srgbi_to_linear;
 use engine_sim_maths::Maths;
@@ -78,7 +86,7 @@ fn the_gap_between_libm_and_the_original_is_what_the_table_says() {
     // has to come here and look at the numbers.
     assert_eq!(
         (mismatches, worst),
-        (2, 1),
+        (23, 1),
         "the f32 powf gap moved: {mismatches} of 256 inputs differ, worst {worst} ulp, \
          first at k = {first:?}"
     );

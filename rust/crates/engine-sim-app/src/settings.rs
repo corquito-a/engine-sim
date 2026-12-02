@@ -27,8 +27,9 @@
 //! `f32` `powf` is not bit-identical to the glibc `powf` the C++ calls. The
 //! first CI run of the formula found the difference at the input this shell
 //! happens to use for pink's red channel: `libm` returns `0x3f6571ea` where
-//! glibc returns `0x3f6571e9`, one ulp. That is a finding about
-//! `engine-sim-maths`, not about sRGB -- see the note in
+//! glibc returns `0x3f6571e9`, one ulp -- and `tests/powf_gap.rs` shows it is not
+//! one unlucky value: **23 of the 256 inputs differ, each by one ulp**. That is a
+//! finding about `engine-sim-maths`, not about sRGB -- see the note in
 //! `docs/implementation-plan.md` -- and it is why the ports of the *audio* path,
 //! which are all `f64`, are unaffected but the shell must not call `powf`.
 //!
