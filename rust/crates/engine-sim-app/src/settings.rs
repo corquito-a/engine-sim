@@ -166,6 +166,44 @@ impl Configuration {
             green: srgbi_to_linear(settings.color_green as u32, 1.0),
         }
     }
+
+    /// `configure()`'s derived state as the lines `--app-state` prints, in the
+    /// order `configure()` assigns the fields.
+    ///
+    /// The format is `script_reference --app-state`'s, which is what the APPSTATE
+    /// gate diffs against: `name<TAB>value`, one line per field, colours as four
+    /// `f32` bit patterns. Three programs print this -- the C++ oracle, this
+    /// crate's examples and `engine-sim-cli --app-state` -- and only the oracle
+    /// has its own copy of it, on purpose.
+    pub fn app_state_lines(&self) -> Vec<String> {
+        let mut lines = Vec::with_capacity(17);
+
+        lines.push(format!("start_fullscreen\t{}", self.start_fullscreen as i32));
+        lines.push(format!("power_units\t{}", self.power_units));
+        lines.push(format!("torque_units\t{}", self.torque_units));
+        lines.push(format!("speed_units\t{}", self.speed_units));
+        lines.push(format!("pressure_units\t{}", self.pressure_units));
+        lines.push(format!("boost_units\t{}", self.boost_units));
+
+        for (name, color) in [
+            ("background", self.background),
+            ("foreground", self.foreground),
+            ("shadow", self.shadow),
+            ("highlight1", self.highlight1),
+            ("highlight2", self.highlight2),
+            ("pink", self.pink),
+            ("red", self.red),
+            ("orange", self.orange),
+            ("yellow", self.yellow),
+            ("blue", self.blue),
+            ("green", self.green),
+        ] {
+            let [r, g, b, a] = color.bits();
+            lines.push(format!("color_{}\t{:08x} {:08x} {:08x} {:08x}", name, r, g, b, a));
+        }
+
+        lines
+    }
 }
 
 #[cfg(test)]
@@ -337,5 +375,26 @@ mod tests {
         assert_eq!(configuration.yellow, srgbi_to_linear(0x090909, 1.0));
         assert_eq!(configuration.blue, srgbi_to_linear(0x0A0A0A, 1.0));
         assert_eq!(configuration.green, srgbi_to_linear(0x0B0B0B, 1.0));
+    }
+
+    /// The `--app-state` lines for the default settings: seventeen of them, in
+    /// `configure()`'s order, with the pinned reference bits rather than a
+    /// re-derivation of them.
+    #[test]
+    fn the_app_state_lines_are_the_reference_lines() {
+        let configuration = Configuration::from_settings(&ApplicationSettings::default());
+        let lines = configuration.app_state_lines();
+
+        assert_eq!(lines.len(), 17, "6 settings lines and 11 colours");
+
+        assert_eq!(lines[0], "start_fullscreen\t0");
+        assert_eq!(lines[1], "power_units\thp");
+        assert_eq!(lines[5], "boost_units\tpsi");
+        assert_eq!(
+            lines[6],
+            "color_background\t3b8fe616 3ba9c9b7 3bc63549 3f800000"
+        );
+        assert_eq!(lines[11], "color_pink\t3f6571e9 3e979f71 3f03d1a7 3f800000");
+        assert_eq!(lines[16], "color_green\t3f02460e 3f2fca9e 3e10a754 3f800000");
     }
 }

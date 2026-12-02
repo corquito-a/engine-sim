@@ -70,6 +70,15 @@
 #          the data nodes generate and the application settings the script
 #          writes, byte for byte. This is the gate that reaches M4.
 #
+#   APPSTATE `--app-state` on the same scripts: one layer above the settings,
+#          what `EngineSimApplication::configure()` derives from them -- the five
+#          unit strings and the eleven colours as `srgbiToLinear` converts them.
+#          The reference converts with a transcription of delta-studio's
+#          `ysColor` (`yds_color_transcript.h`); the port calls `engine-sim-app`'s
+#          `Configuration::from_settings`, which is the code the application will
+#          run. "The script wrote the settings" and "the application would look
+#          like this" are two claims, and this is the gate for the second.
+#
 #   WAVE   every `.wav` in `es/sound-library/`: the port's RIFF decoder against
 #          `ysWindowsAudioWaveFile`'s parse -- channels, rate, bits, frame count,
 #          and an FNV-1a hash over every decoded sample. This is what the audio in
@@ -467,6 +476,7 @@ python3 "$HERE/run_graph.py" --values || exit 1
 # actions build (`add_cylinder`, `set_cylinder_head`, `add_rod_journal`).
 echo "== gate OBJECTS and SETTINGS: the objects and settings a script makes =="
 objects_failures=0
+appstate_failures=0
 objects_scripts=0
 while IFS= read -r script; do
     "$IR_DUMP" "$script" > "$WORK/objects.ir" 2>/dev/null || continue
@@ -494,13 +504,33 @@ while IFS= read -r script; do
         diff "$WORK/settings.ref" "$WORK/settings.port" | head -10
         objects_failures=$((objects_failures + 1))
     fi
+
+    # One layer up: what `configure()` derives from the settings. The reference
+    # runs the same script through the same pipeline and converts the colours
+    # with the transcription upstream's `ysColor` was checked against.
+    "$WORK/script_reference" --app-state "$script" "$WORK/objects.ir" > "$WORK/appstate.ref" 2>/dev/null \
+        || { echo "FAIL: the reference could not run $script (app state)"; exit 1; }
+
+    if ! "$GRAPH_DUMP" --app-state "$script" > "$WORK/appstate.port" 2>"$WORK/appstate.err"; then
+        echo "FAIL: the port could not derive the application state of $script"
+        head -5 "$WORK/appstate.err"
+        exit 1
+    fi
+
+    if ! diff -q "$WORK/appstate.ref" "$WORK/appstate.port" > /dev/null; then
+        echo "FAIL: $script derives a different application state"
+        diff "$WORK/appstate.ref" "$WORK/appstate.port" | head -10
+        appstate_failures=$((appstate_failures + 1))
+    fi
 done < <(find assets -name '*.mr' | sort)
 
-if [ "$objects_failures" -ne 0 ]; then
-    echo "FAIL: $objects_failures of $objects_scripts scripts differ"
+if [ "$objects_failures" -ne 0 ] || [ "$appstate_failures" -ne 0 ]; then
+    echo "FAIL: $objects_failures of $objects_scripts scripts differ in objects or settings"
+    echo "FAIL: $appstate_failures of $objects_scripts scripts derive a different application state"
     exit 1
 fi
 echo "-- $objects_scripts scripts, every generated object and every settings line identical"
+echo "-- $objects_scripts scripts, every derived application state identical (APPSTATE)"
 
 # And above those: the engine header. `assets/main.mr` is the only script that
 # builds one, and the header is what `buildEngine` decided -- the name, the

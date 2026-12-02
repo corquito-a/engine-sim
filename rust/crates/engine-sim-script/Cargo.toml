@@ -16,3 +16,11 @@ path = "src/lib.rs"
 # `GasSystem` (`k_28inH2O` and `k_carb`).
 [dependencies]
 engine-sim-core = { path = "../engine-sim-core" }
+
+# `graph_dump --app-state` prints what the application shell derives from a
+# script's settings, which is `engine-sim-app`'s job. The cycle is through a dev
+# dependency -- the app crate depends on this one for `ApplicationSettings` --
+# which Cargo allows and which keeps the derivation's one definition where it
+# belongs instead of copying it into an example.
+[dev-dependencies]
+engine-sim-app = { path = "../engine-sim-app" }

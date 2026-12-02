@@ -10,5 +10,6 @@ name = "engine-sim-cli"
 path = "src/main.rs"
 
 [dependencies]
+engine-sim-app = { path = "../engine-sim-app" }
 engine-sim-core = { path = "../engine-sim-core" }
 engine-sim-script = { path = "../engine-sim-script" }

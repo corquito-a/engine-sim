@@ -1,19 +1,9 @@
 // The application shell's `configure()` as the original computes it.
 //
 // `EngineSimApplication::configure()` calls `ysColor::srgbiToLinear` eleven
-// times and copies five unit strings. `ysColor` lives in delta-studio, the git
-// submodule at `dependencies/submodules/delta-studio`, and is **not vendored in
-// this tree**: `include/yds_color.h`, `src/yds_color.cpp`. The two functions the
-// conversion is built from are therefore transcribed here exactly as upstream
-// writes them -- `float` arithmetic, `float` constants, `::pow` on floats, which
-// resolves to `powf` -- so that the port in
-// `rust/crates/engine-sim-app/src/settings.rs` can be diffed against the real
-// thing rather than against the sRGB specification.
-//
-// Transcribed from delta-studio `src/yds_color.cpp`:
-//   float  ysColor::inverseGammaSrgb(float u)
-//   ysVector ysColor::srgbToLinear(float r, float g, float b, float a)
-//   ysVector ysColor::srgbiToLinear(unsigned int rgb, float a = 1.0f)
+// times and copies five unit strings. The conversion is transcribed in
+// `yds_color_transcript.h`, which this file shares with `script_reference.cpp`
+// (`--app-state`) so that there is one copy of upstream's arithmetic, not two.
 //
 // Build and run:
 //   g++ -O2 -std=c++17 -ffp-contract=off -o shell_reference shell_reference.cpp
@@ -27,33 +17,16 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
-struct Vec4 { float x, y, z, w; };
+#include "yds_color_transcript.h"
 
-static float inverseGammaSrgb(float u) {
-    static constexpr float MinSrgbPower = 0.04045f;
-
-    if (u < MinSrgbPower) {
-        return u / 12.92f;
-    } else {
-        return ::pow((u + 0.055f) / 1.055f, 2.4f);
-    }
-}
-
-static Vec4 srgbToLinear(float r, float g, float b, float a) {
-    return Vec4{ inverseGammaSrgb(r), inverseGammaSrgb(g), inverseGammaSrgb(b), a };
-}
-
-static Vec4 srgbiToLinear(unsigned int rgb, float a = 1.0f) {
-    const int b = rgb & 0xFF;
-    const int g = (rgb >>= 8) & 0xFF;
-    const int r = (rgb >>= 8) & 0xFF;
-    return srgbToLinear(r / 255.0f, g / 255.0f, b / 255.0f, a);
-}
-
-static uint32_t bits(float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; }
+using yds_color::bits;
+using yds_color::srgbiToLinear;
+using yds_color::srgbToLinear;
+using yds_color::Vec4;
 
 struct Settings {
     bool startFullscreen;
