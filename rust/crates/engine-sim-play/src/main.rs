@@ -142,14 +142,15 @@ fn make_sink(device: Device, dropped: &Arc<AtomicUsize>) -> Result<Box<dyn Audio
         Device::Paced => Ok(Box::new(PacedSink::new(Arc::clone(dropped)))),
         #[cfg(feature = "alsa")]
         Device::Alsa => {
-            let name = std::env::var("ENGINE_SIM_ALSA_DEVICE")
-                .unwrap_or_else(|_| "default".to_string());
+            let name =
+                std::env::var("ENGINE_SIM_ALSA_DEVICE").unwrap_or_else(|_| "default".to_string());
 
             Ok(Box::new(alsa::AlsaSink::open(&name)?))
         }
         #[cfg(not(feature = "alsa"))]
-        Device::Alsa => Err("this build has no sound card support: rebuild with --features alsa"
-            .to_string()),
+        Device::Alsa => {
+            Err("this build has no sound card support: rebuild with --features alsa".to_string())
+        }
     }
 }
 
@@ -229,7 +230,11 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
 /// and the gate checks exactly that.
 fn report(run: &engine_sim_cli::Run, dropped: &Arc<AtomicUsize>, latency: usize) {
     let wall = run.wall_seconds;
-    let rate = if wall > 0.0 { run.engine_time / wall } else { 0.0 };
+    let rate = if wall > 0.0 {
+        run.engine_time / wall
+    } else {
+        0.0
+    };
     let late = dropped.load(Ordering::Relaxed);
 
     eprintln!(

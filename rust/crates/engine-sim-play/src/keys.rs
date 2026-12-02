@@ -69,9 +69,7 @@ impl RawMode {
     /// `stty -g` first, so the restore is the exact settings rather than a guess
     /// at the defaults.
     fn enable() -> Result<Self, String> {
-        let saved = stty(&["-g"])?
-            .trim()
-            .to_string();
+        let saved = stty(&["-g"])?.trim().to_string();
 
         if saved.is_empty() {
             return Err("`stty -g` reported nothing; is stdin a terminal?".to_string());
@@ -128,7 +126,13 @@ impl Keyboard {
     /// Take the terminal and start reading. `options` seeds the latched state, so
     /// `--keys` on top of `--throttle 0.3` starts at 0.3 and a key moves it.
     pub fn start(options: &Options) -> Result<Self, String> {
-        let raw = RawMode::enable()?;
+        let raw = RawMode::enable().map_err(|error| {
+            format!(
+                "{} -- --keys needs an interactive terminal; without one, set the \
+                 same things with --throttle, --starter, --gear and --shift",
+                error
+            )
+        })?;
         let presses = Arc::new(Mutex::new(VecDeque::new()));
 
         let queue = Arc::clone(&presses);
