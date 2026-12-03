@@ -295,7 +295,8 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
         }
 
         let held = window.keys();
-        let ignored = engine_sim_shell::controls::apply(&mut controls, &held, &mut simulator, frame_time);
+        let ignored =
+            engine_sim_shell::controls::apply(&mut controls, &held, &mut simulator, frame_time);
         for item in ignored {
             if item.action == engine_sim_app::input::Action::Quit {
                 return finish(audio, &simulator);
@@ -345,7 +346,10 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
 }
 
 #[cfg(windows)]
-fn finish(mut audio: engine_sim_shell::waveout::WaveOutSink, simulator: &Simulator) -> Result<(), String> {
+fn finish(
+    mut audio: engine_sim_shell::waveout::WaveOutSink,
+    simulator: &Simulator,
+) -> Result<(), String> {
     audio.close();
     print(&format!(
         "rendered {:.2} s of engine time\n",

@@ -218,7 +218,10 @@ impl Framebuffer {
                         let pixel = &self.pixels[at..at + 3];
                         // Perceived luminance, integer arithmetic: no reason for
                         // the text view of a frame to involve a float.
-                        let luma = (299 * pixel[0] as u32 + 587 * pixel[1] as u32 + 113 * pixel[2] as u32) / 1000;
+                        let luma = (299 * pixel[0] as u32
+                            + 587 * pixel[1] as u32
+                            + 113 * pixel[2] as u32)
+                            / 1000;
                         if luma > 48 {
                             lit += 1;
                         }
@@ -288,7 +291,10 @@ mod tests {
         frame.clear(Rgba8::rgb(14, 16, 18));
         let empty = frame.to_ascii(32);
         assert_eq!(empty.lines().count(), 8, "32 columns of 2x4 cells is 8 rows");
-        assert!(empty.chars().filter(|c| *c != '\n').all(|c| c == ' '), "a blank frame is blank text");
+        assert!(
+            empty.chars().filter(|c| *c != '\n').all(|c| c == ' '),
+            "a blank frame is blank text"
+        );
 
         frame.fill_rect(0, 0, 64, 16, Rgba8::WHITE);
         let half = frame.to_ascii(32);
