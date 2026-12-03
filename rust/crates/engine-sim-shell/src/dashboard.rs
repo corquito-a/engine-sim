@@ -66,6 +66,10 @@ impl Readout {
     }
 }
 
+/// What a window has to say that a keyboard would have said: the four keys that
+/// start the engine, and the one that stops the program.
+pub const KEYS: [&str; 2] = ["S STARTER  A IGNITION", "QWER THROTTLE  ESC QUIT"];
+
 /// The last few hundred frames of the two things that only make sense as a
 /// trend: revs and exhaust flow.
 ///
@@ -293,6 +297,19 @@ impl Dashboard {
         frame.text(margin, top, large as usize, &format!("{:.0}", readout.rpm), c.foreground);
         frame.text(margin, top + large_h + small, small as usize, "RPM", c.foreground.dim(0.65));
 
+        // The gear, the other number a driver looks at, at the same size and in a
+        // column of its own: at a quarter of the width, because a column that moved
+        // with the width of the rev counter would jitter once a second.
+        let gear_text = if readout.gear == 0 {
+            "N".to_string()
+        } else {
+            format!("{}", readout.gear.abs())
+        };
+        let gear_x = w / 4;
+        let gear_colour = if readout.gear < 0 { c.pink } else { c.yellow };
+        frame.text(gear_x, top, large as usize, &gear_text, gear_colour);
+        frame.text(gear_x, top + large_h + small, small as usize, "GEAR", c.foreground.dim(0.65));
+
         // The three gauges, stacked: a caption and its number, spaced by the size
         // of the tallest thing in the row rather than by a guess.
         let column = w / 2 + margin;
@@ -316,66 +333,74 @@ impl Dashboard {
             );
         }
 
+        // First-run help, under the rev counter: a window is not a keyboard, and
+        // nothing else on the frame says which keys start the engine. It goes away
+        // once the ignition is on -- by then the keys have been learned and the
+        // space belongs to the engine.
+        if !readout.ignition {
+            let hint_y = top + large_h + small + small_h + 2 * small;
+            for (index, line) in KEYS.iter().enumerate() {
+                frame.text(
+                    margin,
+                    hint_y + index as i32 * (small_h + small),
+                    small as usize,
+                    line,
+                    c.foreground.dim(0.5),
+                );
+            }
+        }
+
         // Two plots, because a trend is the one thing a number cannot show: revs
         // in the space the original gives its 3D view, exhaust flow under it.
         let bottom_plot_h = 12 * small;
         let bottom_plot_y = h - 10 * small - bottom_plot_h;
         let top_plot_y = top + 3 * row_step;
         let top_plot_h = bottom_plot_y - small_h - 2 * small - top_plot_y;
-        self.plot(
-            frame,
-            bar_x,
-            top_plot_y,
-            bar_w,
-            top_plot_h,
-            history.rpm(),
-            "REVS",
-            max_revs,
-            c.foreground,
-            Style::Line,
-        );
-        self.plot(
-            frame,
-            bar_x,
-            bottom_plot_y,
-            bar_w,
-            bottom_plot_h,
-            history.flow(),
-            "EXHAUST FLOW",
-            f64::NAN,
-            c.green,
-            Style::Bars,
-        );
+        // A frame too short to hold both plots draws neither: a plot of negative
+        // height is a rectangle the framebuffer clips into nonsense.
+        if top_plot_h > small_h && bottom_plot_y > top_plot_y {
+            self.plot(
+                frame,
+                bar_x,
+                top_plot_y,
+                bar_w,
+                top_plot_h,
+                history.rpm(),
+                "REVS",
+                max_revs,
+                c.foreground,
+                Style::Line,
+            );
+            self.plot(
+                frame,
+                bar_x,
+                bottom_plot_y,
+                bar_w,
+                bottom_plot_h,
+                history.flow(),
+                "EXHAUST FLOW",
+                f64::NAN,
+                c.green,
+                Style::Bars,
+            );
+        }
 
-        // Throttle along the bottom left, gear on the bottom right.
-        let bottom = h - 6 * small;
+        // Throttle along the bottom: the bar, and its caption centred on the bar
+        // rather than below it -- a caption below the last row is a caption half
+        // outside the frame, which is where this one used to be.
+        let bar_h = 3 * small;
+        let bottom = h - 3 * small - bar_h;
+        let caption_y = bottom + (bar_h - small_h) / 2;
         let throttle_w = bar_w / 2;
-        frame.fill_rect(bar_x, bottom, throttle_w, 3 * small, c.shadow);
+        frame.fill_rect(bar_x, bottom, throttle_w, bar_h, c.shadow);
         let open = (fraction(readout.throttle, 1.0) * throttle_w as f64) as i32;
-        frame.fill_rect(bar_x, bottom, open, 3 * small, c.orange);
-        frame.stroke_rect(bar_x, bottom, throttle_w, 3 * small, c.foreground);
+        frame.fill_rect(bar_x, bottom, open, bar_h, c.orange);
+        frame.stroke_rect(bar_x, bottom, throttle_w, bar_h, c.foreground);
         frame.text(
             bar_x + throttle_w + 2 * small,
-            bottom + small,
+            caption_y,
             small as usize,
             "THROTTLE",
-            c.foreground.dim(0.65),
-        );
-
-        let gear_text = if readout.gear == 0 {
-            "N".to_string()
-        } else {
-            format!("{}", readout.gear.abs())
-        };
-        let gear_width = font::text_width(&gear_text, large as usize) as i32;
-        let gear_colour = if readout.gear < 0 { c.pink } else { c.yellow };
-        let gear_x = w - margin - gear_width;
-        frame.text(gear_x, bottom - large_h - small, large as usize, &gear_text, gear_colour);
-        frame.text(
-            gear_x - font::text_width("GEAR", small as usize) as i32 - small,
-            bottom + small,
-            small as usize,
-            "GEAR",
             c.foreground.dim(0.65),
         );
     }
@@ -523,6 +548,39 @@ mod tests {
     /// regression test that is worth anything: it does not say the dashboard looks
     /// good, it says it still looks the *same*, and any change to the layout is a
     /// deliberate re-record of this number.
+    /// The key hint is drawn until the ignition is on, and then it is not: the
+    /// first-run frame has more pixels written to it than the running one.
+    #[test]
+    fn the_keys_are_on_screen_until_the_engine_is_started() {
+        let dashboard = Dashboard::new(960, 540, Colours::default_palette());
+        let history = History::new(4);
+
+        let lit = |ignition: bool| {
+            let mut frame = Framebuffer::new(960, 540);
+            dashboard.draw(&mut frame, &Readout { ignition, ..steady() }, &history);
+            let background = Colours::default_palette().background.channels();
+            let written = frame
+                .pixels()
+                .chunks(4)
+                .filter(|pixel| *pixel != background)
+                .count();
+            (written, frame.xorshift())
+        };
+
+        let (waiting, waiting_hash) = lit(false);
+        let (running, running_hash) = lit(true);
+        assert!(waiting > running, "the hint is two more lines: {waiting} vs {running}");
+        assert_ne!(waiting_hash, running_hash);
+        assert!(
+            running > 0,
+            "everything else is still drawn, hint or no hint"
+        );
+
+        // And it is the hint that changed, not the state line: the only other
+        // difference between the two frames is `IGNITION OFF` against `ON`.
+        assert!(waiting - running > 100, "two lines of text: {}", waiting - running);
+    }
+
     #[test]
     fn a_steady_frame_is_the_same_frame_every_time() {
         let mut history = History::new(240);
