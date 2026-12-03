@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "engine-sim-app"
-version = "0.1.2"
+version = "0.1.0"
 dependencies = [
  "engine-sim-maths",
  "engine-sim-script",
@@ -12,7 +12,7 @@ dependencies = [
 
 [[package]]
 name = "engine-sim-cli"
-version = "0.1.2"
+version = "0.1.0"
 dependencies = [
  "engine-sim-app",
  "engine-sim-core",
@@ -21,21 +21,21 @@ dependencies = [
 
 [[package]]
 name = "engine-sim-core"
-version = "0.1.2"
+version = "0.1.0"
 dependencies = [
  "engine-sim-maths",
 ]
 
 [[package]]
 name = "engine-sim-maths"
-version = "0.1.2"
+version = "0.1.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "engine-sim-play"
-version = "0.1.2"
+version = "0.1.0"
 dependencies = [
  "engine-sim-cli",
  "engine-sim-core",
@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "engine-sim-script"
-version = "0.1.2"
+version = "0.1.0"
 dependencies = [
  "engine-sim-app",
  "engine-sim-core",
