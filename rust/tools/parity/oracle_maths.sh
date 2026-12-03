@@ -67,13 +67,28 @@ oracle_maths_libs() {
     local archive
     archive=$(oracle_maths_archive "$1") || return 1
 
-    # The Windows list is Rust's own `windows-gnu` link line, minus the CRT
-    # libraries mingw's g++ already brings: `std` reaches winsock (`ws2_32`),
-    # the environment (`userenv`), hashing (`bcrypt`) and the wait-on-address
-    # primitives in `ntdll`/`kernel32`, and unlinking any of them shows up as
-    # "undefined reference to WSAGetLastError" rather than as a missing flag.
+    # Windows is not a list of flags but a directory: rustup ships its own
+    # mingw-w64 import libraries with the `windows-gnu` target, and they are
+    # newer than the ones beside the C++ compiler. `WaitOnAddress` and
+    # `WakeByAddress*` are exported from *their* `kernel32`, and from nothing in
+    # an older mingw -- which is a link error that reads as
+    #
+    #   undefined reference to `WakeByAddressSingle'
+    #
+    # with no hint that a newer import library exists. Put that directory first,
+    # then name the libraries `std` reaches: winsock, the environment, hashing,
+    # ntdll, advapi32 and kernel32.
+    local sysroot
     case "$(uname -s)" in
-        MINGW*|MSYS*|CYGWIN*) echo "$archive -lws2_32 -luserenv -lbcrypt -lntdll -ladvapi32 -l:api-ms-win-core-synch-l1-2-0" ;;
+        MINGW*|MSYS*|CYGWIN*)
+            sysroot=$(rustc --print sysroot 2>/dev/null) || sysroot=""
+            if [ -z "$sysroot" ]; then
+                echo "FAIL: no rustc to ask where the windows-gnu import libraries are" >&2
+                return 1
+            fi
+            echo "-L $sysroot/lib/rustlib/x86_64-pc-windows-gnu/lib/self-contained $archive" \
+                "-lws2_32 -luserenv -lbcrypt -lntdll -ladvapi32 -lkernel32"
+            ;;
         *) echo "$archive -lpthread -ldl -lm" ;;
     esac
 }
