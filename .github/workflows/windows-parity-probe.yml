@@ -67,4 +67,24 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: 1.100.0-x86_64-pc-windows-gnu
           WORK: ${{ runner.temp }}/windows-parity
-        run: bash rust/tools/parity/run_parity.sh
+        run: |
+          set -o pipefail
+          bash rust/tools/parity/run_parity.sh 2>&1 | tee probe.log
+
+      # Hosted runner logs sit behind an endpoint a sandboxed client cannot read,
+      # so a probe that fails silently is a probe that has to be run again. The
+      # tail goes into the pull request (the same reason `rust.yml` does it).
+      - name: Report the failure in the pull request
+        if: failure()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "### the probe failed"
+            echo ""
+            echo '```'
+            tail -n 60 probe.log 2>/dev/null || echo "(no log)"
+            echo '```'
+          } > "$RUNNER_TEMP/comment.md"
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file "$RUNNER_TEMP/comment.md"
