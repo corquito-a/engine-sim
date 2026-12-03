@@ -14,8 +14,8 @@ WORK="${WORK:-/tmp/engine-sim-dsp-parity}"
 REF_CORE="${REF_CORE:-/tmp/refcore}"
 KEEP="${1:-}"
 
-export CARGO_HOME="${CARGO_HOME:-/tmp/cargo-home}"
-export PATH="/tmp/rust-toolchain/bin:$PATH"
+# The compiler, and the flags it needs: asked, not assumed. See `toolchain.sh`.
+source "$HERE/toolchain.sh"
 
 if [ ! -f "$REF_CORE/librefcore.a" ]; then
     "$HERE/stage_reference.sh"

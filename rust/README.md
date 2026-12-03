@@ -210,6 +210,8 @@ scenario as a Rust binary, and diff raw `f64` bit patterns:
 PARITY_DYNO=1 ./tools/parity/run_core_parity.sh 20000   # same, dyno hold engaged
 ./tools/parity/run_dsp_parity.sh              # every audio filter + the synthesizer
 ./tools/parity/run_script_parity.sh           # .mr front end: IR, RUN, DRIVEN, RUNNING, GRAPH, VALUES, OBJECTS, OPTIMIZE, EXECUTE
+./tools/parity/run_script_parity.sh --list    # those labels, and what each one asks
+./tools/parity/run_script_parity.sh --only RUN,EXECUTE   # a subset -- what a diff touches
 ./tools/parity/measure_performance.sh         # not a gate: how fast either side renders (real-time factor)
 RECORD_RESOLVED=1 ./tools/parity/run_script_parity.sh   # re-record the M2 targets
 RESOLVED_GAP=1 ./tools/parity/run_script_parity.sh      # how much of M2 is still open
@@ -218,6 +220,15 @@ RECORD_ERRORS=1 ./tools/parity/run_script_parity.sh     # re-record the error fi
 ./tools/parity/stage_reference.sh             # first run only: builds /tmp/refcore
 ./tools/parity/stage_script_reference.sh      # first run only: builds /tmp/refscript
 ```
+
+The `.mr` suite is partitionable on purpose: each gate is a function behind a
+label, `--only` runs the ones a change touches, and a full run -- what `master`
+and CI do -- is the default. `--only` can leave a gate unchecked; it cannot make
+one green, because a failing gate body still exits the script. The harnesses take
+the compiler from `tools/parity/toolchain.sh`, which asks
+`rust/tools/bootstrap-toolchain.sh --env` where it is and which flags it needs:
+the wheel this repository installs ships no linker, so the flags matter as much
+as the path, and with rustup neither is needed.
 
 `stage_reference.sh` does the reference build: it initialises the two C++
 submodules (`simple-2d-constraint-solver`, `csv-io`), copies `include/` and

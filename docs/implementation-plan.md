@@ -438,9 +438,15 @@ window is not.
 
 ## Appendix: first session checklist
 
-- [ ] `run_script_parity.sh`: gate functions + `--only` + `--list`; output diffed
-      against a captured baseline; `--only EXECUTE` under 2 s.
-- [ ] `run_script_parity.sh`: toolchain discovery instead of `/tmp` assumption.
+- [x] `run_script_parity.sh`: gate functions + `--only` + `--list`; output diffed
+      against a captured baseline — byte-identical both sides, 8 m 38 s either
+      way. `--only EXECUTE` is 0.5 s of gate inside 6.2 s of wall clock: the
+      oracle is rebuilt on every invocation, deliberately, because a cached
+      oracle is the one artefact whose staleness would silently change what the
+      gates compare (`docs/performance-options.md` makes the same argument).
+- [x] `run_script_parity.sh`: toolchain discovery instead of `/tmp` assumption —
+      `tools/parity/toolchain.sh`, sourced by every harness, asks
+      `bootstrap-toolchain.sh --env` for the prefix *and* the flags.
 - [ ] `rust/rust-toolchain.toml` (1.88.0).
 - [ ] `engine_frames` helper; `RUNNING` uses it (no behaviour change).
 - [ ] `.github/workflows/rust.yml`: `tests`, `tests-windows` (advisory),

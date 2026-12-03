@@ -30,8 +30,8 @@ FIXTURE="$HERE/values/drivetrain.txt"
 source "$HERE/oracle_maths.sh"
 
 CARGO="${CARGO:-cargo}"
-export CARGO_HOME="${CARGO_HOME:-/tmp/cargo-home}"
-export PATH="/tmp/rust-toolchain/bin:$PATH"
+# The compiler, and the flags it needs: asked, not assumed. See `toolchain.sh`.
+source "$HERE/toolchain.sh"
 
 if [ ! -f "$REF_CORE/librefcore.a" ]; then
     echo "== building the reference core (first run only) =="

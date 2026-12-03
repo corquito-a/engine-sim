@@ -33,6 +33,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUST_DIR="$(cd "$HERE/../.." && pwd)"
 REPO_ROOT="$(cd "$RUST_DIR/.." && pwd)"
 WORK="${WORK:-/tmp/engine-sim-performance}"
+
+# The compiler, and the flags it needs: asked, not assumed. See `toolchain.sh`.
+source "$HERE/toolchain.sh"
 PERF_DIR="${PERF_DIR:-$HERE/perf}"
 
 SECONDS_TO_RENDER="${PERF_SECONDS:-2}"

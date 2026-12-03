@@ -31,8 +31,8 @@ REPO_ROOT="$(cd "$RUST_DIR/.." && pwd)"
 WORK="${WORK:-/tmp/engine-sim-play-parity}"
 
 CARGO="${CARGO:-cargo}"
-export CARGO_HOME="${CARGO_HOME:-/tmp/cargo-home}"
-export PATH="/tmp/rust-toolchain/bin:$PATH"
+# The compiler, and the flags it needs: asked, not assumed. See `toolchain.sh`.
+source "$HERE/toolchain.sh"
 
 KEEP=0
 

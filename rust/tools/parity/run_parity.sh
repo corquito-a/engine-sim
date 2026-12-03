@@ -32,15 +32,8 @@ KEEP=0
 
 mkdir -p "$WORK"
 
-if ! command -v cargo >/dev/null 2>&1; then
-    if [ -x /tmp/rust-toolchain/bin/cargo ]; then
-        export PATH="/tmp/rust-toolchain/bin:$PATH"
-    else
-        echo "error: cargo not found; run rust/tools/bootstrap-toolchain.sh first" >&2
-        exit 2
-    fi
-fi
-export CARGO_HOME="${CARGO_HOME:-/tmp/cargo-home}"
+# The compiler, and the flags it needs: asked, not assumed. See `toolchain.sh`.
+source "$HERE/toolchain.sh"
 
 echo "==> preparing reference build tree"
 rm -rf "$WORK/ref"
