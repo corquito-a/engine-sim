@@ -79,10 +79,9 @@ jobs:
             echo "== does kernel32 there export the wait primitives?"
             nm -g "$sysroot/lib/rustlib/x86_64-pc-windows-gnu/lib/self-contained/libkernel32.a" \
                 2>/dev/null | grep -c -E "WakeByAddressSingle|WaitOnAddress" || echo "(no)"
-            echo "== the native libs cargo passes for a cold example build:"
-            CARGO_TARGET_DIR=/tmp/rustc-link-line \
-                cargo build --release --example gas_trace --manifest-path rust/Cargo.toml -v 2>&1 \
-                | grep -o -- '-l [a-zA-Z:.0-9_-]*' | sort -u | tr '\n' ' '
+            echo "== what rustc says a staticlib needs here:"
+            cargo rustc --release --quiet --manifest-path rust/Cargo.toml \
+                -p engine-sim-maths --crate-type staticlib -- --print native-static-libs 2>&1 | tail -2
             echo ""
           } > rustc-links.log 2>&1 || true
           cat rustc-links.log

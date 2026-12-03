@@ -67,18 +67,19 @@ oracle_maths_libs() {
     local archive
     archive=$(oracle_maths_archive "$1") || return 1
 
-    # Windows is not a list of flags but a directory: rustup ships its own
-    # mingw-w64 import libraries with the `windows-gnu` target, and they are
-    # newer than the ones beside the C++ compiler. `WaitOnAddress` and
-    # `WakeByAddress*` are exported from *their* `kernel32`, and from nothing in
-    # an older mingw -- which is a link error that reads as
+    # Windows is not a list this file can carry. rustup's `windows-gnu` import
+    # libraries are newer than the ones beside the C++ compiler -- `WaitOnAddress`
+    # and `WakeByAddress*` are exported from theirs and from nothing in an older
+    # mingw, which surfaces as
     #
     #   undefined reference to `WakeByAddressSingle'
     #
-    # with no hint that a newer import library exists. Put that directory first,
-    # then name the libraries `std` reaches: winsock, the environment, hashing,
-    # ntdll, advapi32 and kernel32.
-    local sysroot
+    # with no hint that a newer import library exists -- so the directory goes
+    # first, and the library list is not guessed: `rustc` prints the set a
+    # staticlib needs with `--print native-static-libs`, which is the same answer
+    # the compiler gives itself when it links one of its own. On ELF the set is
+    # `-lpthread -ldl -lm` and is written down; on Windows it is asked for.
+    local sysroot flags
     case "$(uname -s)" in
         MINGW*|MSYS*|CYGWIN*)
             sysroot=$(rustc --print sysroot 2>/dev/null) || sysroot=""
@@ -86,8 +87,15 @@ oracle_maths_libs() {
                 echo "FAIL: no rustc to ask where the windows-gnu import libraries are" >&2
                 return 1
             fi
-            echo "-L $sysroot/lib/rustlib/x86_64-pc-windows-gnu/lib/self-contained $archive" \
-                "-lws2_32 -luserenv -lbcrypt -lntdll -ladvapi32 -lkernel32"
+            flags=$("${CARGO:-cargo}" rustc --release --quiet \
+                        --manifest-path "$1/Cargo.toml" -p engine-sim-maths \
+                        --crate-type staticlib -- --print native-static-libs 2>&1 \
+                    | sed -n 's/^note: native-static-libs: //p' | tail -1)
+            if [ -z "$flags" ]; then
+                echo "FAIL: rustc printed no native-static-libs for this target" >&2
+                return 1
+            fi
+            echo "-L $sysroot/lib/rustlib/x86_64-pc-windows-gnu/lib/self-contained $archive $flags"
             ;;
         *) echo "$archive -lpthread -ldl -lm" ;;
     esac
