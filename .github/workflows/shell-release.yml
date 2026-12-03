@@ -59,8 +59,14 @@ jobs:
           $reported = (& .\target\release\engine-sim-shell.exe --version | Out-String).Trim()
           Write-Output $reported
           $wanted = "${{ github.ref_name }}".TrimStart("v")
-          if (-not $reported.EndsWith($wanted)) {
-            throw "the binary reports '$reported', but the tag is v$wanted -- bump rust/Cargo.toml"
+          # The line is `engine-sim-shell 0.1.2 (windows-x86_64)`: the version is the
+          # second word, not the end of the line.
+          $found = [regex]::Match($reported, "engine-sim-shell\s+(\S+)")
+          if (-not $found.Success) {
+            throw "no version line from --version: '$reported'"
+          }
+          if ($found.Groups[1].Value -ne $wanted) {
+            throw "the binary says $($found.Groups[1].Value), but the tag is v$wanted -- bump the version in rust/crates/engine-sim-shell/Cargo.toml"
           }
 
       - name: Ask the binary what it can do on this machine
