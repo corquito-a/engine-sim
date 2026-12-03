@@ -26,6 +26,10 @@
 use std::process::ExitCode;
 
 use engine_sim_cli::{build, load, print, search_paths, simulate, Controller, Options};
+// The sink trait is only named by the window's loop, which is the only place
+// that holds a device.
+#[cfg(windows)]
+use engine_sim_cli::AudioSink;
 use engine_sim_core::Simulator;
 use engine_sim_shell::dashboard::Colours;
 use engine_sim_shell::{Dashboard, Framebuffer, History, Readout};
