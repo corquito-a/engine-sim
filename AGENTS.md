@@ -38,7 +38,8 @@ RUST_PREFIX=/tmp/rust-toolchain CARGO_HOME=/tmp/cargo-home rust/tools/bootstrap-
 **The version is the point.** The traces and the WAV baselines were recorded on
 the pinned compiler; another one is another program. `docs/toolchain-performance.md`
 §15 records the two mirrors and what each ships (the PyPI wheel has no `rustfmt`,
-no `clippy`, and no linker — hence the flags `env.sh` carries when it needs them).
+no `clippy`, and no linker — hence the flags the generated `.toolchain/env.sh`
+carries when it needs them).
 
 **Do not add a dependency to avoid writing something.** Every dependency is
 vendored or workspace-internal and builds run `--offline`; a new edge in
@@ -73,6 +74,13 @@ it or rebase onto it.
 
 ## Rules that are enforced by machinery
 
+* **`AGENTS.md` is a gate.** `rust/tools/check_agents_md.py` fails a pull request
+  that names a path which is not here, quotes a compiler that is not the pin,
+  cites a section no document has, puts a script in the gate table that cannot be
+  run, or lets a workflow's two path filters drift apart. It does not check the
+  numbers below it — the gates job does that, which is why a figure here still
+  needs its provenance. `--self-test` breaks a copy of this file one way per check
+  and fails if a break goes unnoticed.
 * **`docs/plan-item4.md` is a gate.** `rust/tools/plan/check_plan.py` fails a
   pull request that edits code a step owns (`dsp.rs`, `synth.rs`,
   `simulator.rs`, `chamber.rs`, `gas.rs`, `rust/Cargo.toml`, the audio gate and

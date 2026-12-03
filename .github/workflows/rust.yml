@@ -97,6 +97,19 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: cargo check --locked -p engine-sim-play --features alsa
 
+      # The memory file is read *instead of* the tree, so a stale command in it is
+      # not a stale sentence: it is an afternoon. This is a second of work, needs no
+      # compiler of its own, and runs on the leg whose path filter means a change to
+      # `AGENTS.md` alone still lands here. `--self-test` breaks a copy of the
+      # committed file one way per check and fails if a break goes unnoticed -- a
+      # gate nobody has seen go red is not evidence of anything.
+      - name: AGENTS.md is current
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: ${{ github.workspace }}
+        run: |
+          python3 rust/tools/check_agents_md.py --self-test
+          python3 rust/tools/check_agents_md.py
+
       - name: Build and test
         run: |
           set -o pipefail

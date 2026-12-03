@@ -376,8 +376,11 @@ that it is unaffected -- but "expected" is not "measured", and it is the next ru
 
 **Blocks steps 3–6.** Without it "the same audio" is a claim, not a check.
 
-State: `rust/tools/parity/run_audio_parity.sh` and `audio_baseline.txt` (39
-renders recorded and checked), `audio_hash.py` and `audio_baseline.py` behind
+State: `rust/tools/parity/run_audio_parity.sh` (**executable as of
+`check_agents_md.py`**: its own header says `./run_audio_parity.sh --keep` and the
+bit was missing until something asked, so the header was a lie for as long as it
+has been there; CI has always invoked it through `bash`, so no number moved) and
+`audio_baseline.txt` (39 renders recorded and checked), `audio_hash.py` and `audio_baseline.py` behind
 them, `--lift` on both harnesses, and `measure_performance.sh` writing a TSV per
 commit. What the gate found while being built is in §2.3.
 

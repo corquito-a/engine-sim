@@ -147,7 +147,7 @@ write_env_file() {
     fi
 }
 
-# A prefix inside the checkout is 560 MB and must never appear in `git status`.
+# A prefix inside the checkout is 510 MB and must never appear in `git status`.
 # `.gitignore` carries `.toolchain/`; this is the belt for a prefix elsewhere in
 # the tree and the braces for a clone whose `.gitignore` predates that line.
 ensure_ignored() {

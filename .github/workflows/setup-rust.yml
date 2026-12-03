@@ -15,17 +15,23 @@ name: Rust toolchain
 # against the pin, and the components named by the pin actually present. A run
 # that says "already installed" is the fast path, not a skipped check -- the
 # assertions run either way.
+# `AGENTS.md` is in both lists because it is the file that tells a new session to
+# run `bootstrap-toolchain.sh` and quotes the version the script installs: a pull
+# request that edits only that file is exactly where the pin has to be shown to
+# be real, and this is the job that shows it.
 on:
   push:
     paths:
       - "rust/rust-toolchain.toml"
       - "rust/tools/bootstrap-toolchain.sh"
       - ".github/workflows/setup-rust.yml"
+      - "AGENTS.md"
   pull_request:
     paths:
       - "rust/rust-toolchain.toml"
       - "rust/tools/bootstrap-toolchain.sh"
       - ".github/workflows/setup-rust.yml"
+      - "AGENTS.md"
   workflow_dispatch:
 
 concurrency:

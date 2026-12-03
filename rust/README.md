@@ -110,6 +110,12 @@ to `PATH`:
 RUST_PREFIX=/tmp/rust-toolchain CARGO_HOME=/tmp/cargo-home rust/tools/bootstrap-toolchain.sh
 ```
 
+`AGENTS.md` at the repository root is the same instructions written for a session
+with no memory of the last one, and `rust/tools/check_agents_md.py` keeps it true:
+it checks that every path it names exists, that the compiler it quotes is the
+pin, that the flags it quotes are on the scripts, and that a change to the file
+runs CI. `--self-test` proves each of those checks can fail.
+
 The crate has **no external dependencies**, so it builds offline once the
 toolchain is present. It does use this workspace's own `engine-sim-core`, for the
 two `es_script` classes whose value is a `GasSystem` calculation.
