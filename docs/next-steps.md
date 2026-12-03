@@ -21,7 +21,7 @@ than in adjectives.
 | engine wrappers | 20, all with a `vehicle(...)` and a `transmission(...)` of their own |
 | real time | 1.30 x average, slowest asset 1.02 x, setup 0.4–0.7 s (4.0 s for the nine-cylinder radial) — **on the machine that recorded it**. A 2.60 GHz Xeon, same code with the fat-LTO profile: **1.11 x average, slowest 0.88 x** (`radial_9`), setup 0.11–0.41 s after O1/O5a; without fat LTO the same box gives 1.06 x / 0.86 x. See [`toolchain-performance.md`](toolchain-performance.md). The original is 0.75 x average there, so the port still wins every asset, but the absolute figure is a property of the box |
 | shell upstream | `engine_sim_application.cpp` 1 136 lines + `ui_*` 842 + `application_settings.h`; assessment §9 prices the Windows/Direct3D glue at ~35 k LOC, not portable |
-| CI today | `.github/workflows/rust.yml`, two jobs split by question: `tests` (`cargo test --release --all-targets --locked`, ubuntu **and windows**, toolchain pinned by `rust/rust-toolchain.toml`) and `gates` (`run_script_parity.sh` plus the DSP and core traces, ubuntu). 261 tests pass on the pinned toolchain locally; the Windows job is the first proof that the port builds where the original lives. `cmake.yml` (the upstream CMake workflow, which never ran in this fork) was removed in step 4 of item 4. Open: the Windows *parity* gate; `run_script_parity.sh` now takes `--only`/`--list`, so a PR can run the gates its diff touches |
+| CI today | `.github/workflows/rust.yml`, two jobs split by question: `tests` (`cargo test --release --all-targets --locked`, ubuntu **and windows**, toolchain pinned by `rust/rust-toolchain.toml`) and `gates` (`run_script_parity.sh` plus the DSP and core traces, ubuntu). 261 tests pass on the pinned toolchain locally; the Windows job is the first proof that the port builds where the original lives. `cmake.yml` (the upstream CMake workflow, which never ran in this fork) was removed in step 4 of item 4. Open: the Windows *parity* gate — probed, not landed, §1.4; `run_script_parity.sh` now takes `--only`/`--list`, so a PR can run the gates its diff touches |
 
 
 Item 4 — faster with zero bit change — has its own file:
@@ -206,6 +206,41 @@ Cost: half a day, mostly YAML. Value: everything else in this document stops
 depending on a human.
 
 ---
+
+### 1.4 The Windows parity gate, probed (2026-11-23)
+
+The item still open at the top of this file. CI proves the port **builds** on
+Windows and agrees there with the *recorded* fixtures; no original has ever been
+compiled on Windows and compared with it. Nine probe runs on `windows-latest`
+(MSYS2's g++ 16.2, one gas gate) did not produce a green one. The trail is the
+finding, and each line is a linker message rather than a guess:
+
+| change | what the linker said |
+|---|---|
+| MSYS2 g++ with the default (msvc) Rust toolchain | nothing: the first two runs could not post their logs (the job had no `pull-requests: write`) |
+| Rust switched to `1.100.0-x86_64-pc-windows-gnu` | `undefined reference to WSAGetLastError`, `closesocket`, `WSARecv` — an msvc-ABI archive cannot be linked by mingw's ld at all, so the Rust side has to be the GNU flavour |
+| `-lws2_32 -luserenv -lbcrypt -lntdll -ladvapi32` | `undefined reference to WaitOnAddress`, `WakeByAddressSingle`: those live in `libsynchronization.a`, not in mingw's `kernel32` |
+| `-L <sysroot>/lib/rustlib/x86_64-pc-windows-gnu/lib/self-contained` | `crt2.o: undefined reference to _crt_atexit`: that directory also holds rustup's own startup object, which then links against MSYS2's msvcrt — a search path is a decision about everything on the line, not just the library wanted |
+| rustup's import libraries named by full path | the last two runs failed before writing a log that survived the filter; the probe stopped there rather than spending more CI cycles |
+
+`rustc --print native-static-libs --crate-type staticlib` is the answer the
+compiler gives itself, and it is what the link line needed from the start:
+`-lkernel32 -lntdll -luserenv -lws2_32 -ldbghelp -lsynchronization` on
+`windows-gnu`, against `-lgcc_s -lutil -lrt -lpthread -lm -ldl -lc` on this
+machine. A Windows gate is therefore *possible*, but it is a cross-toolchain
+linking job — MSYS2's g++, rustup's import libraries by full path, a non-default
+Rust target — and not a checkbox.
+
+The probe was deleted rather than merged half-working, and
+`rust/tools/parity/oracle_maths.sh` is unchanged: an untested Windows branch in
+the link line is worse than a missing one, which is the same rule that deletes a
+figure with no provenance.
+
+What is not in doubt: the values the gates compare are hex bit patterns
+(`trace.rs` writes `{:016x}`), so a Windows gate would compare the same integers,
+and the Windows `tests` job already compares the port against the recorded
+fixtures. What is missing is the *live* original on that platform, and the honest
+statement today is "not yet", with the link line known.
 
 ## 2. The application shell
 

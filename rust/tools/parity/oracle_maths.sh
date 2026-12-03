@@ -57,69 +57,8 @@ oracle_maths_archive() {
 # Everything the archive needs from the platform to link.
 #
 #   $1  rust directory
-#
-# `-lpthread -ldl -lm` are how a Rust staticlib is satisfied on ELF. Windows has
-# none of the three as separate libraries -- threads and the loader are the
-# runtime, and mingw links them by default -- so asking for them there fails at
-# the link step with "cannot find -lpthread", which reads like a missing package
-# rather than a platform difference.
 oracle_maths_libs() {
-    local archive
-    archive=$(oracle_maths_archive "$1") || return 1
-
-    # Windows is not a list this file can carry. rustup's `windows-gnu` import
-    # libraries are newer than the ones beside the C++ compiler -- `WaitOnAddress`
-    # and `WakeByAddress*` are exported from theirs and from nothing in an older
-    # mingw, which surfaces as
-    #
-    #   undefined reference to `WakeByAddressSingle'
-    #
-    # with no hint that a newer import library exists -- so the directory goes
-    # first, and the library list is not guessed: `rustc` prints the set a
-    # staticlib needs with `--print native-static-libs`, which is the same answer
-    # the compiler gives itself when it links one of its own. On ELF the set is
-    # `-lpthread -ldl -lm` and is written down; on Windows it is asked for.
-    local sysroot flags
-    case "$(uname -s)" in
-        MINGW*|MSYS*|CYGWIN*)
-            sysroot=$(rustc --print sysroot 2>/dev/null) || sysroot=""
-            if [ -z "$sysroot" ]; then
-                echo "FAIL: no rustc to ask where the windows-gnu import libraries are" >&2
-                return 1
-            fi
-            flags=$("${CARGO:-cargo}" rustc --release --quiet \
-                        --manifest-path "$1/Cargo.toml" -p engine-sim-maths \
-                        --crate-type staticlib -- --print native-static-libs 2>&1 \
-                    | sed -n 's/^note: native-static-libs: //p' | tail -1)
-            if [ -z "$flags" ]; then
-                echo "FAIL: rustc printed no native-static-libs for this target" >&2
-                return 1
-            fi
-
-            # Named by full path, not through `-L`: that directory also holds a
-            # `crt2.o` for rustup's own C runtime, and putting it on the search
-            # path makes g++ link *that* startup object against MSYS2's msvcrt,
-            # which fails on `_crt_atexit`. An import library named in full is
-            # just a file; a search path is a decision about everything else too.
-            local self_contained="$sysroot/lib/rustlib/x86_64-pc-windows-gnu/lib/self-contained"
-            local resolved=""
-            for flag in $flags; do
-                case "$flag" in
-                    -l*)
-                        local candidate="$self_contained/lib${flag#-l}.a"
-                        if [ -f "$candidate" ]; then
-                            resolved="$resolved $candidate"
-                        else
-                            resolved="$resolved $flag"
-                        fi
-                        ;;
-                    *) resolved="$resolved $flag" ;;
-                esac
-            done
-            echo "$archive$resolved"
-            ;;
-        *) echo "$archive -lpthread -ldl -lm" ;;
-    esac
+    echo "$(oracle_maths_archive "$1") -lpthread -ldl -lm"
 }
 
 # Fail unless `$1` resolves its maths through the archive.
