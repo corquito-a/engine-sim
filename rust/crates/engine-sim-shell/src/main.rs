@@ -301,6 +301,7 @@ impl Controller for HeadlessRenderer {
 
         let mut readout = Readout::from_simulator(simulator, engine_time);
         readout.dyno = self.controls.dyno_enabled;
+        readout.starter = self.controls.starter_enabled;
         self.history.push(&readout);
         self.dashboard.draw(&mut self.frame, &readout, &self.history);
 
@@ -430,6 +431,7 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
 
         let mut readout = Readout::from_simulator(&simulator, engine_time);
         readout.dyno = controls.dyno_enabled;
+        readout.starter = controls.starter_enabled;
         history.push(&readout);
         dashboard.draw(&mut frame, &readout, &history);
         window.present(&frame);

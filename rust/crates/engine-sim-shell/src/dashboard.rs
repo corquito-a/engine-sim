@@ -57,10 +57,10 @@ impl Readout {
             power: simulator.get_dyno_power(),
             exhaust_flow: simulator.get_total_exhaust_flow(),
             ignition: simulator.engine.ignition.enabled,
-            // The dyno has no getter -- `set_dyno_enabled` has the same shape as the
-            // starter's and, uniquely, no matching read -- so whoever drives it
-            // tracks it. The starter does have one.
-            starter: simulator.starter_enabled(),
+            // The starter and the dyno are write-only on the simulator's public
+            // surface -- `set_starter_enabled` and `set_dyno_enabled`, each with no
+            // matching read -- so whoever drives them says what they are.
+            starter: false,
             dyno: false,
         }
     }

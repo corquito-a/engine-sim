@@ -106,6 +106,10 @@ pub struct Controls {
     /// exposes only the setters.
     pub dyno_enabled: bool,
     pub dyno_hold: bool,
+    /// `m_starterMotor.m_enabled`. The simulator has a setter and no getter, and a
+    /// dashboard needs to draw the lamp, so the state is kept where it is written
+    /// -- the same arrangement as the two above.
+    pub starter_enabled: bool,
 }
 
 impl Default for Controls {
@@ -128,6 +132,7 @@ impl Controls {
             simulation_speed: 1.0,
             dyno_enabled: false,
             dyno_hold: false,
+            starter_enabled: false,
         }
     }
 }
@@ -248,6 +253,7 @@ pub fn apply(
     }
 
     // `:860-873`: the starter is the key's state, not a latch.
+    controls.starter_enabled = starter;
     simulator.set_starter_enabled(starter);
 
     // The clutch's target, precedence included, then its lag.
