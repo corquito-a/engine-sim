@@ -13,6 +13,9 @@
 //!   frame can be looked at (or hashed) from a test.
 //! * [`controls`] -- the two frames a key edge needs, and the simulator calls
 //!   that follow from the `engine-sim-app` table, also with no device.
+//! * [`keymap`] -- the Windows virtual-key code for each key: the only piece of the
+//!   device layer that is data, and therefore the only piece of it that is not
+//!   behind `cfg(windows)` -- and the piece that was wrong.
 //! * [`dashboard`] -- the readout the shell shows and the drawing of it: an RPM
 //!   bar with a redline, torque and power, gear, throttle, and a rolling exhaust
 //!   flow plot, in the original's own colours from
@@ -39,6 +42,7 @@ pub mod win32;
 pub mod dashboard;
 pub mod font;
 pub mod framebuffer;
+pub mod keymap;
 
 pub use controls::{apply, Controls, KeyTracker};
 pub use dashboard::{Dashboard, History, Readout};
