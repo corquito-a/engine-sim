@@ -14,14 +14,14 @@ than in adjectives.
 
 | fact | number |
 |---|---|
-| tests | 261 (`cargo test --release --all-targets`), ~15 s warm, ~2.5 min from a cold target dir |
-| parity gates | 13, full suite **5 m 32 s** — 291 s before `DRIVE_ALL`, on the same sandbox, back to back (`RUNNING` alone is ~2.5 min, `DRIVE` ~30 s, `DRIVEN` ~30 s, `DRIVE_ALL` ~40 s, `ENGINES` ~40 s) |
+| tests | **299** (`cargo test --release --all-targets --locked`, 52 binaries), **8 s** warm, **3 m 44 s** from a target dir holding no build of this tree (2026-11-23, pinned `1.100.0`, the sandbox that wrote this row) |
+| parity gates | **14**, full suite **7 m 39 s** (459 s) back to back, 51 `PASS`, on the same sandbox and the same date as the row above (`RUNNING` alone is ~2.5 min, `DRIVE` ~30 s, `DRIVEN` ~30 s, `DRIVE_ALL` ~40 s, `ENGINES` ~40 s); in CI the job is **12 m 14 s** cold (PR #86, `ubuntu-latest`); `--only <GATE>` runs one — `EXECUTE` 6 s, `DRIVEN` 15 s |
 | C++ oracle, from scratch | 10 s to clone `piranha`, **45 s** to stage both reference libraries, 5 s to link |
 | one drivetrain-sized run | 2 133 ms on the port for 2 s of engine time / 1 616 501 checkpoints; the oracle is about the same again, plus the diff (it was 930 ms for 764 159 while the run was 20 000 frames, §3.4) |
 | engine wrappers | 20, all with a `vehicle(...)` and a `transmission(...)` of their own |
 | real time | 1.30 x average, slowest asset 1.02 x, setup 0.4–0.7 s (4.0 s for the nine-cylinder radial) — **on the machine that recorded it**. A 2.60 GHz Xeon, same code with the fat-LTO profile: **1.11 x average, slowest 0.88 x** (`radial_9`), setup 0.11–0.41 s after O1/O5a; without fat LTO the same box gives 1.06 x / 0.86 x. See [`toolchain-performance.md`](toolchain-performance.md). The original is 0.75 x average there, so the port still wins every asset, but the absolute figure is a property of the box |
 | shell upstream | `engine_sim_application.cpp` 1 136 lines + `ui_*` 842 + `application_settings.h`; assessment §9 prices the Windows/Direct3D glue at ~35 k LOC, not portable |
-| CI today | `.github/workflows/rust.yml`, two jobs split by question: `tests` (`cargo test --release --all-targets --locked`, ubuntu **and windows**, toolchain pinned by `rust/rust-toolchain.toml`) and `gates` (`run_script_parity.sh` plus the DSP and core traces, ubuntu). 261 tests pass on the pinned toolchain locally; the Windows job is the first proof that the port builds where the original lives. `cmake.yml` (the upstream CMake workflow, which never ran in this fork) was removed in step 4 of item 4. Open: the Windows *parity* gate — probed, not landed, §1.4; `run_script_parity.sh` now takes `--only`/`--list`, so a PR can run the gates its diff touches |
+| CI today | `.github/workflows/rust.yml`, two jobs split by question: `tests` (`cargo test --release --all-targets --locked`, ubuntu **and windows**, toolchain pinned by `rust/rust-toolchain.toml`) and `gates` (`run_script_parity.sh` plus the DSP and core traces, ubuntu). 299 tests pass on the pinned toolchain locally (8 s warm, 3 m 44 s cold, 2026-11-23); the Windows job is the first proof that the port builds where the original lives. `cmake.yml` (the upstream CMake workflow, which never ran in this fork) was removed in step 4 of item 4. Open: the Windows *parity* gate — probed, not landed, §1.4; `run_script_parity.sh` now takes `--only`/`--list`, so a PR can run the gates its diff touches |
 
 
 Item 4 — faster with zero bit change — has its own file:
@@ -35,7 +35,7 @@ is what stops it going stale.
 ## 1. Enforcing the gates
 
 Every claim this project makes is produced by scripts that a human runs. That is
-the single largest gap: 184 tests and 13 bit-exact gates are worth exactly what
+the single largest gap: 299 tests and 14 bit-exact gates are worth exactly what
 their enforcement is worth, and today that is "whoever remembered".
 
 ### 1.1 One job, everything
@@ -46,8 +46,8 @@ their enforcement is worth, and today that is "whoever remembered".
 - **Pro** — one file, nothing to keep in sync; a red build means a real break; the
   workflow is a faithful copy of the local ritual, so "works on my machine" and
   "works in CI" cannot disagree.
-- **Con** — ~10 min per push from cold (2.5 min build + 1 min staging + 6 min
-  gates). Every commit pays the C++ cost even when it touches nothing but a
+- **Con** — **12 m 14 s** per push for the `gates` job alone (PR #86: cold build,
+  staging, 14 gates) and 2 m 43 s for `tests` on top of it. Every commit pays the C++ cost even when it touches nothing but a
   comment; the first thing a contributor sees fail is often *staging*, not their
   change.
 - **Risk** — the oracle is the fragile part: it needs the MSVC-isms patched, a
@@ -149,7 +149,8 @@ two jobs with two failure modes, and the cost belongs to the one that earns it.
    reference, `run_script_parity.sh`) on `ubuntu-latest`, required for merge.
 2. **Make the suite partitionable** before it grows again: `run_script_parity.sh
    --only DRIVE,RUNNING` so a PR can run the gates its diff touches, while
-   `master` runs all thirteen. This is the change that keeps item 3 affordable.
+   `master` runs all fourteen. This is the change that keeps item 3 affordable —
+   **landed**, `--only` and `--list` are both in the script.
 3. **Cache the build, never the oracle result**: cache `rust/target` and the
    staged `libref*.a`, keyed on `Cargo.lock` and the piranha commit; keep one
    nightly *cold* run so the staging path cannot rot.
@@ -459,7 +460,9 @@ its own frequency, and the windows are two seconds, so the starter's release at
 one second is inside the run — the second second of `DRIVEN` and of every `DRIVE`
 is a free-running engine, which is the first time either gate has traced one.
 Identical on both sides at the new length (1 616 501 checkpoints for `DRIVEN`,
-3 056 459 for the bike's drive); the suite goes 270 s → 291 s.
+3 056 459 for the bike's drive); the suite goes 270 s → 291 s on that sandbox.
+(With `DRIVE`, `ENGINES` and the fourteenth gate it is 459 s today — §0 — so both
+figures are history, not a current measurement.)
 
 - **Pro** — makes "two seconds of driving" true for every engine; costs nothing
   (same total); removes an inconsistency that has already produced one wrong
@@ -585,7 +588,7 @@ Not doing, with reasons recorded:
 
 | piece | done when |
 |---|---|
-| CI | a PR shows `rust` (tests, Linux + Windows) and `parity` (all 13 gates, Linux); both required; a fixture-only change is flagged |
+| CI | a PR shows `rust` (tests, Linux + Windows) and `parity` (all 14 gates, Linux); both required; a fixture-only change is flagged |
 | drivetrain unit harness | ≥ 1 000 cases across gear/clutch/torque/speed, bit-exact, under a second, in `cargo test` — **met**: 1 012 cases, 2 696 values, 0 ms |
 | drivetrain sweep | all 20 assets, 0.5 s of engine time each, drivetrain fields identical, under a minute, in the gate suite — **met** `DRIVE_ALL`: 20/20 identical, 41 s |
 | `DRIVE`/`DRIVEN` | take seconds, not frames; the docs' numbers restate what the run is — **met** `8a7374f` |
