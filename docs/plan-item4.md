@@ -382,7 +382,11 @@ bit was missing until something asked, so the header was a lie for as long as it
 has been there; CI has always invoked it through `bash`, so no number moved) and
 `audio_baseline.txt` (39 renders recorded and checked), `audio_hash.py` and `audio_baseline.py` behind
 them, `--lift` on both harnesses, and `measure_performance.sh` writing a TSV per
-commit. What the gate found while being built is in §2.3.
+commit — both harnesses now take the compiler from `tools/parity/toolchain.sh`,
+which asks `bootstrap-toolchain.sh` for the prefix *and* the linker flags, so a
+shell that never sourced `.toolchain/env.sh` gets the same compiler rather than a
+link error. No number moved: the flags are the ones the wheel always needed. What
+the gate found while being built is in §2.3.
 
 ### 2.1 What the plan expected, and what was already there
 

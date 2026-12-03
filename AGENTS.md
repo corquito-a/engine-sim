@@ -35,6 +35,11 @@ snapshot-capped sandbox — install outside it; `/tmp/rust-toolchain` is the pre
 RUST_PREFIX=/tmp/rust-toolchain CARGO_HOME=/tmp/cargo-home rust/tools/bootstrap-toolchain.sh
 ```
 
+The parity harnesses do not restate any of that. Each sources
+`rust/tools/parity/toolchain.sh`, which finds the prefix and evaluates the same
+`--env` output — so a gate started in a fresh shell gets the compiler *and* its
+linker flags without being told, and a shell with rustup on `PATH` is left alone.
+
 **The version is the point.** The traces and the WAV baselines were recorded on
 the pinned compiler; another one is another program. `docs/toolchain-performance.md`
 §15 records the two mirrors and what each ships (the PyPI wheel has no `rustfmt`,
@@ -64,7 +69,7 @@ Run these from `rust/`.
 | `cargo test --locked --offline --all-targets` | does the tree satisfy its own tests — in CI, on Linux **and** Windows | ~70 s |
 | `tools/parity/run_play_parity.sh` | does `engine-sim-play`'s null device write the CLI's bytes, paced and unpaced | seconds |
 | `tools/parity/run_audio_parity.sh` | do 39 renders still match the C++ reference **and** the recorded baseline, sample for sample | minutes |
-| `tools/parity/run_script_parity.sh` | the `.mr` front end: IR, RUN, DRIVEN, DRIVE, APPSTATE | the longest |
+| `tools/parity/run_script_parity.sh` | the `.mr` front end: IR, RUN, DRIVEN, DRIVE, APPSTATE — 14 gates, `--list` names them, `--only RUN,EXECUTE` runs some | the longest |
 | `tools/parity/measure_performance.sh` | real-time factors on both sides | minutes |
 
 CI is the authority, not a local run: the pin is checked by the `pinned

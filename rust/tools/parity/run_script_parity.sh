@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # `.mr` front-end parity: the Rust parser against the original piranha IR.
 #
-#   ./run_script_parity.sh [--keep]
+#   ./run_script_parity.sh [--only RUN,EXECUTE] [--keep]
+#   ./run_script_parity.sh --list        # the labels, and what each asks
+#   ./run_script_parity.sh --help        # this text
 #
-# Two gates:
+# Fourteen gates. One label each -- `--list` prints them, `--only` picks them:
 #
 #   IR     every script in `es/` and `assets/` is parsed by the Rust front end,
 #          the dump is read back by the C++ oracle into real piranha objects,
@@ -98,6 +100,13 @@
 #          `tools/parity/engine/main.engine`. This is what `EngineNode::buildEngine`
 #          decides; the simulation trace below is what the engine then does.
 #
+# Each label is one gate, and each gate is a function: `--only` runs the ones it
+# names and `--list` prints them. Not a convenience -- a pull request that moves
+# the gas path should not pay for twenty engines it did not touch, and a suite
+# nobody runs in full because it is too slow is a suite whose gates are decorative.
+# `master` still runs all of them, and a gate that fails still exits the script, so
+# `--only` cannot make a red gate green; it can only make it unchecked.
+#
 # Requires the staged reference at $REF_SCRIPT (default /tmp/refscript).
 #
 # Not a gate: `measure_performance.sh` is the same tree asked how *fast* it
@@ -105,15 +114,79 @@
 # clock; see `docs/mr-interpreter-plan.md` §8.7.
 set -euo pipefail
 
-KEEP="${1:-}"
+KEEP=""
+ONLY=""
+
+# The gates, in the order they run. `--only` takes one or more of them,
+# comma-separated; `--list` prints them with what each asks. The header above is
+# the description of record -- a second copy here would be a copy that drifts.
+GATES=(IR RUN DRIVEN DRIVE DRIVE_ALL RUNNING GRAPH VALUES OBJECTS ENGINE OPTIMIZE WAVE ENGINES EXECUTE)
+
+usage() {
+    sed -n '2,/^# Requires the staged reference/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'
+}
+
+list_gates() {
+    echo "gates, in the order they run (--only NAME[,NAME] runs a subset):"
+    for gate in "${GATES[@]}"; do
+        printf '  %-10s %s\n' "$gate" "$(sed -n "s/^#   ${gate}  *//p" "${BASH_SOURCE[0]}" | head -1)"
+    done
+    echo ""
+    echo "APPSTATE is compared inside OBJECTS, so --only APPSTATE runs that gate."
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --only)
+            [ $# -ge 2 ] || { echo "error: --only needs labels, e.g. --only RUN,EXECUTE" >&2; exit 2; }
+            ONLY="$2"
+            shift 2
+            ;;
+        --only=*) ONLY="${1#--only=}"; shift ;;
+        --list) list_gates; exit 0 ;;
+        --keep) KEEP="--keep"; shift ;;
+        --help|-h) usage; exit 0 ;;
+        -*) echo "error: unknown option '$1'" >&2; usage >&2; exit 2 ;;
+        *) echo "error: unexpected argument '$1' (did you mean --only $1?)" >&2; exit 2 ;;
+    esac
+done
+
+# `--only` is a filter, not a promise: a label no gate answers would run nothing
+# and exit 0, which is the worst way to be wrong. `APPSTATE` is the one alias --
+# the OBJECTS gate compares it -- and this rewrites it to the gate that does.
+if [ -n "$ONLY" ]; then
+    ONLY=$(echo "$ONLY" | tr 'a-z' 'A-Z' | sed 's/ //g')
+    resolved=""
+    for label in ${ONLY//,/ }; do
+        case "$label" in
+            APPSTATE) label="OBJECTS" ;;
+        esac
+        known=0
+        for gate in "${GATES[@]}"; do
+            [ "$gate" = "$label" ] && known=1
+        done
+        [ "$known" = 1 ] || { echo "error: '$label' is not a gate. The gates are: ${GATES[*]}" >&2; exit 2; }
+        resolved="${resolved:+$resolved,}$label"
+    done
+    ONLY="$resolved"
+fi
+
+want() {
+    [ -z "$ONLY" ] && return 0
+    case ",$ONLY," in
+        *",$1,"*) return 0 ;;
+    esac
+    return 1
+}
+
 REF_SCRIPT="${REF_SCRIPT:-/tmp/refscript}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUST_DIR="$(cd "$HERE/../.." && pwd)"
 REPO_ROOT="$(cd "$RUST_DIR/.." && pwd)"
 WORK="${WORK:-/tmp/engine-sim-script-parity}"
 
-export CARGO_HOME="${CARGO_HOME:-/tmp/cargo-home}"
-export PATH="/tmp/rust-toolchain/bin:$PATH"
+# The compiler, and the flags it needs: asked, not assumed. See `toolchain.sh`.
+source "$HERE/toolchain.sh"
 
 if [ ! -f "$REF_SCRIPT/librefscript.a" ]; then
     echo "== building the scripting reference (first run only) =="
@@ -191,85 +264,18 @@ if [ "${RESOLVED_GAP:-0}" = "1" ]; then
     exit 0
 fi
 
-echo "== gate IR: parse every script =="
-# `tools/parity/engines/` is in here too: the fixtures the DRIVE gate runs are
-# scripts like any other, and the original's resolve/validate stages are what
-# caught them writing a vehicle the original cannot resolve.
-"$RUST_DIR/target/release/examples/corpus_check" "$REPO_ROOT/es" "$REPO_ROOT/assets" \
-    "$REPO_ROOT/rust/tools/parity/engines"
-
-FILES=$(find "$REPO_ROOT/es" "$REPO_ROOT/assets" "$REPO_ROOT/rust/tools/parity/engines" -name '*.mr' | sort)
-COUNT=0
+# `IR` sets both of these; a `--only` run that skips it still has to reach the end
+# of this file without an unbound variable.
 MISMATCHES=0
 
-for file in $FILES; do
-    relative="${file#$REPO_ROOT/}"
-    (
-        cd "$REPO_ROOT"
-        "$IR_DUMP" "$relative" > "$WORK/rust.ir" 2> "$WORK/rust.err"
-    ) || { echo "FAIL $relative (rust): $(cat "$WORK/rust.err")"; MISMATCHES=$((MISMATCHES + 1)); continue; }
+# Helpers the gates share, defined once above the gates that call them.
 
-    "$WORK/script_reference" --ir "$WORK/rust.ir" > "$WORK/cpp.ir" 2> "$WORK/cpp.err" \
-        || { echo "FAIL $relative (oracle): $(head -3 "$WORK/cpp.err")"; MISMATCHES=$((MISMATCHES + 1)); continue; }
-
-    if ! python3 "$HERE/compare_ir.py" "$WORK/rust.ir" "$WORK/cpp.ir" --quiet > "$WORK/diff.txt" 2>&1; then
-        echo "FAIL $relative: $(head -3 "$WORK/diff.txt" | tr '\n' ' ')"
-        MISMATCHES=$((MISMATCHES + 1))
-        continue
-    fi
-
-    # The oracle also runs the original resolve/validate stages on the graph the
-    # Rust parser produced: types, ports, aliases and defaults all have to hold
-    # up under the original rules.
-    if ! "$WORK/script_reference" --check "$relative" "$WORK/rust.ir" > "$WORK/check.txt" 2>&1; then
-        echo "FAIL $relative (validate): $(head -3 "$WORK/check.txt" | tr '\n' ' ')"
-        MISMATCHES=$((MISMATCHES + 1))
-        continue
-    fi
-
-    COUNT=$((COUNT + 1))
-done
-
-echo "-- $COUNT files round-tripped and validated, $MISMATCHES mismatches"
-
-echo "== gate RUN: build and simulate assets/main.mr, both sides =="
-"$IR_DUMP" assets/main.mr > "$WORK/main.ir"
-
-# The point of the port: the script's engine, built by the port's own front end
-# and simulated by the port's own `engine-sim-core`. It prints the same 98-line
-# header and the same per-frame fields as the reference -- physics, gas dynamics,
-# synthesizer input and rendered audio -- so the whole 16 265-line trace is one
-# diff.
-"$SCRIPT_TRACE" assets/main.mr > "$WORK/main.port.trace" 2> "$WORK/main.port.err" \
-    || { echo "FAIL: the port could not run assets/main.mr"; head -20 "$WORK/main.port.err"; exit 1; }
-
-if [ -f "$REPO_ROOT/rust/crates/engine-sim-script/fixtures/main_engine.trace" ] && \
-   [ "${UPDATE_FIXTURE:-}" != "1" ]; then
-    "$WORK/script_reference" --run assets/main.mr "$WORK/main.ir" 400 > "$WORK/main.trace" 2> "$WORK/main.err" \
-        || { echo "FAIL: the oracle could not run assets/main.mr"; head -20 "$WORK/main.err"; exit 1; }
-
-    if diff -q "$REPO_ROOT/rust/crates/engine-sim-script/fixtures/main_engine.trace" "$WORK/main.trace" >/dev/null; then
-        echo "PASS: $(( $(wc -l < "$WORK/main.trace") )) engine/trace checkpoints match the recorded fixture"
-    else
-        echo "FAIL: engine trace differs from the recorded fixture"
-        diff "$REPO_ROOT/rust/crates/engine-sim-script/fixtures/main_engine.trace" "$WORK/main.trace" | head -20
-        exit 1
-    fi
-
-    if diff -q "$WORK/main.trace" "$WORK/main.port.trace" >/dev/null; then
-        echo "PASS: the port's own engine reproduces all $(( $(wc -l < "$WORK/main.port.trace") )) lines of it"
-    else
-        echo "FAIL: the port's own engine does not match the reference"
-        diff "$WORK/main.trace" "$WORK/main.port.trace" | head -20
-        exit 1
-    fi
-else
-    mkdir -p "$REPO_ROOT/rust/crates/engine-sim-script/fixtures"
-    "$WORK/script_reference" --run assets/main.mr "$WORK/main.ir" 400 \
-        > "$REPO_ROOT/rust/crates/engine-sim-script/fixtures/main_engine.trace" 2> "$WORK/main.err" \
-        || { echo "FAIL: the oracle could not run assets/main.mr"; head -30 "$WORK/main.err"; exit 1; }
-    echo "recorded rust/crates/engine-sim-script/fixtures/main_engine.trace"
-fi
+# `DRIVEN`'s oracle reads the IR `RUN` produces. Under `--only`, a gate can be the
+# first to run, so it makes the IR itself: otherwise the label would mean "this
+# gate, provided the earlier one ran".
+main_ir() {
+    "$IR_DUMP" assets/main.mr > "$WORK/main.ir"
+}
 
 # A *frame* is one simulation step, not a fixed amount of time: how long a run is
 # depends on the engine's simulation frequency, which is 20 kHz for the assets and
@@ -288,54 +294,6 @@ frames_for() {
     python3 -c "import struct; print(int(round(struct.unpack('>d', bytes.fromhex('$frequency'))[0] * $seconds)))"
 }
 
-# The RUN gate cranks: the starter is held for all 400 frames and the ignition is
-# off, which is the application before `S` and `A` are pressed. Nothing in it
-# fires, so nothing in it can catch a difference in combustion. This gate presses
-# the keys -- ignition on, starter held for a second and released, throttle wide
-# open -- and runs two seconds of a running engine, where every firing has to land
-# on the same crank angle on both sides. Two, not one: the starter is released at
-# one second, so with a one-second window it was released on the *last frame* and
-# the gate had only ever traced an engine overpowering a connected starter. The
-# second second is the first time it traces one running free of it.
-# `PARITY_THROTTLE` is the engine's *speed control*, the channel the application's
-# keys drive, and one is wide open.
-echo "== gate DRIVEN: a running engine, both sides =="
-DRIVEN_SECONDS=${DRIVEN_SECONDS:-2}
-DRIVEN_STEPS=$(frames_for assets/main.mr "$DRIVEN_SECONDS") || exit 1
-echo "-- $DRIVEN_SECONDS s of engine time at main.mr's frequency: $DRIVEN_STEPS frames"
-
-PARITY_STEPS="$DRIVEN_STEPS" PARITY_THROTTLE=1 PARITY_STARTER_SECONDS=1 PARITY_IGNITION=1 \
-    "$SCRIPT_TRACE" assets/main.mr > "$WORK/driven.port.trace" 2> "$WORK/driven.port.err" \
-    || { echo "FAIL: the port could not drive assets/main.mr"; head -20 "$WORK/driven.port.err"; exit 1; }
-
-PARITY_STEPS="$DRIVEN_STEPS" PARITY_THROTTLE=1 PARITY_STARTER_SECONDS=1 PARITY_IGNITION=1 \
-    "$WORK/script_reference" --run assets/main.mr "$WORK/main.ir" "$DRIVEN_STEPS" \
-        > "$WORK/driven.trace" 2> "$WORK/driven.err" \
-    || { echo "FAIL: the oracle could not drive assets/main.mr"; head -20 "$WORK/driven.err"; exit 1; }
-
-if diff -q "$WORK/driven.trace" "$WORK/driven.port.trace" >/dev/null; then
-    echo "PASS: $(( $(wc -l < "$WORK/driven.trace") )) checkpoints of a running engine are identical"
-else
-    echo "FAIL: a running engine diverges from the original"
-    diff "$WORK/driven.trace" "$WORK/driven.port.trace" | head -20
-    exit 1
-fi
-
-# The drivetrain. Both branches of `EngineSimApplication::loadScript`'s rule have
-# to be gated, because each one hides the other: a script that publishes a vehicle
-# and a transmission has to move *that* car, and a script that publishes neither
-# has to move the application's. Either comparison is also the only place the gear
-# ratios can be seen at all -- `Transmission` keeps them protected -- and they only
-# reach the trace when the engine is in gear, so both runs engage first and let the
-# clutch out at wide-open throttle.
-echo "== gate DRIVE: the script's own vehicle and transmission =="
-DRIVE_SECONDS=${DRIVE_SECONDS:-2}
-
-# First gear with the clutch out, which is what the three drives below say they do
-# and what their comments always said. Until the `drive_one` fix these were empty
-# and every drive ran in neutral -- the gear ratios never reached a trace.
-DRIVE_GEAR=${DRIVE_GEAR:-1}
-DRIVE_CLUTCH=${DRIVE_CLUTCH:-1}
 drive_one() {
     local name="$1" script="$2" ir="$3"
     local seconds="${4:-$DRIVE_SECONDS}"
@@ -371,322 +329,494 @@ drive_one() {
     fi
 }
 
-# From the script: the bike's 500 kg, five ratios and 50 ft-lb clutch.
-DRIVE_SCRIPT="$HERE/engines/engines_atg-video-1_01_honda_trx520.mr"
-"$IR_DUMP" "$DRIVE_SCRIPT" > "$WORK/drive_from_script.ir"
-drive_one drive_from_script "$DRIVE_SCRIPT" "$WORK/drive_from_script.ir"
+gate_ir() {
+    echo "== gate IR: parse every script =="
+    # `tools/parity/engines/` is in here too: the fixtures the DRIVE gate runs are
+    # scripts like any other, and the original's resolve/validate stages are what
+    # caught them writing a vehicle the original cannot resolve.
+    "$RUST_DIR/target/release/examples/corpus_check" "$REPO_ROOT/es" "$REPO_ROOT/assets" \
+        "$REPO_ROOT/rust/tools/parity/engines"
 
-# From the script as far as it goes: a 900 kg car of its own, the application's
-# gearbox behind it. `loadScript` decides per object, so this run is what catches a
-# port that swapped both or neither.
-DRIVE_MIXED="$HERE/engines/vehicle_without_transmission.mr"
-"$IR_DUMP" "$DRIVE_MIXED" > "$WORK/drive_mixed.ir"
-drive_one drive_mixed "$DRIVE_MIXED" "$WORK/drive_mixed.ir"
+    FILES=$(find "$REPO_ROOT/es" "$REPO_ROOT/assets" "$REPO_ROOT/rust/tools/parity/engines" -name '*.mr' | sort)
+    COUNT=0
+    MISMATCHES=0
 
-# From the application: the same engine with no vehicle and no transmission.
-DRIVE_FALLBACK="$HERE/engines/drivetrain_from_application.mr"
-"$IR_DUMP" "$DRIVE_FALLBACK" > "$WORK/drive_fallback.ir"
-drive_one drive_fallback "$DRIVE_FALLBACK" "$WORK/drive_fallback.ir"
+    for file in $FILES; do
+        relative="${file#$REPO_ROOT/}"
+        (
+            cd "$REPO_ROOT"
+            "$IR_DUMP" "$relative" > "$WORK/rust.ir" 2> "$WORK/rust.err"
+        ) || { echo "FAIL $relative (rust): $(cat "$WORK/rust.err")"; MISMATCHES=$((MISMATCHES + 1)); continue; }
 
-# Every engine asset, driven through its own gearbox. `DRIVE` drives three scripts
-# for two seconds, deeply; this drives all twenty for half a second each, and
-# compares only the values a drivetrain moves, because the rest of a trace is
-# audio -- a second of engine time is twenty-two thousand sample lines per side.
-# The engine-time window is the one `RUNNING` uses, and the gear and clutch are
-# engaged so the load reaches the crank rather than free-revving past it.
-echo "== gate DRIVE_ALL: every engine, in its own gearbox =="
-DRIVE_ALL_SECONDS=${DRIVE_ALL_SECONDS:-0.5}
-DRIVE_ALL_FIELDS=${DRIVE_ALL_FIELDS:-crank_theta,crank_v_theta,crank_cycle_angle,dyno_torque,frame_steps}
-export PARITY_FIELDS="$DRIVE_ALL_FIELDS"
-DRIVE_STARTER=0.3
-DRIVE_GEAR=1
-DRIVE_CLUTCH=1
+        "$WORK/script_reference" --ir "$WORK/rust.ir" > "$WORK/cpp.ir" 2> "$WORK/cpp.err" \
+            || { echo "FAIL $relative (oracle): $(head -3 "$WORK/cpp.err")"; MISMATCHES=$((MISMATCHES + 1)); continue; }
 
-drive_all_count=0
-for wrapper in "$HERE"/engines/engines_*.mr; do
-    "$IR_DUMP" "$wrapper" > "$WORK/drive_all.ir" 2>/dev/null || continue
-    drive_one "drive_all_$(basename "$wrapper" .mr)" "$wrapper" "$WORK/drive_all.ir" "$DRIVE_ALL_SECONDS"
-    drive_all_count=$((drive_all_count + 1))
-done
+        if ! python3 "$HERE/compare_ir.py" "$WORK/rust.ir" "$WORK/cpp.ir" --quiet > "$WORK/diff.txt" 2>&1; then
+            echo "FAIL $relative: $(head -3 "$WORK/diff.txt" | tr '\n' ' ')"
+            MISMATCHES=$((MISMATCHES + 1))
+            continue
+        fi
 
-unset PARITY_FIELDS
-DRIVE_STARTER=
-DRIVE_GEAR=
-DRIVE_CLUTCH=
+        # The oracle also runs the original resolve/validate stages on the graph the
+        # Rust parser produced: types, ports, aliases and defaults all have to hold
+        # up under the original rules.
+        if ! "$WORK/script_reference" --check "$relative" "$WORK/rust.ir" > "$WORK/check.txt" 2>&1; then
+            echo "FAIL $relative (validate): $(head -3 "$WORK/check.txt" | tr '\n' ' ')"
+            MISMATCHES=$((MISMATCHES + 1))
+            continue
+        fi
 
-echo "-- $drive_all_count engines driven for $DRIVE_ALL_SECONDS s each, comparing $DRIVE_ALL_FIELDS"
+        COUNT=$((COUNT + 1))
+    done
 
-# Every engine asset, running. `ENGINES` runs all 22 with the starter held and the
-# ignition off -- one firing cycle short of an engine -- and `DRIVE` drives three of
-# them for two seconds. This one gives every engine a spark and a wide-open throttle
-# for half a second of engine time (the starter lets go after 0.3 s), so a wrong
-# firing order, a wrong advance curve or a `rand()` consumed out of order has to
-# show up on the engine it belongs to rather than only on the three in `DRIVE`.
-# Free-revving, because in gear an engine that starts from rest spends the whole
-# window being dragged round at cranking speed: `chamber_lit` stays zero and the
-# gate would be measuring the clutch. Thirteen of these catch inside the window and
-# seven do not -- the Merlin's starter cannot turn it at all in that time -- and
-# both states are worth comparing, so the count is reported rather than required.
-# (It was reported as eleven when the window was a fixed 6 000 frames, which was a
-# different amount of engine time on every one of them.)
-echo "== gate RUNNING: every engine asset, cranking to running =="
-#
-# A *frame* is one simulation step (`startFrame(timestep * 0.1)`), so a fixed
-# frame count is not a fixed amount of engine time: 8 000 frames was 0.20 s on the
-# 40 kHz TRX520 and 1.14 s on the 7 kHz Merlin, and the gate was quietly asking
-# the fast engines a much smaller question. The window is now 0.5 s of engine
-# time for every engine -- `SIMULATION_FREQUENCY / 2` frames -- which costs the
-# same total (the average engine is ~16 kHz) and means the same thing everywhere.
-RUNNING_SECONDS=0.5
-DRIVE_STARTER=0.3
-DRIVE_GEAR=
-DRIVE_CLUTCH=
-running_count=0
-running_fired=0
+    echo "-- $COUNT files round-tripped and validated, $MISMATCHES mismatches"
+}
 
-for wrapper in "$HERE"/engines/engines_*.mr; do
-    "$IR_DUMP" "$wrapper" > "$WORK/running.ir" 2>/dev/null || continue
+gate_run() {
+    echo "== gate RUN: build and simulate assets/main.mr, both sides =="
+    main_ir
 
-    drive_one "running_$(basename "$wrapper" .mr)" "$wrapper" "$WORK/running.ir" "$RUNNING_SECONDS"
-    running_count=$((running_count + 1))
-    trace="$WORK/running_$(basename "$wrapper" .mr).trace"
-    # one process, not a pipe: under `pipefail` a satisfied `grep -q` is a SIGPIPE
-    # for the first grep and the pipeline reports failure
-    if awk -F, '$2 == "chamber_lit" && $3 != "0000000000000000" { found = 1 } END { exit !found }' "$trace"; then
-        running_fired=$((running_fired + 1))
+    # The point of the port: the script's engine, built by the port's own front end
+    # and simulated by the port's own `engine-sim-core`. It prints the same 98-line
+    # header and the same per-frame fields as the reference -- physics, gas dynamics,
+    # synthesizer input and rendered audio -- so the whole 16 265-line trace is one
+    # diff.
+    "$SCRIPT_TRACE" assets/main.mr > "$WORK/main.port.trace" 2> "$WORK/main.port.err" \
+        || { echo "FAIL: the port could not run assets/main.mr"; head -20 "$WORK/main.port.err"; exit 1; }
+
+    if [ -f "$REPO_ROOT/rust/crates/engine-sim-script/fixtures/main_engine.trace" ] && \
+       [ "${UPDATE_FIXTURE:-}" != "1" ]; then
+        "$WORK/script_reference" --run assets/main.mr "$WORK/main.ir" 400 > "$WORK/main.trace" 2> "$WORK/main.err" \
+            || { echo "FAIL: the oracle could not run assets/main.mr"; head -20 "$WORK/main.err"; exit 1; }
+
+        if diff -q "$REPO_ROOT/rust/crates/engine-sim-script/fixtures/main_engine.trace" "$WORK/main.trace" >/dev/null; then
+            echo "PASS: $(( $(wc -l < "$WORK/main.trace") )) engine/trace checkpoints match the recorded fixture"
+        else
+            echo "FAIL: engine trace differs from the recorded fixture"
+            diff "$REPO_ROOT/rust/crates/engine-sim-script/fixtures/main_engine.trace" "$WORK/main.trace" | head -20
+            exit 1
+        fi
+
+        if diff -q "$WORK/main.trace" "$WORK/main.port.trace" >/dev/null; then
+            echo "PASS: the port's own engine reproduces all $(( $(wc -l < "$WORK/main.port.trace") )) lines of it"
+        else
+            echo "FAIL: the port's own engine does not match the reference"
+            diff "$WORK/main.trace" "$WORK/main.port.trace" | head -20
+            exit 1
+        fi
+    else
+        mkdir -p "$REPO_ROOT/rust/crates/engine-sim-script/fixtures"
+        "$WORK/script_reference" --run assets/main.mr "$WORK/main.ir" 400 \
+            > "$REPO_ROOT/rust/crates/engine-sim-script/fixtures/main_engine.trace" 2> "$WORK/main.err" \
+            || { echo "FAIL: the oracle could not run assets/main.mr"; head -30 "$WORK/main.err"; exit 1; }
+        echo "recorded rust/crates/engine-sim-script/fixtures/main_engine.trace"
     fi
-done
+}
 
-unset DRIVE_STARTER DRIVE_GEAR DRIVE_CLUTCH
+gate_driven() {
+    # The RUN gate cranks: the starter is held for all 400 frames and the ignition is
+    # off, which is the application before `S` and `A` are pressed. Nothing in it
+    # fires, so nothing in it can catch a difference in combustion. This gate presses
+    # the keys -- ignition on, starter held for a second and released, throttle wide
+    # open -- and runs two seconds of a running engine, where every firing has to land
+    # on the same crank angle on both sides. Two, not one: the starter is released at
+    # one second, so with a one-second window it was released on the *last frame* and
+    # the gate had only ever traced an engine overpowering a connected starter. The
+    # second second is the first time it traces one running free of it.
+    # `PARITY_THROTTLE` is the engine's *speed control*, the channel the application's
+    # keys drive, and one is wide open.
+    echo "== gate DRIVEN: a running engine, both sides =="
+    DRIVEN_SECONDS=${DRIVEN_SECONDS:-2}
+    DRIVEN_STEPS=$(frames_for assets/main.mr "$DRIVEN_SECONDS") || exit 1
+    echo "-- $DRIVEN_SECONDS s of engine time at main.mr's frequency: $DRIVEN_STEPS frames"
 
-echo "-- $running_fired of them catch inside it (the starter is released after 0.3 s,"
-echo "--   and half a second of cranking is not enough for the rest -- see the plan, 8.8)"
+    # The oracle reads the IR `RUN` writes; `--only DRIVEN` has to make it itself.
+    main_ir
 
-# The node graph the IR generates: every fixture, plus every script under
-# `assets/`, against a live reference (`--record` rewrites the fixtures).
-echo "== gate GRAPH: the assembled node graph of every graph fixture =="
-python3 "$HERE/run_graph.py" || exit 1
+    PARITY_STEPS="$DRIVEN_STEPS" PARITY_THROTTLE=1 PARITY_STARTER_SECONDS=1 PARITY_IGNITION=1 \
+        "$SCRIPT_TRACE" assets/main.mr > "$WORK/driven.port.trace" 2> "$WORK/driven.port.err" \
+        || { echo "FAIL: the port could not drive assets/main.mr"; head -20 "$WORK/driven.port.err"; exit 1; }
 
-# And the layer above it: the values that graph computes.
-echo "== gate VALUES: what every port computes =="
-python3 "$HERE/run_graph.py" --values || exit 1
+    PARITY_STEPS="$DRIVEN_STEPS" PARITY_THROTTLE=1 PARITY_STARTER_SECONDS=1 PARITY_IGNITION=1 \
+        "$WORK/script_reference" --run assets/main.mr "$WORK/main.ir" "$DRIVEN_STEPS" \
+            > "$WORK/driven.trace" 2> "$WORK/driven.err" \
+        || { echo "FAIL: the oracle could not drive assets/main.mr"; head -20 "$WORK/driven.err"; exit 1; }
 
-# And the objects the data nodes generate -- curves (`function`, `fuel`,
-# `piston`, `connecting_rod`, `crankshaft`, `vehicle`) and the structure the
-# actions build (`add_cylinder`, `set_cylinder_head`, `add_rod_journal`).
-echo "== gate OBJECTS and SETTINGS: the objects and settings a script makes =="
-objects_failures=0
-appstate_failures=0
-objects_scripts=0
-while IFS= read -r script; do
-    "$IR_DUMP" "$script" > "$WORK/objects.ir" 2>/dev/null || continue
-    objects_scripts=$((objects_scripts + 1))
-
-    "$WORK/script_reference" --objects "$script" "$WORK/objects.ir" > "$WORK/objects.ref" 2>"$WORK/objects.err" \
-        || { echo "FAIL: the reference could not run $script"; head -5 "$WORK/objects.err"; exit 1; }
-
-    "$GRAPH_DUMP" --objects "$script" > "$WORK/objects.port" 2>/dev/null
-
-    if ! diff -q "$WORK/objects.ref" "$WORK/objects.port" > /dev/null; then
-        echo "FAIL: $script generates different objects"
-        diff "$WORK/objects.ref" "$WORK/objects.port" | head -10
-        objects_failures=$((objects_failures + 1))
+    if diff -q "$WORK/driven.trace" "$WORK/driven.port.trace" >/dev/null; then
+        echo "PASS: $(( $(wc -l < "$WORK/driven.trace") )) checkpoints of a running engine are identical"
+    else
+        echo "FAIL: a running engine diverges from the original"
+        diff "$WORK/driven.trace" "$WORK/driven.port.trace" | head -20
+        exit 1
     fi
+}
 
-    # The application settings are the one piece of script state no object holds.
-    "$WORK/script_reference" --settings "$script" "$WORK/objects.ir" > "$WORK/settings.ref" 2>/dev/null \
-        || { echo "FAIL: the reference could not run $script (settings)"; exit 1; }
+gate_drive() {
+    # The drivetrain. Both branches of `EngineSimApplication::loadScript`'s rule have
+    # to be gated, because each one hides the other: a script that publishes a vehicle
+    # and a transmission has to move *that* car, and a script that publishes neither
+    # has to move the application's. Either comparison is also the only place the gear
+    # ratios can be seen at all -- `Transmission` keeps them protected -- and they only
+    # reach the trace when the engine is in gear, so both runs engage first and let the
+    # clutch out at wide-open throttle.
+    echo "== gate DRIVE: the script's own vehicle and transmission =="
+    DRIVE_SECONDS=${DRIVE_SECONDS:-2}
 
-    "$GRAPH_DUMP" --settings "$script" > "$WORK/settings.port" 2>/dev/null
+    # First gear with the clutch out, which is what the three drives below say they do
+    # and what their comments always said. Until the `drive_one` fix these were empty
+    # and every drive ran in neutral -- the gear ratios never reached a trace.
+    DRIVE_GEAR=${DRIVE_GEAR:-1}
+    DRIVE_CLUTCH=${DRIVE_CLUTCH:-1}
 
-    if ! diff -q "$WORK/settings.ref" "$WORK/settings.port" > /dev/null; then
-        echo "FAIL: $script writes different settings"
-        diff "$WORK/settings.ref" "$WORK/settings.port" | head -10
-        objects_failures=$((objects_failures + 1))
+    # From the script: the bike's 500 kg, five ratios and 50 ft-lb clutch.
+    DRIVE_SCRIPT="$HERE/engines/engines_atg-video-1_01_honda_trx520.mr"
+    "$IR_DUMP" "$DRIVE_SCRIPT" > "$WORK/drive_from_script.ir"
+    drive_one drive_from_script "$DRIVE_SCRIPT" "$WORK/drive_from_script.ir"
+
+    # From the script as far as it goes: a 900 kg car of its own, the application's
+    # gearbox behind it. `loadScript` decides per object, so this run is what catches a
+    # port that swapped both or neither.
+    DRIVE_MIXED="$HERE/engines/vehicle_without_transmission.mr"
+    "$IR_DUMP" "$DRIVE_MIXED" > "$WORK/drive_mixed.ir"
+    drive_one drive_mixed "$DRIVE_MIXED" "$WORK/drive_mixed.ir"
+
+    # From the application: the same engine with no vehicle and no transmission.
+    DRIVE_FALLBACK="$HERE/engines/drivetrain_from_application.mr"
+    "$IR_DUMP" "$DRIVE_FALLBACK" > "$WORK/drive_fallback.ir"
+    drive_one drive_fallback "$DRIVE_FALLBACK" "$WORK/drive_fallback.ir"
+}
+
+gate_drive_all() {
+    # Every engine asset, driven through its own gearbox. `DRIVE` drives three scripts
+    # for two seconds, deeply; this drives all twenty for half a second each, and
+    # compares only the values a drivetrain moves, because the rest of a trace is
+    # audio -- a second of engine time is twenty-two thousand sample lines per side.
+    # The engine-time window is the one `RUNNING` uses, and the gear and clutch are
+    # engaged so the load reaches the crank rather than free-revving past it.
+    echo "== gate DRIVE_ALL: every engine, in its own gearbox =="
+    DRIVE_ALL_SECONDS=${DRIVE_ALL_SECONDS:-0.5}
+    DRIVE_ALL_FIELDS=${DRIVE_ALL_FIELDS:-crank_theta,crank_v_theta,crank_cycle_angle,dyno_torque,frame_steps}
+    export PARITY_FIELDS="$DRIVE_ALL_FIELDS"
+    DRIVE_STARTER=0.3
+    DRIVE_GEAR=1
+    DRIVE_CLUTCH=1
+
+    drive_all_count=0
+    for wrapper in "$HERE"/engines/engines_*.mr; do
+        "$IR_DUMP" "$wrapper" > "$WORK/drive_all.ir" 2>/dev/null || continue
+        drive_one "drive_all_$(basename "$wrapper" .mr)" "$wrapper" "$WORK/drive_all.ir" "$DRIVE_ALL_SECONDS"
+        drive_all_count=$((drive_all_count + 1))
+    done
+
+    unset PARITY_FIELDS
+    DRIVE_STARTER=
+    DRIVE_GEAR=
+    DRIVE_CLUTCH=
+
+    echo "-- $drive_all_count engines driven for $DRIVE_ALL_SECONDS s each, comparing $DRIVE_ALL_FIELDS"
+}
+
+gate_running() {
+    # Every engine asset, running. `ENGINES` runs all 22 with the starter held and the
+    # ignition off -- one firing cycle short of an engine -- and `DRIVE` drives three of
+    # them for two seconds. This one gives every engine a spark and a wide-open throttle
+    # for half a second of engine time (the starter lets go after 0.3 s), so a wrong
+    # firing order, a wrong advance curve or a `rand()` consumed out of order has to
+    # show up on the engine it belongs to rather than only on the three in `DRIVE`.
+    # Free-revving, because in gear an engine that starts from rest spends the whole
+    # window being dragged round at cranking speed: `chamber_lit` stays zero and the
+    # gate would be measuring the clutch. Thirteen of these catch inside the window and
+    # seven do not -- the Merlin's starter cannot turn it at all in that time -- and
+    # both states are worth comparing, so the count is reported rather than required.
+    # (It was reported as eleven when the window was a fixed 6 000 frames, which was a
+    # different amount of engine time on every one of them.)
+    echo "== gate RUNNING: every engine asset, cranking to running =="
+    #
+    # A *frame* is one simulation step (`startFrame(timestep * 0.1)`), so a fixed
+    # frame count is not a fixed amount of engine time: 8 000 frames was 0.20 s on the
+    # 40 kHz TRX520 and 1.14 s on the 7 kHz Merlin, and the gate was quietly asking
+    # the fast engines a much smaller question. The window is now 0.5 s of engine
+    # time for every engine -- `SIMULATION_FREQUENCY / 2` frames -- which costs the
+    # same total (the average engine is ~16 kHz) and means the same thing everywhere.
+    RUNNING_SECONDS=0.5
+    DRIVE_STARTER=0.3
+    DRIVE_GEAR=
+    DRIVE_CLUTCH=
+    running_count=0
+    running_fired=0
+
+    for wrapper in "$HERE"/engines/engines_*.mr; do
+        "$IR_DUMP" "$wrapper" > "$WORK/running.ir" 2>/dev/null || continue
+
+        drive_one "running_$(basename "$wrapper" .mr)" "$wrapper" "$WORK/running.ir" "$RUNNING_SECONDS"
+        running_count=$((running_count + 1))
+        trace="$WORK/running_$(basename "$wrapper" .mr).trace"
+        # one process, not a pipe: under `pipefail` a satisfied `grep -q` is a SIGPIPE
+        # for the first grep and the pipeline reports failure
+        if awk -F, '$2 == "chamber_lit" && $3 != "0000000000000000" { found = 1 } END { exit !found }' "$trace"; then
+            running_fired=$((running_fired + 1))
+        fi
+    done
+
+    unset DRIVE_STARTER DRIVE_GEAR DRIVE_CLUTCH
+
+    echo "-- $running_fired of them catch inside it (the starter is released after 0.3 s,"
+    echo "--   and half a second of cranking is not enough for the rest -- see the plan, 8.8)"
+}
+
+gate_graph() {
+    # The node graph the IR generates: every fixture, plus every script under
+    # `assets/`, against a live reference (`--record` rewrites the fixtures).
+    echo "== gate GRAPH: the assembled node graph of every graph fixture =="
+    python3 "$HERE/run_graph.py" || exit 1
+}
+
+gate_values() {
+    # And the layer above it: the values that graph computes.
+    echo "== gate VALUES: what every port computes =="
+    python3 "$HERE/run_graph.py" --values || exit 1
+}
+
+gate_objects() {
+    # And the objects the data nodes generate -- curves (`function`, `fuel`,
+    # `piston`, `connecting_rod`, `crankshaft`, `vehicle`) and the structure the
+    # actions build (`add_cylinder`, `set_cylinder_head`, `add_rod_journal`).
+    echo "== gate OBJECTS and SETTINGS: the objects and settings a script makes =="
+    objects_failures=0
+    appstate_failures=0
+    objects_scripts=0
+    while IFS= read -r script; do
+        "$IR_DUMP" "$script" > "$WORK/objects.ir" 2>/dev/null || continue
+        objects_scripts=$((objects_scripts + 1))
+
+        "$WORK/script_reference" --objects "$script" "$WORK/objects.ir" > "$WORK/objects.ref" 2>"$WORK/objects.err" \
+            || { echo "FAIL: the reference could not run $script"; head -5 "$WORK/objects.err"; exit 1; }
+
+        "$GRAPH_DUMP" --objects "$script" > "$WORK/objects.port" 2>/dev/null
+
+        if ! diff -q "$WORK/objects.ref" "$WORK/objects.port" > /dev/null; then
+            echo "FAIL: $script generates different objects"
+            diff "$WORK/objects.ref" "$WORK/objects.port" | head -10
+            objects_failures=$((objects_failures + 1))
+        fi
+
+        # The application settings are the one piece of script state no object holds.
+        "$WORK/script_reference" --settings "$script" "$WORK/objects.ir" > "$WORK/settings.ref" 2>/dev/null \
+            || { echo "FAIL: the reference could not run $script (settings)"; exit 1; }
+
+        "$GRAPH_DUMP" --settings "$script" > "$WORK/settings.port" 2>/dev/null
+
+        if ! diff -q "$WORK/settings.ref" "$WORK/settings.port" > /dev/null; then
+            echo "FAIL: $script writes different settings"
+            diff "$WORK/settings.ref" "$WORK/settings.port" | head -10
+            objects_failures=$((objects_failures + 1))
+        fi
+
+        # One layer up: what `configure()` derives from the settings. The reference
+        # runs the same script through the same pipeline and converts the colours
+        # with the transcription upstream's `ysColor` was checked against.
+        "$WORK/script_reference" --app-state "$script" "$WORK/objects.ir" > "$WORK/appstate.ref" 2>/dev/null \
+            || { echo "FAIL: the reference could not run $script (app state)"; exit 1; }
+
+        if ! "$GRAPH_DUMP" --app-state "$script" > "$WORK/appstate.port" 2>"$WORK/appstate.err"; then
+            echo "FAIL: the port could not derive the application state of $script"
+            head -5 "$WORK/appstate.err"
+            exit 1
+        fi
+
+        if ! diff -q "$WORK/appstate.ref" "$WORK/appstate.port" > /dev/null; then
+            echo "FAIL: $script derives a different application state"
+            diff "$WORK/appstate.ref" "$WORK/appstate.port" | head -10
+            appstate_failures=$((appstate_failures + 1))
+        fi
+    done < <(find assets -name '*.mr' | sort)
+
+    if [ "$objects_failures" -ne 0 ] || [ "$appstate_failures" -ne 0 ]; then
+        echo "FAIL: $objects_failures of $objects_scripts scripts differ in objects or settings"
+        echo "FAIL: $appstate_failures of $objects_scripts scripts derive a different application state"
+        exit 1
     fi
+    echo "-- $objects_scripts scripts, every generated object and every settings line identical"
+    echo "-- $objects_scripts scripts, every derived application state identical (APPSTATE)"
+}
 
-    # One layer up: what `configure()` derives from the settings. The reference
-    # runs the same script through the same pipeline and converts the colours
-    # with the transcription upstream's `ysColor` was checked against.
-    "$WORK/script_reference" --app-state "$script" "$WORK/objects.ir" > "$WORK/appstate.ref" 2>/dev/null \
-        || { echo "FAIL: the reference could not run $script (app state)"; exit 1; }
+gate_engine() {
+    # And above those: the engine header. `assets/main.mr` is the only script that
+    # builds one, and the header is what `buildEngine` decided -- the name, the
+    # counts, the curves and every part's parameters -- before anything is simulated.
+    echo "== gate ENGINE: the engine a script configures =="
+    "$IR_DUMP" assets/main.mr > "$WORK/main.ir"
+    "$WORK/script_reference" --engine assets/main.mr "$WORK/main.ir" > "$WORK/engine.ref" 2> "$WORK/engine.err" \
+        || { echo "FAIL: the reference could not configure the engine"; head -20 "$WORK/engine.err"; exit 1; }
+    "$GRAPH_DUMP" --engine assets/main.mr > "$WORK/engine.port" 2> "$WORK/engine.port.err" \
+        || { echo "FAIL: the port could not configure the engine"; head -20 "$WORK/engine.port.err"; exit 1; }
 
-    if ! "$GRAPH_DUMP" --app-state "$script" > "$WORK/appstate.port" 2>"$WORK/appstate.err"; then
-        echo "FAIL: the port could not derive the application state of $script"
-        head -5 "$WORK/appstate.err"
+    if ! diff -q "$WORK/engine.ref" "$WORK/engine.port" > /dev/null; then
+        echo "FAIL: the port's engine header differs from the reference"
+        diff "$WORK/engine.ref" "$WORK/engine.port" | head -20
         exit 1
     fi
 
-    if ! diff -q "$WORK/appstate.ref" "$WORK/appstate.port" > /dev/null; then
-        echo "FAIL: $script derives a different application state"
-        diff "$WORK/appstate.ref" "$WORK/appstate.port" | head -10
-        appstate_failures=$((appstate_failures + 1))
+    if ! diff -q "$WORK/engine.ref" "$HERE/engine/main.engine" > /dev/null; then
+        echo "FAIL: the recorded engine header is stale"
+        diff "$HERE/engine/main.engine" "$WORK/engine.ref" | head -20
+        exit 1
     fi
-done < <(find assets -name '*.mr' | sort)
-
-if [ "$objects_failures" -ne 0 ] || [ "$appstate_failures" -ne 0 ]; then
-    echo "FAIL: $objects_failures of $objects_scripts scripts differ in objects or settings"
-    echo "FAIL: $appstate_failures of $objects_scripts scripts derive a different application state"
-    exit 1
-fi
-echo "-- $objects_scripts scripts, every generated object and every settings line identical"
-echo "-- $objects_scripts scripts, every derived application state identical (APPSTATE)"
-
-# And above those: the engine header. `assets/main.mr` is the only script that
-# builds one, and the header is what `buildEngine` decided -- the name, the
-# counts, the curves and every part's parameters -- before anything is simulated.
-echo "== gate ENGINE: the engine a script configures =="
-"$IR_DUMP" assets/main.mr > "$WORK/main.ir"
-"$WORK/script_reference" --engine assets/main.mr "$WORK/main.ir" > "$WORK/engine.ref" 2> "$WORK/engine.err" \
-    || { echo "FAIL: the reference could not configure the engine"; head -20 "$WORK/engine.err"; exit 1; }
-"$GRAPH_DUMP" --engine assets/main.mr > "$WORK/engine.port" 2> "$WORK/engine.port.err" \
-    || { echo "FAIL: the port could not configure the engine"; head -20 "$WORK/engine.port.err"; exit 1; }
-
-if ! diff -q "$WORK/engine.ref" "$WORK/engine.port" > /dev/null; then
-    echo "FAIL: the port's engine header differs from the reference"
-    diff "$WORK/engine.ref" "$WORK/engine.port" | head -20
-    exit 1
-fi
-
-if ! diff -q "$WORK/engine.ref" "$HERE/engine/main.engine" > /dev/null; then
-    echo "FAIL: the recorded engine header is stale"
-    diff "$HERE/engine/main.engine" "$WORK/engine.ref" | head -20
-    exit 1
-fi
-echo "PASS: $(( $(wc -l < "$WORK/engine.ref") )) engine header lines identical, and the recorded fixture still holds"
-
-# The optimizer. `NodeProgram::optimize` folds constant operands into literals and
-# prunes actionless nodes nothing reads; the application never calls it, so the
-# port does not have it. That is only safe if it changes nothing the application
-# can see, and this measures the claim instead of assuming it: every script that
-# builds an engine has to produce the same 98-line header with and without it, and
-# `assets/main.mr` the same trace.
-echo "== gate OPTIMIZE: the optimizer the application never runs =="
-optimize_failures=0
-optimize_runs=0
-
-# The execute fixtures are piranha's own, so they need piranha's rules; a fixture
-# with a `.stdin` beside it (`reads.mr`) is fed it on both runs.
-compare_optimized() {
-    local script="$1" mode="$2" ir="$3" name="$4" rules="${5:-engine-sim}"
-    local stdin_path="${script%.*}.stdin"
-    [ -f "$stdin_path" ] || stdin_path=/dev/null
-
-    # A run that is *meant* to fail (`throws.mr`) is a result, not an error, so the
-    # exit status is compared rather than required to be zero.
-    local plain_status=0 folded_status=0
-
-    env "PARITY_RULES=$rules" "$WORK/script_reference" "$mode" "$script" "$ir" \
-        > "$WORK/opt.plain" 2> "$WORK/opt.err" < "$stdin_path" || plain_status=$?
-
-    env "PARITY_RULES=$rules" PARITY_OPTIMIZE=1 "$WORK/script_reference" "$mode" "$script" "$ir" \
-        > "$WORK/opt.folded" 2> "$WORK/opt.err" < "$stdin_path" || folded_status=$?
-
-    if [ "$plain_status" -ne "$folded_status" ]; then
-        echo "FAIL: $name exits $plain_status without the optimizer and $folded_status with it"
-        optimize_failures=$((optimize_failures + 1))
-        return
-    fi
-
-    if ! diff -q "$WORK/opt.plain" "$WORK/opt.folded" > /dev/null; then
-        echo "FAIL: $name changes when the optimizer runs"
-        diff "$WORK/opt.plain" "$WORK/opt.folded" | head -10
-        optimize_failures=$((optimize_failures + 1))
-        return
-    fi
-
-    optimize_runs=$((optimize_runs + 1))
+    echo "PASS: $(( $(wc -l < "$WORK/engine.ref") )) engine header lines identical, and the recorded fixture still holds"
 }
 
-compare_optimized assets/main.mr --engine "$WORK/main.ir" "assets/main.mr"
-compare_optimized assets/main.mr --run "$WORK/main.ir" "assets/main.mr's trace"
+gate_optimize() {
+    # The optimizer. `NodeProgram::optimize` folds constant operands into literals and
+    # prunes actionless nodes nothing reads; the application never calls it, so the
+    # port does not have it. That is only safe if it changes nothing the application
+    # can see, and this measures the claim instead of assuming it: every script that
+    # builds an engine has to produce the same 98-line header with and without it, and
+    # `assets/main.mr` the same trace.
+    echo "== gate OPTIMIZE: the optimizer the application never runs =="
+    optimize_failures=0
+    optimize_runs=0
 
-while IFS= read -r wrapper; do
-    "$IR_DUMP" "$wrapper" > "$WORK/opt.ir" 2>/dev/null || continue
-    compare_optimized "$wrapper" --engine "$WORK/opt.ir" "$(basename "$wrapper")"
-done < <(find "$HERE/engines" -name '*.mr' | sort)
+    # The execute fixtures are piranha's own, so they need piranha's rules; a fixture
+    # with a `.stdin` beside it (`reads.mr`) is fed it on both runs.
+    compare_optimized() {
+        local script="$1" mode="$2" ir="$3" name="$4" rules="${5:-engine-sim}"
+        local stdin_path="${script%.*}.stdin"
+        [ -f "$stdin_path" ] || stdin_path=/dev/null
 
-for fixture in "$HERE"/execute/*.mr; do
-    "$IR_DUMP" "$fixture" > "$WORK/opt.ir" 2>/dev/null || continue
-    compare_optimized "$fixture" --execute "$WORK/opt.ir" "$(basename "$fixture")" test
-done
+        # A run that is *meant* to fail (`throws.mr`) is a result, not an error, so the
+        # exit status is compared rather than required to be zero.
+        local plain_status=0 folded_status=0
 
-if [ "$optimize_failures" -ne 0 ]; then
-    echo "FAIL: the optimizer changes $optimize_failures run(s)"
-    exit 1
-fi
-echo "PASS: $optimize_runs runs are identical with and without the optimizer"
+        env "PARITY_RULES=$rules" "$WORK/script_reference" "$mode" "$script" "$ir" \
+            > "$WORK/opt.plain" 2> "$WORK/opt.err" < "$stdin_path" || plain_status=$?
 
-# The audio the traces run on: the impulse responses, decoded both sides.
-echo "== gate WAVE: the impulse responses =="
-if [ ! -x "$RUST_DIR/target/release/examples/wave_dump" ]; then
-    (cd "$RUST_DIR" && cargo build --release --example wave_dump >/dev/null)
-fi
-WAVE_DUMP="$RUST_DIR/target/release/examples/wave_dump"
+        env "PARITY_RULES=$rules" PARITY_OPTIMIZE=1 "$WORK/script_reference" "$mode" "$script" "$ir" \
+            > "$WORK/opt.folded" 2> "$WORK/opt.err" < "$stdin_path" || folded_status=$?
 
-wave_failures=0
-wave_files=0
-while IFS= read -r wave; do
-    wave_files=$((wave_files + 1))
+        if [ "$plain_status" -ne "$folded_status" ]; then
+            echo "FAIL: $name exits $plain_status without the optimizer and $folded_status with it"
+            optimize_failures=$((optimize_failures + 1))
+            return
+        fi
 
-    "$WORK/script_reference" --wave "$wave" > "$WORK/wave.ref" 2> "$WORK/wave.err" \
-        || { echo "FAIL: the reference could not read $wave"; wave_failures=$((wave_failures + 1)); continue; }
+        if ! diff -q "$WORK/opt.plain" "$WORK/opt.folded" > /dev/null; then
+            echo "FAIL: $name changes when the optimizer runs"
+            diff "$WORK/opt.plain" "$WORK/opt.folded" | head -10
+            optimize_failures=$((optimize_failures + 1))
+            return
+        fi
 
-    "$WAVE_DUMP" "$wave" > "$WORK/wave.port" 2> "$WORK/wave.port.err" \
-        || { echo "FAIL: the port could not read $wave: $(head -2 "$WORK/wave.port.err")"; wave_failures=$((wave_failures + 1)); continue; }
+        optimize_runs=$((optimize_runs + 1))
+    }
 
-    if ! diff -q "$WORK/wave.ref" "$WORK/wave.port" > /dev/null; then
-        echo "FAIL: $wave decodes differently"
-        diff "$WORK/wave.ref" "$WORK/wave.port" | head -5
-        wave_failures=$((wave_failures + 1))
+    compare_optimized assets/main.mr --engine "$WORK/main.ir" "assets/main.mr"
+    compare_optimized assets/main.mr --run "$WORK/main.ir" "assets/main.mr's trace"
+
+    while IFS= read -r wrapper; do
+        "$IR_DUMP" "$wrapper" > "$WORK/opt.ir" 2>/dev/null || continue
+        compare_optimized "$wrapper" --engine "$WORK/opt.ir" "$(basename "$wrapper")"
+    done < <(find "$HERE/engines" -name '*.mr' | sort)
+
+    for fixture in "$HERE"/execute/*.mr; do
+        "$IR_DUMP" "$fixture" > "$WORK/opt.ir" 2>/dev/null || continue
+        compare_optimized "$fixture" --execute "$WORK/opt.ir" "$(basename "$fixture")" test
+    done
+
+    if [ "$optimize_failures" -ne 0 ]; then
+        echo "FAIL: the optimizer changes $optimize_failures run(s)"
+        exit 1
     fi
-done < <(find "$REPO_ROOT/es/sound-library" -name '*.wav' | sort)
+    echo "PASS: $optimize_runs runs are identical with and without the optimizer"
+}
 
-if [ "$wave_failures" -ne 0 ]; then
-    echo "FAIL: $wave_failures of $wave_files wave files differ"
-    exit 1
-fi
-echo "PASS: $wave_files impulse responses, every sample identical"
+gate_wave() {
+    # The audio the traces run on: the impulse responses, decoded both sides.
+    echo "== gate WAVE: the impulse responses =="
+    if [ ! -x "$RUST_DIR/target/release/examples/wave_dump" ]; then
+        (cd "$RUST_DIR" && cargo build --release --example wave_dump >/dev/null)
+    fi
+    WAVE_DUMP="$RUST_DIR/target/release/examples/wave_dump"
 
-# And the same trace for every engine in `assets/`. `assets/main.mr` only
-# configures one engine; these reach the parts it does not -- two exhaust
-# systems, five-valve heads, a VTEC valvetrain, a master-and-slave radial, a V12.
-echo "== gate ENGINES: every engine asset, simulated both sides =="
-engine_failures=0
-engine_count=0
-for wrapper in "$HERE"/engines/*.mr; do
-    [ -f "$wrapper" ] || continue
-    name=$(basename "$wrapper" .mr)
+    wave_failures=0
+    wave_files=0
+    while IFS= read -r wave; do
+        wave_files=$((wave_files + 1))
 
-    "$SCRIPT_TRACE" "$wrapper" > "$WORK/engines.port" 2> "$WORK/engines.port.err" \
-        || { echo "FAIL: the port could not run $name: $(head -3 "$WORK/engines.port.err")"; engine_failures=$((engine_failures + 1)); continue; }
+        "$WORK/script_reference" --wave "$wave" > "$WORK/wave.ref" 2> "$WORK/wave.err" \
+            || { echo "FAIL: the reference could not read $wave"; wave_failures=$((wave_failures + 1)); continue; }
 
-    "$IR_DUMP" "$wrapper" > "$WORK/engines.ir" 2>/dev/null
+        "$WAVE_DUMP" "$wave" > "$WORK/wave.port" 2> "$WORK/wave.port.err" \
+            || { echo "FAIL: the port could not read $wave: $(head -2 "$WORK/wave.port.err")"; wave_failures=$((wave_failures + 1)); continue; }
 
-    "$WORK/script_reference" --run "$wrapper" "$WORK/engines.ir" 400 > "$WORK/engines.ref" 2> "$WORK/engines.ref.err" \
-        || { echo "FAIL: the reference could not run $name: $(head -3 "$WORK/engines.ref.err")"; engine_failures=$((engine_failures + 1)); continue; }
+        if ! diff -q "$WORK/wave.ref" "$WORK/wave.port" > /dev/null; then
+            echo "FAIL: $wave decodes differently"
+            diff "$WORK/wave.ref" "$WORK/wave.port" | head -5
+            wave_failures=$((wave_failures + 1))
+        fi
+    done < <(find "$REPO_ROOT/es/sound-library" -name '*.wav' | sort)
 
-    if ! diff -q "$WORK/engines.ref" "$WORK/engines.port" > /dev/null; then
-        echo "FAIL: $name differs from the reference"
-        diff "$WORK/engines.ref" "$WORK/engines.port" | head -10
-        engine_failures=$((engine_failures + 1))
-        continue
+    if [ "$wave_failures" -ne 0 ]; then
+        echo "FAIL: $wave_failures of $wave_files wave files differ"
+        exit 1
+    fi
+    echo "PASS: $wave_files impulse responses, every sample identical"
+}
+
+gate_engines() {
+    # And the same trace for every engine in `assets/`. `assets/main.mr` only
+    # configures one engine; these reach the parts it does not -- two exhaust
+    # systems, five-valve heads, a VTEC valvetrain, a master-and-slave radial, a V12.
+    echo "== gate ENGINES: every engine asset, simulated both sides =="
+    engine_failures=0
+    engine_count=0
+    for wrapper in "$HERE"/engines/*.mr; do
+        [ -f "$wrapper" ] || continue
+        name=$(basename "$wrapper" .mr)
+
+        "$SCRIPT_TRACE" "$wrapper" > "$WORK/engines.port" 2> "$WORK/engines.port.err" \
+            || { echo "FAIL: the port could not run $name: $(head -3 "$WORK/engines.port.err")"; engine_failures=$((engine_failures + 1)); continue; }
+
+        "$IR_DUMP" "$wrapper" > "$WORK/engines.ir" 2>/dev/null
+
+        "$WORK/script_reference" --run "$wrapper" "$WORK/engines.ir" 400 > "$WORK/engines.ref" 2> "$WORK/engines.ref.err" \
+            || { echo "FAIL: the reference could not run $name: $(head -3 "$WORK/engines.ref.err")"; engine_failures=$((engine_failures + 1)); continue; }
+
+        if ! diff -q "$WORK/engines.ref" "$WORK/engines.port" > /dev/null; then
+            echo "FAIL: $name differs from the reference"
+            diff "$WORK/engines.ref" "$WORK/engines.port" | head -10
+            engine_failures=$((engine_failures + 1))
+            continue
+        fi
+
+        engine_count=$((engine_count + 1))
+    done
+
+    if [ "$engine_failures" -ne 0 ]; then
+        echo "FAIL: $engine_failures of $((engine_count + engine_failures)) engines differ"
+        exit 1
     fi
 
-    engine_count=$((engine_count + 1))
-done
+    echo "PASS: $engine_count engines, every checkpoint identical to the original"
+}
 
-if [ "$engine_failures" -ne 0 ]; then
-    echo "FAIL: $engine_failures of $((engine_count + engine_failures)) engines differ"
-    exit 1
+gate_execute() {
+    # And above that: what a run writes, and whether it fails where the original
+    # fails.
+    echo "== gate EXECUTE: what a run writes =="
+    python3 "$HERE/run_graph.py" --execute || exit 1
+}
+
+# One gate, or all of them, in the order above. A gate body `exit 1`s when it
+# fails, so this cannot swallow a failure -- `--only` can only leave a gate
+# unchecked, never green.
+if [ -n "$ONLY" ]; then
+    echo "== running only: ${ONLY} =="
 fi
-
-echo "PASS: $engine_count engines, every checkpoint identical to the original"
-
-# And above that: what a run writes, and whether it fails where the original
-# fails.
-echo "== gate EXECUTE: what a run writes =="
-python3 "$HERE/run_graph.py" --execute || exit 1
+for gate in "${GATES[@]}"; do
+    if want "$gate"; then
+        "gate_${gate,,}"
+    fi
+done
 
 [ "$KEEP" = "--keep" ] || rm -rf "$WORK"
 

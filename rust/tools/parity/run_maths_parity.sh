@@ -21,7 +21,8 @@ WORK="${WORK:-/tmp/engine-sim-maths-parity}"
 source "$HERE/oracle_maths.sh"
 
 CARGO="${CARGO:-cargo}"
-export CARGO_HOME="${CARGO_HOME:-/tmp/cargo-home}"
+# The compiler, and the flags it needs: asked, not assumed. See `toolchain.sh`.
+source "$HERE/toolchain.sh"
 
 mkdir -p "$WORK"
 
