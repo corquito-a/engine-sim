@@ -36,7 +36,7 @@ Motivation and estimates: [`docs/rust-port-assessment.md`](../docs/rust-port-ass
 | `scripting/` bindings (`EngineContext` → `Engine`, vehicle, transmission) | `scripting/` | ✅ done | `RUN`, `DRIVEN`, `DRIVE` gates, 16 265 + 3 × ~800 000 checkpoints |
 | `engine-sim-cli` (a script run without the application) | `EngineSimApplication`'s frame loop | ✅ done | the same drive as `DRIVEN`, 7 tests |
 | breadth and performance (every engine driven; real time) | `EngineSimApplication` | ◐ done for the headless half | `RUNNING` (20 engines, half a second of engine time each), `measure_performance.sh` (1.30x real time) |
-| app shell (window/render/UI/audio out) | `delta-studio` | ⬜ | — |
+| app shell (window/render/UI/audio out) | `delta-studio` | ◐ done as `engine-sim-shell`: Windows x64 window, dashboard, `winmm` audio; compiles and links on the Windows CI runner, seen by no one yet | `engine-sim-shell --selftest`, 15 tests |
 
 **Verification result: the whole simulation core and the audio path are
 bit-exact.** Running the same single-cylinder engine (the `01_honda_trx520.mr`
@@ -467,6 +467,39 @@ Everything `engine-sim-cli` documents -- `--seconds`, `--fps`, `--throttle`,
 `--wav` -- works the same way here, because it is the same parser and the same
 loop. `engine-sim-play --help` prints the player's own flags above the shared
 list.
+
+## The window
+
+`crates/engine-sim-shell` is the application with its own window: a software
+framebuffer and a dashboard that render on any target, and — behind `cfg(windows)`
+— hand-declared `extern "system"` calls to `user32`/`gdi32` for the window and
+`winmm` for the sound card. No crate, no vendored tree, no `--features`.
+
+```sh
+# On Windows x64: the window, with sound.
+cargo run --release -p engine-sim-shell -- assets/main.mr \
+    --search es --search assets
+
+# Anywhere: the same dashboard, rendered to files instead of a screen.
+cargo run --release -p engine-sim-shell -- assets/main.mr \
+    --search es --search assets --headless --frames 4 --out frame.ppm
+
+# Anywhere: one frame from a fixed readout, and the frame as text.
+cargo run --release -p engine-sim-shell -- --still frame.ppm --text 120
+
+# On the machine that will run it: do the three things that fail first work here?
+cargo run --release -p engine-sim-shell -- --selftest
+```
+
+`--selftest` prints three lines — renderer, sound, window — and names which one
+failed and why; it needs no script, no asset tree and no GPU. That is the answer
+to "it does not start", and the reason it exists is that the window is the one
+component in this repository that no gate can compare against a recording: the
+only test of it is somebody running it.
+
+A tag pushes a zip with the executable, the asset tree and `RUNNING.txt`
+(`.github/workflows/shell-release.yml`), and the release notes carry what
+`--selftest` reported on the runner that built it.
 
 Three sinks, and only one of them needs a device:
 

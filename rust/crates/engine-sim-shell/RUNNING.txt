@@ -1,0 +1,48 @@
+engine-sim-shell - Windows x64
+==============================
+
+Unzip anywhere. From this folder:
+
+    engine-sim-shell.exe assets\main.mr --search es --search assets
+
+A window opens with the dashboard, and the engine makes noise after you hold S
+(the starter) for about a second, then A (the ignition), then a throttle key.
+
+If nothing happens, run this first:
+
+    engine-sim-shell.exe --selftest
+
+It prints three lines -- renderer, sound, window -- and names which one failed
+and why. That output is the whole bug report; paste it.
+
+
+Keys (the application's own table, not this program's invention)
+    S          starter motor, while held
+    A          ignition on/off
+    Q W E R    throttle to 0.01, 0.1, 0.2, 1.0
+    Up / Down  upshift / downshift
+    U          dyno
+    Escape     quit
+
+Bindings the shell does not implement -- rotating the view, render layers,
+fullscreen -- are named on the console the first time you press them, rather
+than doing nothing silently.
+
+
+What is verified, and what is not
+    * The numbers on screen are ones the port's parity gates already compare
+      against the C++ original, bit for bit.
+    * The drawing is pinned by tests: the same readout renders the same frame,
+      and the frame is written to a PPM that can be diffed.
+    * This binary compiles and links on a Windows x64 CI runner, and its test
+      suite runs there.
+    * The window itself and the sound card have never been observed by the person
+      who wrote them: there was no Windows machine and no speaker to observe them
+      on. If the window does not appear or the audio stutters, that is not
+      surprising, and `--selftest` is the fastest way to say where.
+
+    engine-sim-shell.exe --help     everything else: --headless, --still, --text
+
+
+No installer, no runtime to download, no DLLs: user32, gdi32 and winmm, plus the
+Rust runtime statically linked. Roughly 3 MB.
