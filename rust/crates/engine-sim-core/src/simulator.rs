@@ -1031,6 +1031,21 @@ impl Simulator {
         }
     }
 
+    /// What [`Simulator::set_starter_enabled`] last set.
+    ///
+    /// `set_dyno_enabled` has the same shape and no getter either; a front end
+    /// needs both to draw them, and a front end reaching into
+    /// `solver.constraints[...]` and down-casting is a front end that knows how
+    /// the solver is built. This is the accessor that keeps that knowledge here.
+    pub fn starter_enabled(&self) -> bool {
+        self.solver
+            .constraints
+            .get(self.starter_constraint)
+            .and_then(|constraint| constraint.as_any().downcast_ref::<StarterMotor>())
+            .map(|starter| starter.enabled)
+            .unwrap_or(false)
+    }
+
     pub fn change_gear(&mut self, gear: i32) {
         self.transmission
             .lock()

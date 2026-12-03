@@ -58,6 +58,48 @@ jobs:
           Write-Output $output
           $output | Out-File -FilePath selftest.txt -Encoding utf8
 
+      # A window cannot be seen on a runner, but the *input* can be measured. The
+      # control layer turns key state into a speed control, a starter and a clutch;
+      # the rpm the engine reaches is the difference between that path working and
+      # it merely compiling. Three runs of the binary that goes into the zip, one
+      # schedule each, and the ordering is asserted rather than printed and hoped
+      # for: crank only, then a tenth of throttle, then wide open.
+      - name: Hold the keys a driver would hold
+        id: controls
+        shell: pwsh
+        run: |
+          $exe = ".\target\release\engine-sim-shell.exe"
+          $common = @("..\assets\main.mr", "--search", "..\es", "--search", "..\assets",
+                      "--headless", "--seconds", "4", "--frames", "400")
+
+          function Peak([string] $schedule, [string] $out) {
+            $text = (& $exe @common --hold $schedule --out $out 2>&1 | Out-String)
+            $found = [regex]::Match($text, "rpm\s+\d+ to (\d+) \(final \d+\)")
+            if (-not $found.Success) {
+              throw "no rpm line from --hold $schedule"
+            }
+            [int] $found.Groups[1].Value
+          }
+
+          $crank = Peak "S@0:1.2" crank.ppm
+          $tenth = Peak "S@0:1.2,W@1.4:" tenth.ppm
+          $wide = Peak "S@0:1.2,R@1.4:" wide.ppm
+
+          $lines = @(
+            "controls  cranked, then idle:        $crank rpm",
+            "controls  cranked, then 0.1 throttle: $tenth rpm",
+            "controls  cranked, then wide open:    $wide rpm"
+          )
+          $lines | ForEach-Object { Write-Output $_ }
+          $lines | Out-File -FilePath controls.txt -Encoding utf8
+
+          if (-not ($crank -lt $tenth -and $tenth -lt $wide)) {
+            throw "the throttle does not reach the engine: $crank, $tenth, $wide rpm"
+          }
+          if ($wide -lt 5000) {
+            throw "wide open reached only $wide rpm"
+          }
+
       - name: Assemble the download
         shell: pwsh
         run: |
@@ -78,6 +120,9 @@ jobs:
           if (Test-Path selftest.txt) {
             Get-Content selftest.txt | Add-Content $env:GITHUB_STEP_SUMMARY
           }
+          if (Test-Path controls.txt) {
+            Get-Content controls.txt | Add-Content $env:GITHUB_STEP_SUMMARY
+          }
 
       - name: Publish the release
         if: startsWith(github.ref, 'refs/tags/')
@@ -91,14 +136,19 @@ jobs:
             "    engine-sim-shell.exe assets\main.mr --search es --search assets`n",
             "--selftest reports what this build can do on the machine it runs on; the",
             "output below is what it reported on the runner that produced this zip.`n",
-            "Keys: S starter, A ignition, Q/W/E/R throttle 0.01/0.1/0.2/1.0, Up/Down",
-            "gear, U dyno, Escape quit. README.txt in the zip says the rest, including",
-            "what is not verified.`n",
+            "Keys: S starter, A ignition (off until you press it), Q/W/E/R speed control",
+            "0.01/0.1/0.2/1.0, Space fine control, Up/Down gear, T/U/Shift/Y clutch, D",
+            "dyno, H dyno hold, 1-5 simulation speed, Escape quit. README.txt in the zip",
+            "says the rest, including what is not verified.`n",
             "--- what the binary reported when it was built ---`n"
           )
           $notes = ($lines -join "`n")
           if (Test-Path selftest.txt) {
             $notes += (Get-Content selftest.txt -Raw)
+          }
+          if (Test-Path controls.txt) {
+            $notes += "`n--- the input path on the binary in the zip ---`n"
+            $notes += (Get-Content controls.txt -Raw)
           }
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {

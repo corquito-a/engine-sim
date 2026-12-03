@@ -44,6 +44,13 @@ usage: engine-sim-shell <script.mr> [options]
                       no script -- the renderer's own smoke test
   --text [<columns>]  with --still, also print the frame as text (default 120
                       columns); the view for a terminal or a pull request
+  --hold <keys>       with --headless: hold these keys through the run, e.g.
+                      --hold S,A,R. A key may carry an engine-time window,
+                      <key>@<start>:<end> in seconds -- `S@0:1.5` cranks for a
+                      second and a half, `R@1.5:` opens the throttle after it,
+                      and a bare `<key>@1.5` is the same as `<key>@1.5:`. The
+                      keys are the application's, by name: A-Z, 1-5, UP, DOWN,
+                      SHIFT, SPACE, ESCAPE, RETURN, TAB
   --selftest          say whether this build can render, open a sound card and
                       open a window here, then exit; nothing to install, no script
   --headless          render to files instead of a window: needs --frames
@@ -83,6 +90,7 @@ struct ShellOptions {
     still: Option<String>,
     text: Option<usize>,
     selftest: bool,
+    hold: Option<Vec<HeldKey>>,
     headless: bool,
     frames: usize,
     out: Option<String>,
@@ -128,6 +136,7 @@ impl ShellOptions {
                 }
                 "--headless" => shell.headless = true,
                 "--selftest" => shell.selftest = true,
+                "--hold" => shell.hold = Some(parse_hold(&value("--hold")?)?),
                 "--frames" => {
                     shell.frames = value("--frames")?
                         .parse()
@@ -144,6 +153,12 @@ impl ShellOptions {
         }
         if shell.headless && shell.frames == 0 {
             return Err("--headless needs --frames <n>".to_string());
+        }
+        if shell.hold.is_some() && !shell.headless {
+            return Err(
+                "--hold is for a --headless run: a window reads the keyboard it is in front of"
+                    .to_string(),
+            );
         }
 
         Ok((shell, rest))
@@ -212,7 +227,17 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         every: shell.every,
         out: shell.out.clone().unwrap_or_else(|| "out.ppm".to_string()),
         written: 0,
+        held: shell.hold.clone(),
+        controls: engine_sim_shell::Controls::new(options.throttle),
+        frame_time: 1.0 / options.fps,
+        ignored: Vec::new(),
     };
+
+    if let Some(schedule) = &shell.hold {
+        for slot in schedule {
+            print(&format!("holding {}\n", slot.describe()));
+        }
+    }
 
     let run = simulate(&mut simulator, &options, &mut sink, &mut renderer);
     print(&engine_sim_cli::summary(&simulator, &options, &run));
@@ -233,6 +258,13 @@ struct HeadlessRenderer {
     every: bool,
     out: String,
     written: usize,
+    /// Keys to hold, when `--hold` was given. `Some` means the control path runs at
+    /// all: without it, a headless run is the command line's, with the shell only
+    /// drawing.
+    held: Option<Vec<HeldKey>>,
+    controls: engine_sim_shell::Controls,
+    frame_time: f64,
+    ignored: Vec<engine_sim_shell::controls::Ignored>,
 }
 
 impl Controller for HeadlessRenderer {
@@ -241,7 +273,34 @@ impl Controller for HeadlessRenderer {
             return;
         }
 
-        let readout = Readout::from_simulator(simulator, engine_time);
+        // The same control path the window uses, driven by a fixed set of keys --
+        // which is how the throttle, the starter and the gearbox are tested on a
+        // machine that has no keyboard to press them on.
+        if let Some(schedule) = self.held.clone() {
+            let held: Vec<_> = schedule
+                .iter()
+                .filter(|slot| slot.held_at(engine_time))
+                .map(|slot| slot.key)
+                .collect();
+            let ignored = engine_sim_shell::controls::apply(
+                &mut self.controls,
+                &held,
+                simulator,
+                self.frame_time,
+            );
+            for item in ignored {
+                if !self.ignored.iter().any(|seen| seen.key == item.key) {
+                    print(&format!(
+                        "note: {:?} is bound to {:?}, which this shell does not do\n",
+                        item.key, item.action
+                    ));
+                    self.ignored.push(item);
+                }
+            }
+        }
+
+        let mut readout = Readout::from_simulator(simulator, engine_time);
+        readout.dyno = self.controls.dyno_enabled;
         self.history.push(&readout);
         self.dashboard.draw(&mut self.frame, &readout, &self.history);
 
@@ -283,6 +342,12 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     let mut program = load(&options, &search_paths(&options))?;
     let mut simulator = build(&mut program, &options)?;
 
+    // The application ships with the ignition off -- `ignition_module.cpp:15` sets
+    // `m_enabled = false` in the constructor -- and `A` is how it is turned on.
+    // `build()` turns it on because a headless run has no keyboard to press, so a
+    // window puts it back: otherwise the very first `A` would stop the engine.
+    simulator.engine.ignition.enabled = false;
+
     let mut window = engine_sim_shell::win32::Window::open("Engine Simulator", width, height)?;
 
     // A sound card is not a precondition. A machine with no output device -- a
@@ -300,7 +365,16 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     let dashboard = Dashboard::new(width, height, colours);
     let mut frame = Framebuffer::new(width, height);
     let mut history = History::new(240);
-    let mut controls = engine_sim_shell::Controls::default();
+    let mut controls = engine_sim_shell::Controls::new(options.throttle);
+
+    // `build` checks `--gear` for range but leaves the shift to the loop, which a
+    // window does not have: it starts in the gear you asked for.
+    if let Some(gear) = options.gear {
+        simulator.change_gear(gear as i32 - 1);
+    }
+    // `build` engaged the dyno for `--dyno`; the dashboard has to say so.
+    controls.dyno_enabled = options.dyno.is_some();
+    controls.dyno_hold = options.dyno.is_some();
 
     // The bindings a control surface will not run, said once rather than silently.
     let mut reported: Vec<engine_sim_shell::controls::Ignored> = Vec::new();
@@ -354,15 +428,20 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
 
         engine_time += steps as f64 * simulator.get_timestep();
 
-        let readout = Readout::from_simulator(&simulator, engine_time);
+        let mut readout = Readout::from_simulator(&simulator, engine_time);
+        readout.dyno = controls.dyno_enabled;
         history.push(&readout);
         dashboard.draw(&mut frame, &readout, &history);
         window.present(&frame);
 
-        // Real time: the audio device paces the sound, the clock paces the screen.
-        let spent = started.elapsed().as_secs_f64();
-        if spent < frame_time {
-            std::thread::sleep(std::time::Duration::from_secs_f64(frame_time - spent));
+        // Real time. With a sound card the queue is the clock -- `write` blocks
+        // until a buffer has played, so sleeping as well would underrun it. With
+        // no device the frame clock is all there is.
+        if audio.is_none() {
+            let spent = started.elapsed().as_secs_f64();
+            if spent < frame_time {
+                std::thread::sleep(std::time::Duration::from_secs_f64(frame_time - spent));
+            }
         }
     }
 
@@ -452,4 +531,181 @@ fn selftest(dashboard: &Dashboard, width: usize, height: usize) -> Result<(), St
     }
 
     Ok(())
+}
+
+/// One key and the engine-time window it is held for.
+///
+/// The window is what makes a headless run more than "some keys are down": the
+/// application's start-up sequence is *crank, then let go, then open the
+/// throttle*, and a constant key set cannot express it. `S@0:1.5,A@0.4` is that
+/// sequence, in the same units `--seconds` is in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct HeldKey {
+    key: engine_sim_app::input::Key,
+    start: f64,
+    end: f64,
+}
+
+impl HeldKey {
+    fn held_at(&self, engine_time: f64) -> bool {
+        engine_time >= self.start && engine_time < self.end
+    }
+
+    fn describe(&self) -> String {
+        match (self.start, self.end.is_finite()) {
+            (0.0, true) => format!("{:?} for {:.2} s", self.key, self.end),
+            (0.0, false) => format!("{:?} throughout", self.key),
+            (start, true) => format!("{:?} from {:.2} s to {:.2} s", self.key, start, self.end),
+            (start, false) => format!("{:?} from {:.2} s on", self.key, start),
+        }
+    }
+}
+
+/// `S@0:1.5,A@0.4,R@1.5:` -- a key, optionally `@<start>:<end>` in seconds.
+fn parse_hold(list: &str) -> Result<Vec<HeldKey>, String> {
+    let mut schedule = Vec::new();
+    for entry in list.split(',').map(str::trim).filter(|entry| !entry.is_empty()) {
+        let (name, window) = match entry.split_once('@') {
+            Some((name, window)) => (name.trim(), Some(window.trim())),
+            None => (entry, None),
+        };
+        let key = parse_key(name)?;
+
+        let (start, end) = match window {
+            None => (0.0, f64::INFINITY),
+            Some(window) => {
+                let (start, end) = match window.split_once(':') {
+                    Some((start, end)) => (start.trim(), end.trim()),
+                    None => (window, ""),
+                };
+                let start = if start.is_empty() { 0.0 } else { seconds(start, entry)? };
+                let end = if end.is_empty() { f64::INFINITY } else { seconds(end, entry)? };
+                if !(start < end) {
+                    return Err(format!("--hold: {entry}: the window ends before it starts"));
+                }
+                (start, end)
+            }
+        };
+
+        schedule.push(HeldKey { key, start, end });
+    }
+
+    if schedule.is_empty() {
+        return Err("--hold: no keys".to_string());
+    }
+
+    Ok(schedule)
+}
+
+fn seconds(text: &str, entry: &str) -> Result<f64, String> {
+    text.parse::<f64>()
+        .map_err(|_| format!("--hold: {entry}: {text} is not a number of seconds"))
+}
+
+/// A key by the name a person would type: a letter, a digit, or one of the
+/// application's named keys.
+fn parse_key(name: &str) -> Result<engine_sim_app::input::Key, String> {
+    use engine_sim_app::input::Key;
+
+    let key = match name.to_ascii_uppercase().as_str() {
+        "N1" | "1" => Key::N1,
+        "N2" | "2" => Key::N2,
+        "N3" | "3" => Key::N3,
+        "N4" | "4" => Key::N4,
+        "N5" | "5" => Key::N5,
+        "F1" => Key::F1,
+        "F2" => Key::F2,
+        "F3" => Key::F3,
+        "ESCAPE" | "ESC" => Key::Escape,
+        "RETURN" | "ENTER" => Key::Return,
+        "TAB" => Key::Tab,
+        "INSERT" => Key::Insert,
+        "RIGHT" => Key::Right,
+        "UP" => Key::Up,
+        "DOWN" => Key::Down,
+        "SPACE" => Key::Space,
+        "COMMA" | "OEM_COMMA" => Key::OemComma,
+        "SHIFT" => Key::Shift,
+        "A" => Key::A,
+        "B" => Key::B,
+        "C" => Key::C,
+        "D" => Key::D,
+        "E" => Key::E,
+        "F" => Key::F,
+        "G" => Key::G,
+        "H" => Key::H,
+        "M" => Key::M,
+        "N" => Key::N,
+        "Q" => Key::Q,
+        "R" => Key::R,
+        "S" => Key::S,
+        "T" => Key::T,
+        "U" => Key::U,
+        "V" => Key::V,
+        "W" => Key::W,
+        "X" => Key::X,
+        "Y" => Key::Y,
+        "Z" => Key::Z,
+        other => return Err(format!("--hold: no key called {other}")),
+    };
+
+    Ok(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A bare key is held from the first frame to the last, which is what
+    /// `--hold S,A` has always meant.
+    #[test]
+    fn a_bare_key_is_held_throughout() {
+        let schedule = parse_hold("S,A").unwrap();
+        assert_eq!(schedule.len(), 2);
+        for slot in &schedule {
+            assert!(slot.held_at(0.0));
+            assert!(slot.held_at(1e6));
+        }
+        assert_eq!(schedule[0].describe(), "S throughout");
+    }
+
+    /// A window is engine time, half-open, so two consecutive windows do not
+    /// both hold their key on the frame where they meet.
+    #[test]
+    fn a_window_is_engine_time_and_half_open() {
+        let schedule = parse_hold("S@0:1.5,R@1.5:").unwrap();
+        assert!(schedule[0].held_at(0.0));
+        assert!(schedule[0].held_at(1.49));
+        assert!(!schedule[0].held_at(1.5));
+        assert!(!schedule[1].held_at(1.49));
+        assert!(schedule[1].held_at(1.5));
+        assert_eq!(schedule[0].describe(), "S for 1.50 s");
+        assert_eq!(schedule[1].describe(), "R from 1.50 s on");
+    }
+
+    /// `@1.5` alone is `@1.5:`, because the thing a run wants to say is "after
+    /// the engine has started", not "for no time at all".
+    #[test]
+    fn an_open_start_and_an_open_end_both_parse() {
+        let schedule = parse_hold("A@0.5").unwrap();
+        assert_eq!(schedule[0].start, 0.5);
+        assert!(schedule[0].end.is_infinite());
+
+        let schedule = parse_hold("T@:0.25").unwrap();
+        assert_eq!(schedule[0].start, 0.0);
+        assert_eq!(schedule[0].end, 0.25);
+        assert_eq!(schedule[0].describe(), "T for 0.25 s");
+    }
+
+    /// A schedule that cannot be run is refused when it is parsed, not silently
+    /// turned into a different run.
+    #[test]
+    fn an_impossible_schedule_is_an_error() {
+        assert!(parse_hold("S@2:1").is_err(), "ends before it starts");
+        assert!(parse_hold("S@1:1").is_err(), "an empty window");
+        assert!(parse_hold("S@none").is_err(), "not a number");
+        assert!(parse_hold("").is_err(), "no keys");
+        assert!(parse_hold("S,,").unwrap().len() == 1, "empty entries are skipped");
+        assert!(parse_hold("NOTAKEY").is_err(), "no such key");
+    }
 }

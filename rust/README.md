@@ -489,6 +489,13 @@ cargo run --release -p engine-sim-shell -- --still frame.ppm --text 120
 
 # On the machine that will run it: do the three things that fail first work here?
 cargo run --release -p engine-sim-shell -- --selftest
+
+# Anywhere: hold keys through a headless run, each with an engine-time window --
+# crank for a second and a bit, then open the throttle. This is the input path
+# (keys -> speed control, starter, clutch) with no keyboard in it.
+cargo run --release -p engine-sim-shell -- assets/main.mr \
+    --search es --search assets --headless --seconds 4 --frames 400 \
+    --hold "S@0:1.2,R@1.4:" --out rev.ppm
 ```
 
 `--selftest` prints three lines — renderer, sound, window — and names which one
@@ -500,6 +507,13 @@ only test of it is somebody running it.
 A tag pushes a zip with the executable, the asset tree and `RUNNING.txt`
 (`.github/workflows/shell-release.yml`), and the release notes carry what
 `--selftest` reported on the runner that built it.
+
+`--hold` is how the input path is tested rather than argued about: the release
+job runs the binary in the zip three times — cranked and left to idle, cranked
+and then a tenth of throttle, cranked and then wide open — reads the rpm each run
+reports, and fails if the three do not come out in that order. The numbers go
+into the release notes, so the claim "the keys reach the engine" arrives with
+measurements from the same executable that was uploaded.
 
 Three sinks, and only one of them needs a device:
 
