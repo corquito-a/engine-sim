@@ -502,6 +502,11 @@ cargo run --release -p engine-sim-shell -- assets/main.mr \
     --hold "S@0:1.2,R@1.4:" --out rev.ppm
 ```
 
+The Windows code is behind `cfg(windows)`, so nothing on this machine compiles it
+except the Windows CI job. `rust/tools/check-windows-code.sh` typechecks it here by
+removing the attributes for the length of one `cargo check` and putting them back;
+it is not a substitute for running the thing.
+
 `--version` prints one line — the version and the target — and `--selftest` names
 the build on its first line, because that output is what gets pasted.
 

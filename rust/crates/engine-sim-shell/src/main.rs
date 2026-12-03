@@ -387,6 +387,19 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     let title = format!("Engine Simulator {}", env!("CARGO_PKG_VERSION"));
     let mut window = engine_sim_shell::win32::Window::open(&title, width, height)?;
 
+    // The window is asked for a `width`x`height` client area; Windows is what
+    // decides. If the answer is different -- a DPI set after the process started,
+    // a display manager that does its own thing -- the dashboard will be cropped,
+    // and the person looking at it deserves to be told why rather than told
+    // nothing.
+    let (client_width, client_height) = window.client_size();
+    if (client_width, client_height) != (width, height) {
+        print(&format!(
+            "window    client area is {client_width}x{client_height}, not {width}x{height}: \
+             the dashboard is cropped to what fits\n"
+        ));
+    }
+
     // A sound card is not a precondition. A machine with no output device -- a
     // runner, a server, a laptop with the wrong default -- still gets the
     // dashboard, and says so once instead of refusing to start.

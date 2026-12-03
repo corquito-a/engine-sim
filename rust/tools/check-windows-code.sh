@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Typechecks the Windows-only code on a machine that is not running Windows.
+#
+# `win32`, `waveout` and the shell's window loop are behind `cfg(windows)`, so the
+# only thing that compiles them is the Windows CI job -- a five-minute round trip
+# for a missing parenthesis, on a change nobody can otherwise check. None of it
+# needs Windows to *typecheck*: `extern "system"` declarations typecheck
+# everywhere and are only linked on Windows, and every structure is plain data.
+#
+# So this removes the attributes in place, runs `cargo check`, and puts the files
+# back. It refuses to run on a dirty tree, because "puts the files back" is
+# `git checkout` and that would take uncommitted work with it.
+#
+#   rust/tools/check-windows-code.sh            # the shell's Windows code
+#   rust/tools/check-windows-code.sh --tests    # ... and its tests
+#
+# What this does *not* tell you: whether the window opens, whether the sound card
+# works, or whether a Win32 structure is in the right order. Those need Windows,
+# and `--selftest` on a real machine is what answers them.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+if ! git diff --quiet -- crates/engine-sim-shell/src; then
+    echo "check-windows-code.sh: uncommitted changes in crates/engine-sim-shell/src" >&2
+    echo "commit or stash them: this script restores those files with git checkout." >&2
+    exit 1
+fi
+
+restore() {
+    git checkout -- crates/engine-sim-shell/src
+}
+trap restore EXIT
+
+python3 - <<'PY'
+import pathlib
+
+shell = pathlib.Path("crates/engine-sim-shell/src")
+
+# The two device modules. `waveout` first, so the order in `lib.rs` is preserved.
+lib = shell / "lib.rs"
+text = lib.read_text()
+before = text
+text = text.replace(
+    "#[cfg(windows)]\npub mod waveout;\n#[cfg(windows)]\npub mod win32;",
+    "pub mod waveout;\npub mod win32;",
+)
+assert text != before, "lib.rs: the cfg(windows) module declarations moved"
+lib.write_text(text)
+
+# The window loop and its two siblings: the real function replaces the stub that
+# says "Windows x64 only", and the two `finish`/import attributes go as well.
+main = shell / "main.rs"
+text = main.read_text()
+before = text
+
+stub = "#[cfg(not(windows))]\nfn windows_app("
+real = "#[cfg(windows)]\nfn windows_app("
+assert stub in text and real in text, "main.rs: the two windows_app definitions moved"
+text = text[: text.index(stub)] + text[text.index(real) :]
+
+text = text.replace("#[cfg(windows)]\nfn windows_app(", "fn windows_app(")
+text = text.replace("#[cfg(windows)]\nfn finish(", "fn finish(")
+text = text.replace(
+    "#[cfg(windows)]\nuse engine_sim_cli::AudioSink;",
+    "use engine_sim_cli::AudioSink;",
+)
+# `--selftest` asks the sound card and the window in one of two blocks; turning the
+# "not Windows" one into `if false` is what makes the other one compile here.
+text = text.replace(
+    '    #[cfg(windows)]\n    {\n        print("sound     ");',
+    '    {\n        print("sound     ");',
+)
+text = text.replace(
+    '    #[cfg(not(windows))]\n    {\n        print("sound     n/a',
+    '    if false {\n        print("sound     n/a',
+)
+assert text != before, "main.rs: the window loop moved"
+main.write_text(text)
+PY
+
+echo "checking the Windows code as this target..."
+# The environment is left alone on purpose: whatever flags this machine needs to
+# link a build script (`RUSTFLAGS`, a `.cargo/config.toml`) are the caller's, and
+# overriding them here is how the first version of this script failed.
+cargo check --release -p engine-sim-shell "$@"
+echo "the Windows code typechecks here (it has not been run: that needs Windows)"
