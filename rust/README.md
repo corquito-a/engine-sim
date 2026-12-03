@@ -475,6 +475,10 @@ framebuffer and a dashboard that render on any target, and — behind `cfg(windo
 — hand-declared `extern "system"` calls to `user32`/`gdi32` for the window and
 `winmm` for the sound card. No crate, no vendored tree, no `--features`.
 
+In the zip, `engine-sim-shell.exe` on its own is enough: with no arguments it opens
+`assets\main.mr` beside itself and searches `es\` and `assets\` there — what a
+double-click does.
+
 ```sh
 # On Windows x64: the window, with sound.
 cargo run --release -p engine-sim-shell -- assets/main.mr \

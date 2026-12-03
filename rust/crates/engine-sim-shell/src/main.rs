@@ -75,11 +75,36 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    if arguments.is_empty() || arguments.iter().any(|a| a == "--help" || a == "-h") {
+    if arguments.iter().any(|a| a == "--help" || a == "-h") {
         print(&SHELL_USAGE.to_string());
         print(&engine_sim_cli::usage("engine-sim-cli"));
         return ExitCode::SUCCESS;
     }
+
+    // No arguments at all is a double-click in Explorer, which is how the zip is
+    // meant to be opened. That has to do the thing the README says rather than
+    // print a usage message into a console that closes: the *next* to the
+    // executable is where the zip's own `assets\main.mr` lives.
+    let arguments = if arguments.is_empty() {
+        match beside_the_executable() {
+            Some(default) => {
+                print(&format!("no arguments: using {}\n", default[0]));
+                default
+            }
+            None => {
+                print(&SHELL_USAGE.to_string());
+                print(&engine_sim_cli::usage("engine-sim-cli"));
+                print(&format!(
+                    "\nnothing to open: there is no assets{}main.mr beside this executable.\n\
+                     Pass a script, or unzip the whole archive and keep the folders together.\n",
+                    std::path::MAIN_SEPARATOR
+                ));
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        arguments
+    };
 
     match run(arguments) {
         Ok(()) => ExitCode::SUCCESS,
@@ -357,7 +382,10 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     // window puts it back: otherwise the very first `A` would stop the engine.
     simulator.engine.ignition.enabled = false;
 
-    let mut window = engine_sim_shell::win32::Window::open("Engine Simulator", width, height)?;
+    // The version is in the title bar: a screenshot and a bug report then say
+    // which build they came from without anyone having to be asked.
+    let title = format!("Engine Simulator {}", env!("CARGO_PKG_VERSION"));
+    let mut window = engine_sim_shell::win32::Window::open(&title, width, height)?;
 
     // A sound card is not a precondition. A machine with no output device -- a
     // runner, a server, a laptop with the wrong default -- still gets the
@@ -391,11 +419,14 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     let frame_time = 1.0 / options.fps;
     let mut engine_time = 0.0;
     let mut buffer = [0i16; 8192];
+    let opened = std::time::Instant::now();
+    let mut frames = 0usize;
 
     loop {
         if !window.pump() {
             break;
         }
+        frames += 1;
 
         let held = window.keys();
         let ignored =
@@ -453,6 +484,20 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
                 std::thread::sleep(std::time::Duration::from_secs_f64(frame_time - spent));
             }
         }
+    }
+
+    // How the loop kept up, said at the point the window closes. It is the number
+    // a report about stuttering needs, and the loop is the only thing that can
+    // measure it.
+    let elapsed = opened.elapsed().as_secs_f64();
+    if frames > 0 && elapsed > 0.0 {
+        print(&format!(
+            "window    {} frames in {:.1} s ({:.1} fps); engine {:.2} s\n",
+            frames,
+            elapsed,
+            frames as f64 / elapsed,
+            engine_time,
+        ));
     }
 
     finish(audio, &simulator)
@@ -523,7 +568,8 @@ fn selftest(dashboard: &Dashboard, width: usize, height: usize) -> Result<(), St
         }
 
         print("window    ");
-        match engine_sim_shell::win32::Window::open("Engine Simulator", width, height) {
+        let title = format!("Engine Simulator {}", env!("CARGO_PKG_VERSION"));
+        match engine_sim_shell::win32::Window::open(&title, width, height) {
             Ok(mut window) => {
                 window.present(&frame);
                 let (client_width, client_height) = window.client_size();
@@ -545,6 +591,33 @@ fn selftest(dashboard: &Dashboard, width: usize, height: usize) -> Result<(), St
     }
 
     Ok(())
+}
+
+/// The command line a double-click stands for: the script and the two search
+/// paths that sit next to the executable in the zip.
+fn beside_the_executable() -> Option<Vec<String>> {
+    let executable = std::env::current_exe().ok()?;
+    let folder = executable.parent()?;
+    beside(folder)
+}
+
+/// The same, for a folder given directly, so the rule can be tested without
+/// installing anything anywhere.
+fn beside(folder: &std::path::Path) -> Option<Vec<String>> {
+    let assets = folder.join("assets");
+    let script = assets.join("main.mr");
+    if !script.is_file() {
+        return None;
+    }
+
+    let mut arguments = vec![script.to_string_lossy().into_owned()];
+    for search in [folder.join("es"), assets] {
+        if search.is_dir() {
+            arguments.push("--search".to_string());
+            arguments.push(search.to_string_lossy().into_owned());
+        }
+    }
+    Some(arguments)
 }
 
 /// `engine-sim-shell 0.1.2 (windows-x86_64)` -- the version is the release tag's,
@@ -680,6 +753,32 @@ fn parse_key(name: &str) -> Result<engine_sim_app::input::Key, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A double-click finds the script the zip ships, and nothing else.
+    #[test]
+    fn a_double_click_opens_the_script_beside_the_executable() {
+        let folder = std::env::temp_dir().join(format!("engine-sim-shell-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(beside(&folder), None, "no assets folder, nothing to open");
+
+        std::fs::create_dir_all(folder.join("assets")).unwrap();
+        assert_eq!(beside(&folder), None, "an empty assets folder is not a script");
+
+        std::fs::write(folder.join("assets").join("main.mr"), "").unwrap();
+        let arguments = beside(&folder).expect("the script is there");
+        assert!(arguments[0].ends_with("main.mr"));
+        assert_eq!(arguments[1], "--search");
+        assert!(arguments[2].ends_with("assets"));
+        assert_eq!(arguments.len(), 3, "no `es` folder means no second search path");
+
+        std::fs::create_dir_all(folder.join("es")).unwrap();
+        std::fs::write(folder.join("es").join("engine_sim.mr"), "").unwrap();
+        let arguments = beside(&folder).expect("still there");
+        assert_eq!(arguments.len(), 5, "the script tree, then the assets");
+        assert!(arguments[4].ends_with("assets"));
+
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     /// The version line carries the crate's version, so a zip cannot be mistaken
     /// for a newer one.
