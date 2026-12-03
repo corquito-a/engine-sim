@@ -17,6 +17,10 @@
 # case where the document is the whole change and nothing else would check it.
 # `rust/tools/plan/**` is listed as well although `rust/**` already covers it: the
 # two lists are kept identical so neither has to be read twice to know what runs.
+# `AGENTS.md` is in them for the same reason as the plan: it is the file a new
+# session reads first, and a pull request that edits only it is one where nothing
+# else would run -- which is exactly when the toolchain it describes has to be
+# shown working.
 #
 # Every failing step also posts its own output into the pull request. Hosted
 # runner logs sit behind an endpoint that a sandboxed client cannot read, and a
@@ -32,6 +36,7 @@ on:
       - ".github/workflows/rust.yml"
       - "docs/plan-item4.md"
       - "rust/tools/plan/**"
+      - "AGENTS.md"
   pull_request:
     branches: [master]
     paths:
@@ -40,6 +45,7 @@ on:
       - ".github/workflows/rust.yml"
       - "docs/plan-item4.md"
       - "rust/tools/plan/**"
+      - "AGENTS.md"
   workflow_dispatch:
 
 concurrency:
