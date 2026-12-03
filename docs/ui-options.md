@@ -163,6 +163,16 @@ is not a port of the original's UI is acceptable — is the user's, and §3 pric
 3.1 and 3.4 do not port the UI, they replace it; 3.2 and 3.3 port its *content*
 into a new shell; 3.5 alone keeps the original.
 
+**Decided (2026-11-23):** the software must run on **Windows x64** as a program
+with **its own window**; a web interface is acceptable as a proof of concept but
+not as the deliverable. That makes 3.1 a stepping stone rather than the answer,
+rules out 3.5 (Windows-only C++ shell, 35 k LOC), and picks the shape of **3.3**
+over 3.2: a hand-declared Win32 window (`user32` + `gdi32`, a DIB blitted onto the
+framebuffer) and `winmm` for audio, so the dependency count stays at zero and the
+only platform code is a file of `extern "system"` declarations that Windows CI
+compiles. `engine-sim-shell` is that crate; its renderer is platform-free, which is
+what keeps the drawing testable here where there is no window at all.
+
 ## 6. Next experiments, each a day or less
 
 1. **A frame protocol, 200 lines.** `engine-sim-play --serve` writes `[u32 len][u8 kind][payload]`

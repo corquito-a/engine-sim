@@ -410,6 +410,18 @@ If no: record the decision in `rust/README.md`'s status table (the ⬜ row becom
 "not ported, and why") and stop. Both are honest; drifting into a half-written
 window is not.
 
+**Answered (2026-11-23): yes, and the platform is fixed.** The software must run on
+Windows x64 as a program with its own window — a browser is acceptable as a proof of
+concept, not as the deliverable. That rules out `winit` + `egui` on the grounds this
+tree has refused dependencies everywhere else: it would be a vendored tree of
+twenty-odd crates on top of ~2–3 k lines of UI. What is being built instead is
+`engine-sim-shell`: a software framebuffer and dashboard that render identically on
+any target (so the drawing is testable in CI, where there is no display), and a
+device layer of hand-declared `extern "system"` calls to `user32`/`gdi32` for the
+window and `winmm` for the sound card — the same trade `engine-sim-play` made for
+ALSA, with the difference that Windows always has those libraries. See
+[`ui-options.md`](ui-options.md) §3.1, §3.3 and §5.
+
 ---
 
 ## Order, budget, and the rules that keep it honest

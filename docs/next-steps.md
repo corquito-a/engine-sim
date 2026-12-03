@@ -247,8 +247,11 @@ statement today is "not yet", with the link line known.
 
 The last ⬜ row. What is missing is the window, the renderer, the UI, the audio
 device and the input, i.e. `EngineSimApplication` and `delta-studio`.
-[`ui-options.md`](ui-options.md) is the follow-up investigation of options that
-are *not* 2.1 — a browser as the window over a native engine, a vendored `winit`
+`engine-sim-shell` is the first slice of 3.3 below: a software framebuffer and a
+dashboard that render on any target, plus (behind `cfg(windows)`) a hand-declared
+Win32 window and `winmm` sink, because the software has to run on Windows x64 as
+its own window. [`ui-options.md`](ui-options.md) is the investigation of options
+that are *not* 2.1 — a browser as the window over a native engine, a vendored `winit`
 tree, hand-written window FFI, and a terminal upgrade — with the two premises of
 this section re-measured: crates.io is unreachable but GitHub tags are not, and
 this environment has no window system at all. What is

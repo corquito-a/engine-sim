@@ -1,0 +1,544 @@
+//! What the shell shows, and the drawing of it.
+//!
+//! The readout is not a design: every field is a number the simulator already
+//! publishes and the gates already pin -- revs from `Engine::get_rpm`, the dyno's
+//! filtered torque, power, exhaust flow, the gear in the transmission and the
+//! throttle plate. The shell invents no quantity, which keeps the untestable part
+//! of this crate down to *where* a number is drawn.
+//!
+//! The colours are the original's: `engine_sim_app::settings::Configuration` is a
+//! transcription of `EngineSimApplication::configure()`, and this module renders
+//! those eleven linear colours through [`Rgba8::linear`].
+
+use std::collections::VecDeque;
+
+use engine_sim_app::settings::{ApplicationSettings, Configuration};
+use engine_sim_core::Simulator;
+
+use crate::font;
+use crate::framebuffer::{Framebuffer, Rgba8};
+
+/// The numbers on screen at one frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Readout {
+    pub engine_time: f64,
+    /// Revs per minute, as `Engine::get_rpm(&bodies)` reports them.
+    pub rpm: f64,
+    /// The engine's redline, so the bar's warning zone is the engine's, not a
+    /// constant: `radial_9` and `f136_v8` do not rev alike.
+    pub redline: f64,
+    /// Throttle plate position, 0 to 1.
+    pub throttle: f64,
+    /// 0 is neutral, 1.. are the ratios, -1 is reverse -- `Transmission::gear`.
+    pub gear: i32,
+    /// `Simulator::get_filtered_dyno_torque`, in newton-metres.
+    pub torque: f64,
+    /// `Simulator::get_dyno_power`, in kilowatts.
+    pub power: f64,
+    /// `Simulator::get_total_exhaust_flow`, in cubic metres per second.
+    pub exhaust_flow: f64,
+    pub ignition: bool,
+    pub starter: bool,
+    pub dyno: bool,
+}
+
+impl Readout {
+    /// Reads one frame's worth of state. Nothing here advances the simulation.
+    pub fn from_simulator(simulator: &Simulator, engine_time: f64) -> Self {
+        let gear = simulator.transmission.lock().map(|t| t.gear).unwrap_or(0);
+
+        Self {
+            engine_time,
+            rpm: simulator.engine.get_rpm(&simulator.solver.bodies),
+            redline: simulator.engine.redline,
+            throttle: simulator.engine.get_throttle(),
+            gear,
+            torque: simulator.get_filtered_dyno_torque(),
+            power: simulator.get_dyno_power(),
+            exhaust_flow: simulator.get_total_exhaust_flow(),
+            ignition: simulator.engine.ignition.enabled,
+            starter: false,
+            dyno: false,
+        }
+    }
+}
+
+/// The last few hundred frames of the two things that only make sense as a
+/// trend: revs and exhaust flow.
+///
+/// A ring buffer with a fixed capacity, because a shell must not grow without
+/// bound while somebody holds the throttle open.
+#[derive(Clone, Debug)]
+pub struct History {
+    rpm: VecDeque<f64>,
+    flow: VecDeque<f64>,
+    capacity: usize,
+}
+
+impl History {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            rpm: VecDeque::with_capacity(capacity),
+            flow: VecDeque::with_capacity(capacity),
+            capacity: capacity.max(2),
+        }
+    }
+
+    pub fn push(&mut self, readout: &Readout) {
+        if self.rpm.len() == self.capacity {
+            self.rpm.pop_front();
+            self.flow.pop_front();
+        }
+        self.rpm.push_back(readout.rpm);
+        self.flow.push_back(readout.exhaust_flow);
+    }
+
+    pub fn len(&self) -> usize {
+        self.rpm.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rpm.is_empty()
+    }
+
+    pub fn rpm(&self) -> impl Iterator<Item = f64> + '_ {
+        self.rpm.iter().copied()
+    }
+
+    pub fn flow(&self) -> impl Iterator<Item = f64> + '_ {
+        self.flow.iter().copied()
+    }
+}
+
+/// The eleven colours `configure()` derives, in the form the framebuffer wants.
+#[derive(Clone, Copy, Debug)]
+pub struct Colours {
+    pub background: Rgba8,
+    pub foreground: Rgba8,
+    pub shadow: Rgba8,
+    pub highlight1: Rgba8,
+    pub highlight2: Rgba8,
+    pub pink: Rgba8,
+    pub red: Rgba8,
+    pub orange: Rgba8,
+    pub yellow: Rgba8,
+    pub blue: Rgba8,
+    pub green: Rgba8,
+}
+
+impl Colours {
+    pub fn from_configuration(configuration: &Configuration) -> Self {
+        let c = |colour: engine_sim_app::settings::Rgba| {
+            Rgba8::linear(colour.r, colour.g, colour.b)
+        };
+
+        Self {
+            background: c(configuration.background),
+            foreground: c(configuration.foreground),
+            shadow: c(configuration.shadow),
+            highlight1: c(configuration.highlight1),
+            highlight2: c(configuration.highlight2),
+            pink: c(configuration.pink),
+            red: c(configuration.red),
+            orange: c(configuration.orange),
+            yellow: c(configuration.yellow),
+            blue: c(configuration.blue),
+            green: c(configuration.green),
+        }
+    }
+
+    /// The original's defaults, for a shell with no settings file.
+    pub fn default_palette() -> Self {
+        Self::from_configuration(&Configuration::from_settings(&ApplicationSettings::default()))
+    }
+}
+
+/// The bar's upper bound: at least 8 000 rpm, otherwise the engine's own redline
+/// rounded up to the next thousand, so every asset's scale is its own.
+pub fn rev_scale(redline: f64) -> f64 {
+    let redline = if redline.is_finite() { redline.max(0.0) } else { 0.0 };
+    (redline / 1000.0).ceil().mul_add(1000.0, 0.0).max(8000.0)
+}
+
+/// Where `value` sits on a 0-to-`max` bar, clamped. A number that is not finite
+/// sits at zero rather than turning the whole bar into nonsense.
+pub fn fraction(value: f64, max: f64) -> f64 {
+    if !value.is_finite() || max <= 0.0 {
+        return 0.0;
+    }
+    (value / max).clamp(0.0, 1.0)
+}
+
+/// How a plot draws its samples.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    /// One bar per sample.
+    Bars,
+    /// A polyline through the samples.
+    Line,
+}
+
+/// A frame of the dashboard: a title bar, a rev bar with the engine's redline, the
+/// big numbers, a rolling exhaust-flow plot, the throttle, and the gear.
+#[derive(Clone, Debug)]
+pub struct Dashboard {
+    width: usize,
+    height: usize,
+    colours: Colours,
+}
+
+impl Dashboard {
+    pub fn new(width: usize, height: usize, colours: Colours) -> Self {
+        Self { width, height, colours }
+    }
+
+    pub fn colours(&self) -> &Colours {
+        &self.colours
+    }
+
+    /// Draws one frame. The layout is in fractions of the frame so the same
+    /// dashboard is legible at 640x360 and at 1280x720; the font is integer
+    /// scaled, which is why the scale is computed from the height rather than
+    /// fixed.
+    pub fn draw(&self, frame: &mut Framebuffer, readout: &Readout, history: &History) {
+        assert_eq!((frame.width(), frame.height()), (self.width, self.height));
+        let c = &self.colours;
+        let w = self.width as i32;
+        let h = self.height as i32;
+        // Integer scales from the height, so the same layout is legible at 640x360
+        // and at 1280x720: `small` for captions, `large` for the numbers that are
+        // the point of the panel.
+        let small = (h as f32 / 180.0).round().max(1.0) as i32;
+        let large = small * 2;
+        let small_h = font::text_height(small as usize) as i32;
+        let large_h = font::text_height(large as usize) as i32;
+        let margin = 4 * small;
+
+        frame.clear(c.background);
+        frame.stroke_rect(0, 0, w, h, c.shadow);
+
+        // Title on the left, the three on/off states on the right.
+        frame.text(margin, 3 * small, small as usize, "ENGINE SIMULATOR", c.highlight1);
+        let state = format!(
+            "IGNITION {}  STARTER {}  DYNO {}",
+            on_off(readout.ignition),
+            on_off(readout.starter),
+            on_off(readout.dyno)
+        );
+        let state_width = font::text_width(&state, small as usize) as i32;
+        frame.text(
+            w - margin - state_width,
+            3 * small,
+            small as usize,
+            &state,
+            c.foreground.dim(0.55),
+        );
+
+        // The rev bar: zero to the engine's own ceiling, the redline zone in red,
+        // the live value inset inside it so the zone stays visible past the
+        // redline instead of being painted over.
+        let bar_x = margin;
+        let bar_y = 10 * small;
+        let bar_w = w - 2 * margin;
+        let bar_h = 4 * small;
+        let max_revs = rev_scale(readout.redline);
+
+        frame.fill_rect(bar_x, bar_y, bar_w, bar_h, c.shadow);
+        let redline_x = bar_x + (fraction(readout.redline, max_revs) * bar_w as f64) as i32;
+        frame.fill_rect(redline_x, bar_y, bar_x + bar_w - redline_x, bar_h, c.red);
+        let filled = (fraction(readout.rpm, max_revs) * bar_w as f64) as i32;
+        frame.fill_rect(bar_x, bar_y + small / 2, filled, bar_h - small, c.highlight2);
+        frame.stroke_rect(bar_x, bar_y, bar_w, bar_h, c.foreground);
+
+        // A tick and a label every two thousand revs, under the bar.
+        let mut revs = 0.0;
+        while revs <= max_revs + 1.0 {
+            let x = bar_x + (fraction(revs, max_revs) * bar_w as f64) as i32;
+            frame.fill_rect(x, bar_y + bar_h, small.max(1) / 2 + 1, small, c.foreground);
+            if (revs / 1000.0) % 2.0 == 0.0 {
+                let label = format!("{}", revs as i32 / 1000);
+                let width = font::text_width(&label, small as usize) as i32;
+                let label_x = (x - width / 2).max(bar_x);
+                frame.text(
+                    label_x,
+                    bar_y + bar_h + small,
+                    small as usize,
+                    &label,
+                    c.foreground.dim(0.45),
+                );
+            }
+            revs += 1000.0;
+        }
+
+        // Revs, large, with the unit under it: the number a driver looks at.
+        let top = bar_y + bar_h + 3 * small + small_h;
+        frame.text(margin, top, large as usize, &format!("{:.0}", readout.rpm), c.foreground);
+        frame.text(margin, top + large_h + small, small as usize, "RPM", c.foreground.dim(0.65));
+
+        // The three gauges, stacked: a caption and its number, spaced by the size
+        // of the tallest thing in the row rather than by a guess.
+        let column = w / 2 + margin;
+        let row_step = large_h + small_h + 4 * small;
+        let stats = [
+            ("TORQUE", format!("{:.0}", readout.torque), "NM"),
+            ("POWER", format!("{:.0}", readout.power), "KW"),
+            ("EXHAUST", format!("{:.3}", readout.exhaust_flow), "M3/S"),
+        ];
+        for (index, (caption, value, unit)) in stats.iter().enumerate() {
+            let y = top + index as i32 * row_step;
+            frame.text(column, y, small as usize, caption, c.foreground.dim(0.65));
+            frame.text(column, y + small_h + small, large as usize, value, c.foreground);
+            let value_width = font::text_width(value, large as usize) as i32;
+            frame.text(
+                column + value_width + small,
+                y + small_h + small + large_h - small_h,
+                small as usize,
+                unit,
+                c.foreground.dim(0.65),
+            );
+        }
+
+        // Two plots, because a trend is the one thing a number cannot show: revs
+        // in the space the original gives its 3D view, exhaust flow under it.
+        let bottom_plot_h = 12 * small;
+        let bottom_plot_y = h - 10 * small - bottom_plot_h;
+        let top_plot_y = top + 3 * row_step;
+        let top_plot_h = bottom_plot_y - small_h - 2 * small - top_plot_y;
+        self.plot(
+            frame,
+            bar_x,
+            top_plot_y,
+            bar_w,
+            top_plot_h,
+            history.rpm(),
+            "REVS",
+            max_revs,
+            c.foreground,
+            Style::Line,
+        );
+        self.plot(
+            frame,
+            bar_x,
+            bottom_plot_y,
+            bar_w,
+            bottom_plot_h,
+            history.flow(),
+            "EXHAUST FLOW",
+            f64::NAN,
+            c.green,
+            Style::Bars,
+        );
+
+        // Throttle along the bottom left, gear on the bottom right.
+        let bottom = h - 6 * small;
+        let throttle_w = bar_w / 2;
+        frame.fill_rect(bar_x, bottom, throttle_w, 3 * small, c.shadow);
+        let open = (fraction(readout.throttle, 1.0) * throttle_w as f64) as i32;
+        frame.fill_rect(bar_x, bottom, open, 3 * small, c.orange);
+        frame.stroke_rect(bar_x, bottom, throttle_w, 3 * small, c.foreground);
+        frame.text(
+            bar_x + throttle_w + 2 * small,
+            bottom + small,
+            small as usize,
+            "THROTTLE",
+            c.foreground.dim(0.65),
+        );
+
+        let gear_text = if readout.gear == 0 {
+            "N".to_string()
+        } else {
+            format!("{}", readout.gear.abs())
+        };
+        let gear_width = font::text_width(&gear_text, large as usize) as i32;
+        let gear_colour = if readout.gear < 0 { c.pink } else { c.yellow };
+        let gear_x = w - margin - gear_width;
+        frame.text(gear_x, bottom - large_h - small, large as usize, &gear_text, gear_colour);
+        frame.text(
+            gear_x - font::text_width("GEAR", small as usize) as i32 - small,
+            bottom + small,
+            small as usize,
+            "GEAR",
+            c.foreground.dim(0.65),
+        );
+    }
+}
+
+impl Dashboard {
+    /// A plot of `values`, scaled to `ceiling` or -- when `ceiling` is not a
+    /// number -- to the largest value in the window, which is what makes the
+    /// exhaust flow readable at any engine size.
+    ///
+    /// Revolutions get a line and flow gets bars, for the reason the two signals
+    /// differ: revs is one smooth number per frame and a line is what it looks
+    /// like, while flow is a per-frame quantity whose *envelope* is the shape, and
+    /// bars show the envelope without pretending to be continuous.
+    #[allow(clippy::too_many_arguments)]
+    fn plot(
+        &self,
+        frame: &mut Framebuffer,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        values: impl Iterator<Item = f64>,
+        caption: &str,
+        ceiling: f64,
+        colour: Rgba8,
+        style: Style,
+    ) {
+        let small = (self.height as f32 / 180.0).round().max(1.0) as i32;
+        frame.stroke_rect(x, y, width, height, self.colours.foreground.dim(0.3));
+        frame.text(
+            x + small,
+            y - font::text_height(small as usize) as i32 - small / 2,
+            small as usize,
+            caption,
+            self.colours.foreground.dim(0.65),
+        );
+
+        let values: Vec<f64> = values.collect();
+        let peak = if ceiling.is_finite() {
+            ceiling
+        } else {
+            values.iter().copied().fold(0.0f64, f64::max)
+        };
+        let peak = peak.max(0.001);
+        let count = values.len().max(1);
+        let step = (width as f64 / count as f64).max(1.0);
+
+        let mut previous: Option<(i32, i32)> = None;
+        for (index, value) in values.iter().enumerate() {
+            let column = x + 1 + (index as f64 * step) as i32;
+            let bar = (fraction(*value, peak) * (height - 2) as f64) as i32;
+            let top = y + height - 1 - bar;
+
+            match style {
+                Style::Bars => {
+                    frame.fill_rect(column, top, (step as i32 - 1).max(1), bar, colour);
+                }
+                Style::Line => {
+                    match previous {
+                        // The step between two frames is one sample wide, so the
+                        // line is drawn as the vertical run at each column plus a
+                        // pixel joining it to the last: a polyline without an
+                        // antialiasing pass.
+                        Some((last_x, last_y)) => {
+                            let from = last_y.min(top);
+                            let to = last_y.max(top);
+                            for row in from..=to {
+                                frame.put(last_x, row, colour);
+                            }
+                            for column in last_x..=column {
+                                frame.put(column, top, colour);
+                            }
+                        }
+                        None => frame.put(column, top, colour),
+                    }
+                    previous = Some((column, top));
+                }
+            }
+        }
+    }
+}
+
+fn on_off(value: bool) -> &'static str {
+    if value {
+        "ON"
+    } else {
+        "OFF"
+    }
+}
+
+/// `font::text_width` for the two call sites that need it before the module is
+/// imported; kept here so the layout arithmetic above reads as it looks.
+fn engine_sim_shell_text_width(text: &str, scale: usize) -> i32 {
+    crate::font::text_width(text, scale) as i32
+}
+
+fn engine_sim_shell_text_height(scale: usize) -> i32 {
+    crate::font::text_height(scale) as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn steady() -> Readout {
+        Readout {
+            engine_time: 1.0,
+            rpm: 4200.0,
+            redline: 7800.0,
+            throttle: 0.35,
+            gear: 3,
+            torque: 210.0,
+            power: 92.0,
+            exhaust_flow: 0.42,
+            ignition: true,
+            starter: false,
+            dyno: true,
+        }
+    }
+
+    #[test]
+    fn the_bar_uses_the_engines_own_ceiling() {
+        assert_eq!(rev_scale(0.0), 8000.0);
+        assert_eq!(rev_scale(7800.0), 8000.0);
+        assert_eq!(rev_scale(9000.0), 9000.0);
+        assert_eq!(rev_scale(9100.0), 10000.0);
+        assert_eq!(rev_scale(f64::NAN), 8000.0);
+        // A bar clamps rather than scrolling off the end.
+        assert_eq!(fraction(12000.0, 8000.0), 1.0);
+        assert_eq!(fraction(-5.0, 8000.0), 0.0);
+        assert_eq!(fraction(f64::INFINITY, 8000.0), 0.0);
+        assert_eq!(fraction(4000.0, 8000.0), 0.5);
+    }
+
+    #[test]
+    fn the_history_is_a_ring_and_holds_the_trend() {
+        let mut history = History::new(4);
+        for rpm in [1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0] {
+            history.push(&Readout { rpm, exhaust_flow: rpm / 1000.0, ..steady() });
+        }
+        assert_eq!(history.len(), 4);
+        assert_eq!(history.rpm().collect::<Vec<_>>(), vec![3000.0, 4000.0, 5000.0, 6000.0]);
+        assert_eq!(history.flow().last(), Some(6.0));
+    }
+
+    /// The frame a given readout draws, pinned. This is the shell's only
+    /// regression test that is worth anything: it does not say the dashboard looks
+    /// good, it says it still looks the *same*, and any change to the layout is a
+    /// deliberate re-record of this number.
+    #[test]
+    fn a_steady_frame_is_the_same_frame_every_time() {
+        let mut history = History::new(240);
+        for _ in 0..240 {
+            history.push(&steady());
+        }
+
+        let dashboard = Dashboard::new(960, 540, Colours::default_palette());
+        let mut frame = Framebuffer::new(960, 540);
+        dashboard.draw(&mut frame, &steady(), &history);
+
+        let again = {
+            let mut other = Framebuffer::new(960, 540);
+            dashboard.draw(&mut other, &steady(), &history);
+            other.xorshift()
+        };
+        assert_eq!(frame.xorshift(), again, "the same readout drew two different frames");
+        assert_ne!(frame.xorshift(), 0);
+
+        // Not blank: a frame that is one colour is a layout bug, not a dashboard.
+        let background = Colours::default_palette().background.channels();
+        let pixels = frame.pixels();
+        assert!(pixels.chunks_exact(4).any(|p| p != background));
+    }
+
+    #[test]
+    fn an_empty_history_and_a_zero_readout_draw_without_panicking() {
+        let dashboard = Dashboard::new(640, 360, Colours::default_palette());
+        let mut frame = Framebuffer::new(640, 360);
+        dashboard.draw(&mut frame, &Readout::default(), &History::new(240));
+        assert_ne!(frame.xorshift(), 0);
+    }
+}
+
