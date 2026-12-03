@@ -1,0 +1,225 @@
+//! The sound card: `winmm`'s `waveOut`, declared by hand.
+//!
+//! The counterpart of `engine-sim-play`'s ALSA sink, and `winmm` is the reason
+//! this one is shorter: `waveOutWrite` is a queue of pre-prepared buffers rather
+//! than a ring to negotiate, and every Windows since 3.1 has it.
+//!
+//! The block size and the number of buffers are the sink's whole policy. Four
+//! buffers of 4 096 samples is 93 ms of audio at 44.1 kHz: enough that a frame
+//! taking 16 ms does not underrun, small enough that a key press is heard in about
+//! a tenth of a second. The ALSA sink's numbers are its own; neither is a claim
+//! about the other.
+
+use std::ptr;
+
+use engine_sim_cli::AudioSink;
+
+type Hwaveout = isize;
+type Mmresult = u32;
+
+const WAVE_MAPPER: u32 = 0xFFFF_FFFF;
+const WAVE_FORMAT_PCM: u16 = 1;
+const CALLBACK_NULL: u32 = 0;
+const WHDR_DONE: u32 = 0x0000_0001;
+const WHDR_INQUEUE: u32 = 0x0000_0010;
+const MMSYSERR_NOERROR: Mmresult = 0;
+
+/// `WAVEFORMATEX`.
+#[repr(C)]
+struct WaveFormatEx {
+    format_tag: u16,
+    channels: u16,
+    samples_per_sec: u32,
+    avg_bytes_per_sec: u32,
+    block_align: u16,
+    bits_per_sample: u16,
+    cb_size: u16,
+}
+
+/// `WAVEHDR`.
+#[repr(C)]
+struct WaveHdr {
+    data: *mut u8,
+    buffer_length: u32,
+    bytes_recorded: u32,
+    user: usize,
+    flags: u32,
+    loops: u32,
+    next: *mut WaveHdr,
+    reserved: usize,
+}
+
+#[link(name = "winmm")]
+extern "system" {
+    fn waveOutOpen(
+        device: *mut Hwaveout,
+        device_id: u32,
+        format: *const WaveFormatEx,
+        callback: usize,
+        instance: usize,
+        flags: u32,
+    ) -> Mmresult;
+    fn waveOutPrepareHeader(device: Hwaveout, header: *mut WaveHdr, size: u32) -> Mmresult;
+    fn waveOutUnprepareHeader(device: Hwaveout, header: *mut WaveHdr, size: u32) -> Mmresult;
+    fn waveOutWrite(device: Hwaveout, header: *mut WaveHdr, size: u32) -> Mmresult;
+    fn waveOutReset(device: Hwaveout) -> Mmresult;
+    fn waveOutClose(device: Hwaveout) -> Mmresult;
+}
+
+/// The rate the simulator renders at, and the rate the ALSA sink opens at.
+pub const SAMPLE_RATE: u32 = 44_100;
+
+/// Samples per buffer, and how many buffers are kept in flight.
+const BUFFER_SAMPLES: usize = 4_096;
+const BUFFERS: usize = 4;
+
+/// Mono 16-bit PCM into the default output device.
+pub struct WaveOutSink {
+    device: Hwaveout,
+    /// The sample memory. Boxed and never resized: the headers point into these,
+    /// so a reallocation would leave `winmm` writing into freed memory.
+    buffers: Vec<Vec<i16>>,
+    headers: Vec<Box<WaveHdr>>,
+    next: usize,
+    queued_samples: usize,
+}
+
+unsafe impl Send for WaveOutSink {}
+
+impl WaveOutSink {
+    /// Opens the default output device at [`SAMPLE_RATE`], mono, 16 bits.
+    pub fn open(sample_rate: u32) -> Result<Self, String> {
+        let format = WaveFormatEx {
+            format_tag: WAVE_FORMAT_PCM,
+            channels: 1,
+            samples_per_sec: sample_rate,
+            avg_bytes_per_sec: sample_rate * 2,
+            block_align: 2,
+            bits_per_sample: 16,
+            cb_size: 0,
+        };
+
+        let mut device: Hwaveout = 0;
+        let code = unsafe {
+            waveOutOpen(&mut device, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL)
+        };
+        if code != MMSYSERR_NOERROR {
+            return Err(format!("waveOutOpen failed with {code} (no audio device?)"));
+        }
+
+        let mut buffers = Vec::with_capacity(BUFFERS);
+        let mut headers = Vec::with_capacity(BUFFERS);
+        for _ in 0..BUFFERS {
+            let mut buffer = vec![0i16; BUFFER_SAMPLES];
+            let mut header = Box::new(WaveHdr {
+                data: buffer.as_mut_ptr() as *mut u8,
+                buffer_length: 0,
+                bytes_recorded: 0,
+                user: 0,
+                flags: 0,
+                loops: 0,
+                next: ptr::null_mut(),
+                reserved: 0,
+            });
+
+            let code = unsafe {
+                waveOutPrepareHeader(device, &mut *header, std::mem::size_of::<WaveHdr>() as u32)
+            };
+            if code != MMSYSERR_NOERROR {
+                unsafe { waveOutClose(device) };
+                return Err(format!("waveOutPrepareHeader failed with {code}"));
+            }
+
+            buffers.push(buffer);
+            headers.push(header);
+        }
+
+        Ok(Self { device, buffers, headers, next: 0, queued_samples: 0 })
+    }
+
+    /// Waits until at least one buffer has finished playing.
+    ///
+    /// This is the sink's pacing: a render loop faster than real time blocks here
+    /// exactly as the ALSA sink blocks in the driver. A tenth of a millisecond per
+    /// poll is nothing against a 93 ms queue.
+    fn wait_for_a_free_buffer(&mut self) {
+        loop {
+            let header = &self.headers[self.next];
+            if header.flags & WHDR_INQUEUE == 0 || header.flags & WHDR_DONE != 0 {
+                self.queued_samples = self
+                    .queued_samples
+                    .saturating_sub(header.bytes_recorded as usize / 2);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_micros(100));
+        }
+    }
+}
+
+impl AudioSink for WaveOutSink {
+    fn write(&mut self, samples: &[i16]) -> usize {
+        let mut written = 0;
+
+        while written < samples.len() {
+            self.wait_for_a_free_buffer();
+
+            let index = self.next;
+            let count = (samples.len() - written).min(BUFFER_SAMPLES);
+
+            // Copy into the buffer the header points at, then hand it over.
+            self.buffers[index][..count].copy_from_slice(&samples[written..written + count]);
+
+            let header = &mut self.headers[index];
+            header.buffer_length = (count * 2) as u32;
+            header.flags &= !WHDR_DONE;
+
+            let code = unsafe {
+                waveOutWrite(self.device, &mut **header, std::mem::size_of::<WaveHdr>() as u32)
+            };
+            if code == MMSYSERR_NOERROR {
+                self.queued_samples += count;
+                written += count;
+            } else {
+                // A device that refuses a block is a device that cannot keep up:
+                // report what was taken rather than pretending it played.
+                break;
+            }
+
+            self.next = (self.next + 1) % BUFFERS;
+        }
+
+        written
+    }
+
+    fn latency_samples(&self) -> usize {
+        self.queued_samples
+    }
+
+    fn close(&mut self) {
+        unsafe {
+            waveOutReset(self.device);
+            for header in &mut self.headers {
+                waveOutUnprepareHeader(
+                    self.device,
+                    &mut **header,
+                    std::mem::size_of::<WaveHdr>() as u32,
+                );
+            }
+            waveOutClose(self.device);
+        }
+        self.queued_samples = 0;
+        // Cleared so `Drop` cannot close the same handle twice.
+        self.device = 0;
+    }
+}
+
+impl Drop for WaveOutSink {
+    fn drop(&mut self) {
+        // `close` is idempotent enough for a demo; a double close would be a
+        // device handle used after release, so the handle is cleared first.
+        if self.device != 0 {
+            self.close();
+            self.device = 0;
+        }
+    }
+}

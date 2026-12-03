@@ -32,6 +32,10 @@
 //! only place in this project where a Windows binary is built.
 
 pub mod controls;
+#[cfg(windows)]
+pub mod waveout;
+#[cfg(windows)]
+pub mod win32;
 pub mod dashboard;
 pub mod font;
 pub mod framebuffer;

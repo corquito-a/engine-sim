@@ -238,3 +238,97 @@ fn windows_app(_rest: &[String], _width: usize, _height: usize) -> Result<(), St
          which renders the same frames through the same dashboard"
         .to_string())
 }
+
+/// The frame loop, with a window in front of it and a sound card behind it.
+///
+/// The sequence is `engine_sim_cli::simulate`'s, line for line: a frame is
+/// `start_frame`, the steps it asks for, the audio block collected from the
+/// previous frame, `end_frame`, then the block this frame renders. Nothing about
+/// the order is the shell's invention, which is the point -- the audio the window
+/// plays is the audio `--wav` writes.
+#[cfg(windows)]
+fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), String> {
+    let options = Options::parse(rest.to_vec())?;
+    let mut program = load(&options, &search_paths(&options))?;
+    let mut simulator = build(&mut program, &options)?;
+
+    let mut window = engine_sim_shell::win32::Window::open("Engine Simulator", width, height)?;
+    let mut audio = engine_sim_shell::waveout::WaveOutSink::open(44_100)?;
+
+    let colours = Colours::default_palette();
+    let dashboard = Dashboard::new(width, height, colours);
+    let mut frame = Framebuffer::new(width, height);
+    let mut history = History::new(240);
+    let mut controls = engine_sim_shell::Controls::default();
+
+    // The bindings a control surface will not run, said once rather than silently.
+    let mut reported: Vec<engine_sim_shell::controls::Ignored> = Vec::new();
+
+    let frame_time = 1.0 / options.fps;
+    let mut engine_time = 0.0;
+    let mut buffer = [0i16; 8192];
+
+    loop {
+        if !window.pump() {
+            break;
+        }
+
+        let held = window.keys();
+        let ignored = engine_sim_shell::controls::apply(&mut controls, &held, &mut simulator, frame_time);
+        for item in ignored {
+            if item.action == engine_sim_app::input::Action::Quit {
+                return finish(audio, &simulator);
+            }
+            if !reported.iter().any(|seen| seen.key == item.key) {
+                print(&format!(
+                    "note: {:?} is bound to {:?}, which this shell does not do\n",
+                    item.key, item.action
+                ));
+                reported.push(item);
+            }
+        }
+
+        let started = std::time::Instant::now();
+
+        simulator.start_frame(frame_time);
+        let steps = simulator.simulation_steps();
+        while simulator.simulate_step() {}
+
+        simulator.collect_audio_block();
+        let collected = simulator.read_audio_output(&mut buffer);
+        audio.write(&buffer[..collected]);
+        simulator.end_frame();
+
+        let produced = simulator.render_audio_block();
+        if !options.async_audio {
+            let read = simulator.read_audio_output(&mut buffer);
+            audio.write(&buffer[..read]);
+        }
+        let _ = produced;
+
+        engine_time += steps as f64 * simulator.get_timestep();
+
+        let readout = Readout::from_simulator(&simulator, engine_time);
+        history.push(&readout);
+        dashboard.draw(&mut frame, &readout, &history);
+        window.present(&frame);
+
+        // Real time: the audio device paces the sound, the clock paces the screen.
+        let spent = started.elapsed().as_secs_f64();
+        if spent < frame_time {
+            std::thread::sleep(std::time::Duration::from_secs_f64(frame_time - spent));
+        }
+    }
+
+    finish(audio, &simulator)
+}
+
+#[cfg(windows)]
+fn finish(mut audio: engine_sim_shell::waveout::WaveOutSink, simulator: &Simulator) -> Result<(), String> {
+    audio.close();
+    print(&format!(
+        "rendered {:.2} s of engine time\n",
+        simulator.rendered_samples() as f64 / 44_100.0
+    ));
+    Ok(())
+}
