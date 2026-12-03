@@ -57,8 +57,20 @@ oracle_maths_archive() {
 # Everything the archive needs from the platform to link.
 #
 #   $1  rust directory
+#
+# `-lpthread -ldl -lm` are how a Rust staticlib is satisfied on ELF. Windows has
+# none of the three as separate libraries -- threads and the loader are the
+# runtime, and mingw links them by default -- so asking for them there fails at
+# the link step with "cannot find -lpthread", which reads like a missing package
+# rather than a platform difference.
 oracle_maths_libs() {
-    echo "$(oracle_maths_archive "$1") -lpthread -ldl -lm"
+    local archive
+    archive=$(oracle_maths_archive "$1") || return 1
+
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*) echo "$archive" ;;
+        *) echo "$archive -lpthread -ldl -lm" ;;
+    esac
 }
 
 # Fail unless `$1` resolves its maths through the archive.
