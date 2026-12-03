@@ -246,7 +246,12 @@ statement today is "not yet", with the link line known.
 ## 2. The application shell
 
 The last ⬜ row. What is missing is the window, the renderer, the UI, the audio
-device and the input, i.e. `EngineSimApplication` and `delta-studio`. What is
+device and the input, i.e. `EngineSimApplication` and `delta-studio`.
+[`ui-options.md`](ui-options.md) is the follow-up investigation of options that
+are *not* 2.1 — a browser as the window over a native engine, a vendored `winit`
+tree, hand-written window FFI, and a terminal upgrade — with the two premises of
+this section re-measured: crates.io is unreachable but GitHub tags are not, and
+this environment has no window system at all. What is
 *already* ported and gated is the part people assume is the hard part: the frame
 loop's policy (starter release, ignition enable, throttle, gear, clutch), the
 latency controller that scales a frame by 1.1/0.9, and the whole audio chain.
