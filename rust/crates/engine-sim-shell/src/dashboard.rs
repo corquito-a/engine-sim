@@ -57,6 +57,9 @@ impl Readout {
             power: simulator.get_dyno_power(),
             exhaust_flow: simulator.get_total_exhaust_flow(),
             ignition: simulator.engine.ignition.enabled,
+            // The starter and the dyno are write-only on the simulator's public
+            // surface -- `set_starter_enabled` and `set_dyno_enabled`, each with no
+            // matching read -- so whoever drives them says what they are.
             starter: false,
             dyno: false,
         }
@@ -160,6 +163,18 @@ pub fn rev_scale(redline: f64) -> f64 {
     (redline / 1000.0).ceil().mul_add(1000.0, 0.0).max(8000.0)
 }
 
+/// Where the redline sits on the bar, as a fraction: zero when the engine does not
+/// declare one.
+///
+/// `fraction(0.0, 8000.0)` is zero, and a red zone that starts at zero paints the
+/// whole bar red -- which is what a script that never sets `redline` produced.
+pub fn red_zone(redline: f64, max: f64) -> f64 {
+    if !(redline > 0.0) {
+        return 0.0;
+    }
+    fraction(redline, max)
+}
+
 /// Where `value` sits on a 0-to-`max` bar, clamped. A number that is not finite
 /// sits at zero rather than turning the whole bar into nonsense.
 pub fn fraction(value: f64, max: f64) -> f64 {
@@ -244,8 +259,11 @@ impl Dashboard {
         let max_revs = rev_scale(readout.redline);
 
         frame.fill_rect(bar_x, bar_y, bar_w, bar_h, c.shadow);
-        let redline_x = bar_x + (fraction(readout.redline, max_revs) * bar_w as f64) as i32;
-        frame.fill_rect(redline_x, bar_y, bar_x + bar_w - redline_x, bar_h, c.red);
+        let red_zone = red_zone(readout.redline, max_revs);
+        if red_zone > 0.0 {
+            let redline_x = bar_x + (red_zone * bar_w as f64) as i32;
+            frame.fill_rect(redline_x, bar_y, bar_x + bar_w - redline_x, bar_h, c.red);
+        }
         let filled = (fraction(readout.rpm, max_revs) * bar_w as f64) as i32;
         frame.fill_rect(bar_x, bar_y + small / 2, filled, bar_h - small, c.highlight2);
         frame.stroke_rect(bar_x, bar_y, bar_w, bar_h, c.foreground);
@@ -481,6 +499,13 @@ mod tests {
         assert_eq!(fraction(-5.0, 8000.0), 0.0);
         assert_eq!(fraction(f64::INFINITY, 8000.0), 0.0);
         assert_eq!(fraction(4000.0, 8000.0), 0.5);
+
+        // An engine that declares no redline has no red zone, rather than the
+        // whole bar being one.
+        assert_eq!(red_zone(0.0, 8000.0), 0.0);
+        assert_eq!(red_zone(-1.0, 8000.0), 0.0);
+        assert_eq!(red_zone(f64::NAN, 8000.0), 0.0);
+        assert_eq!(red_zone(7800.0, 8000.0), 0.975);
     }
 
     #[test]

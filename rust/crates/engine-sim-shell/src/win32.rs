@@ -31,7 +31,10 @@ type Wparam = usize;
 type Lparam = isize;
 type Lresult = isize;
 
-const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
+// `WS_OVERLAPPEDWINDOW` without `WS_THICKFRAME` (0x0004_0000) and
+// `WS_MAXIMIZEBOX` (0x0001_0000): the client area *is* the framebuffer, and a
+// resize would either stretch it or leave the rest of the window stale.
+const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000 & !0x0004_0000 & !0x0001_0000;
 const WS_VISIBLE: u32 = 0x1000_0000;
 const SW_SHOW: i32 = 5;
 const CW_USEDEFAULT: i32 = -2147483648;
@@ -151,6 +154,8 @@ extern "system" {
     fn GetSystemMetrics(index: i32) -> i32;
     fn GetAsyncKeyState(key: i32) -> i16;
     fn LoadCursorW(instance: Hinstance, name: usize) -> isize;
+    fn GetActiveWindow() -> Hwnd;
+    fn SetFocus(hwnd: Hwnd) -> Hwnd;
 }
 
 #[link(name = "gdi32")]
@@ -289,6 +294,10 @@ impl Window {
 
             ShowWindow(hwnd, SW_SHOW);
             UpdateWindow(hwnd);
+            // Keys are read from the *system's* keyboard, so the window has to be
+            // the one with the focus or the engine would drive from a keystroke
+            // meant for another program.
+            SetFocus(hwnd);
 
             // A top-down DIB: a negative height means the first row of the buffer
             // is the top row of the window, which is the order the framebuffer
@@ -364,8 +373,14 @@ impl Window {
     }
 
     /// Copies a frame into the DIB and blits it onto the window.
+    ///
+    /// A frame of the wrong size is *skipped*, not asserted on: a panic in the
+    /// frame loop is a window that vanishes, and a display with an unusual DPI
+    /// setting is not a bug worth crashing over.
     pub fn present(&mut self, frame: &Framebuffer) {
-        assert_eq!((frame.width(), frame.height()), (self.width, self.height));
+        if (frame.width(), frame.height()) != (self.width, self.height) {
+            return;
+        }
 
         unsafe {
             // Windows wants BGRA, the framebuffer holds RGBA.
@@ -397,10 +412,15 @@ impl Window {
 
     /// The keys the application reads that are down right now.
     ///
-    /// `GetAsyncKeyState` reports the state of the whole system's keyboard, so a
-    /// window that is not focused still sees keys -- which for a single-window
-    /// simulation is the behaviour a user expects, and one line to state.
+    /// `GetAsyncKeyState` reports the state of the whole system's keyboard, so it
+    /// is only asked while this window has the focus: otherwise typing in another
+    /// program would rev the engine. Alt-tabbing away releases every key, which is
+    /// the behaviour a user expects of a pedal.
     pub fn keys(&self) -> Vec<Key> {
+        if unsafe { GetActiveWindow() } != self.hwnd {
+            return Vec::new();
+        }
+
         let mut down = Vec::new();
         for key in self.keys {
             // The high bit is "down now"; the low bit is "pressed since the last
