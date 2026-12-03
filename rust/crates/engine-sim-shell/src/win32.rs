@@ -1,0 +1,501 @@
+//! The window: `user32` and `gdi32`, declared by hand.
+//!
+//! This is the same trade `engine-sim-play` made for ALSA — a file of `extern
+//! "system"` declarations instead of a crate and its dependency tree — with one
+//! difference that matters: Windows always has these libraries, so there is
+//! nothing to install and no `--features` to remember.
+//!
+//! What it does is deliberately small. A window class, a message pump, a DIB
+//! section the framebuffer is copied into, and a `BitBlt` onto the window. All the
+//! drawing is in [`crate::dashboard`], which knows nothing about Windows.
+//!
+//! ## Structure sizes
+//!
+//! Every `#[repr(C)]` below is a Win32 structure passed by pointer to code that
+//! was not compiled with these definitions. A wrong field order is not a compile
+//! error; it is a crash, or a window that draws garbage. Each one carries the
+//! fields in the order the SDK header declares them.
+
+use std::ffi::c_void;
+use std::ptr;
+
+use engine_sim_app::input::Key;
+
+use crate::framebuffer::Framebuffer;
+
+type Hwnd = isize;
+type Hinstance = isize;
+type Hdc = isize;
+type Hbitmap = isize;
+type Wparam = usize;
+type Lparam = isize;
+type Lresult = isize;
+
+const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
+const WS_VISIBLE: u32 = 0x1000_0000;
+const SW_SHOW: i32 = 5;
+const CW_USEDEFAULT: i32 = -2147483648;
+
+const WM_DESTROY: u32 = 0x0002;
+const WM_CLOSE: u32 = 0x0010;
+const WM_PAINT: u32 = 0x000F;
+
+const CS_HREDRAW: u32 = 0x0002;
+const CS_VREDRAW: u32 = 0x0001;
+
+const PM_REMOVE: u32 = 0x0001;
+const BI_RGB: u32 = 0;
+const DIB_RGB_COLORS: u32 = 0;
+const SRCCOPY: u32 = 0x00CC_0020;
+const IDC_ARROW: usize = 32512;
+
+const SM_CXSCREEN: i32 = 0;
+const SM_CYSCREEN: i32 = 1;
+
+/// `WNDCLASSW`.
+#[repr(C)]
+struct WndClassW {
+    style: u32,
+    lpfn_wnd_proc: Option<unsafe extern "system" fn(Hwnd, u32, Wparam, Lparam) -> Lresult>,
+    cb_cls_extra: i32,
+    cb_wnd_extra: i32,
+    h_instance: Hinstance,
+    h_icon: isize,
+    h_cursor: isize,
+    hbr_background: isize,
+    lpsz_menu_name: *const u16,
+    lpsz_class_name: *const u16,
+}
+
+#[repr(C)]
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+/// `MSG`.
+#[repr(C)]
+struct Msg {
+    hwnd: Hwnd,
+    message: u32,
+    w_param: Wparam,
+    l_param: Lparam,
+    time: u32,
+    pt: Point,
+}
+
+/// `RECT`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+/// `BITMAPINFOHEADER`.
+#[repr(C)]
+struct BitmapInfoHeader {
+    size: u32,
+    width: i32,
+    height: i32,
+    planes: u16,
+    bit_count: u16,
+    compression: u32,
+    size_image: u32,
+    x_pels_per_meter: i32,
+    y_pels_per_meter: i32,
+    clr_used: u32,
+    clr_important: u32,
+}
+
+/// `BITMAPINFO`, plus the one palette entry the SDK declares inline. `BI_RGB` at
+/// 32 bits-per-pixel uses none of it, but the structure Windows reads is this
+/// size, so this is the structure passed.
+#[repr(C)]
+struct BitmapInfo {
+    header: BitmapInfoHeader,
+    colours: [u32; 1],
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn RegisterClassW(class: *const WndClassW) -> u16;
+    fn CreateWindowExW(
+        ex_style: u32,
+        class_name: *const u16,
+        window_name: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        parent: Hwnd,
+        menu: isize,
+        instance: Hinstance,
+        param: *mut c_void,
+    ) -> Hwnd;
+    fn DefWindowProcW(hwnd: Hwnd, message: u32, w_param: Wparam, l_param: Lparam) -> Lresult;
+    fn ShowWindow(hwnd: Hwnd, command: i32) -> i32;
+    fn UpdateWindow(hwnd: Hwnd) -> i32;
+    fn PeekMessageW(msg: *mut Msg, hwnd: Hwnd, min: u32, max: u32, remove: u32) -> i32;
+    fn TranslateMessage(msg: *const Msg) -> i32;
+    fn DispatchMessageW(msg: *const Msg) -> Lresult;
+    fn PostQuitMessage(code: i32);
+    fn DestroyWindow(hwnd: Hwnd) -> i32;
+    fn ValidateRect(hwnd: Hwnd, rect: *const Rect) -> i32;
+    fn GetDC(hwnd: Hwnd) -> Hdc;
+    fn ReleaseDC(hwnd: Hwnd, dc: Hdc) -> i32;
+    fn GetClientRect(hwnd: Hwnd, rect: *mut Rect) -> i32;
+    fn GetSystemMetrics(index: i32) -> i32;
+    fn GetAsyncKeyState(key: i32) -> i16;
+    fn LoadCursorW(instance: Hinstance, name: usize) -> isize;
+}
+
+#[link(name = "gdi32")]
+extern "system" {
+    fn CreateDIBSection(
+        dc: Hdc,
+        info: *const BitmapInfo,
+        usage: u32,
+        bits: *mut *mut c_void,
+        section: isize,
+        offset: u32,
+    ) -> Hbitmap;
+    fn CreateCompatibleDC(dc: Hdc) -> Hdc;
+    fn SelectObject(dc: Hdc, object: isize) -> isize;
+    fn BitBlt(
+        dst: Hdc,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        src: Hdc,
+        src_x: i32,
+        src_y: i32,
+        rop: u32,
+    ) -> i32;
+    fn DeleteObject(object: isize) -> i32;
+    fn DeleteDC(dc: Hdc) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetModuleHandleW(name: *const u16) -> Hinstance;
+}
+
+unsafe extern "system" fn wnd_proc(
+    hwnd: Hwnd,
+    message: u32,
+    w_param: Wparam,
+    l_param: Lparam,
+) -> Lresult {
+    match message {
+        WM_CLOSE => {
+            DestroyWindow(hwnd);
+            0
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            0
+        }
+        // The loop blits every frame, so a paint message only has to be
+        // validated: drawing here as well would be a second, racy copy.
+        WM_PAINT => {
+            ValidateRect(hwnd, ptr::null());
+            0
+        }
+        _ => DefWindowProcW(hwnd, message, w_param, l_param),
+    }
+}
+
+/// An open window and the memory bitmap its frames are copied into.
+pub struct Window {
+    hwnd: Hwnd,
+    memory_dc: Hdc,
+    bitmap: Hbitmap,
+    bits: *mut u8,
+    width: usize,
+    height: usize,
+    /// The keys the application reads, so the poll below is one array walk
+    /// rather than a list repeated in two places.
+    keys: &'static [Key],
+}
+
+// The window handle and the bitmap are process-wide resources, not thread-local
+// state; `Send` is what lets the shell run the loop on whatever thread main is.
+unsafe impl Send for Window {}
+
+impl Window {
+    /// Opens a window whose *client* area is `width` by `height` pixels, centred
+    /// on the primary monitor.
+    pub fn open(title: &str, width: usize, height: usize) -> Result<Self, String> {
+        unsafe {
+            let instance = GetModuleHandleW(ptr::null());
+            if instance == 0 {
+                return Err("GetModuleHandleW failed".to_string());
+            }
+
+            let class = "EngineSimShell\0".encode_utf16().collect::<Vec<u16>>();
+            let class = Box::leak(class.into_boxed_slice());
+
+            let window_class = WndClassW {
+                style: CS_HREDRAW | CS_VREDRAW,
+                lpfn_wnd_proc: Some(wnd_proc),
+                cb_cls_extra: 0,
+                cb_wnd_extra: 0,
+                h_instance: instance,
+                h_icon: 0,
+                h_cursor: LoadCursorW(0, IDC_ARROW),
+                hbr_background: 0,
+                lpsz_menu_name: ptr::null(),
+                lpsz_class_name: class.as_ptr(),
+            };
+
+            if RegisterClassW(&window_class) == 0 {
+                return Err("RegisterClassW failed (is a window already open?)".to_string());
+            }
+
+            let title = format!("{title}\0").encode_utf16().collect::<Vec<u16>>();
+
+            // The client area is what the framebuffer covers, so the window is
+            // asked for a little larger: `WS_OVERLAPPEDWINDOW` adds a frame and a
+            // caption, and a 960x540 client area is what the number means.
+            let frame_width = width as i32 + 16;
+            let frame_height = height as i32 + 39;
+            let screen_width = GetSystemMetrics(SM_CXSCREEN);
+            let screen_height = GetSystemMetrics(SM_CYSCREEN);
+            let x = ((screen_width - frame_width) / 2).max(0);
+            let y = ((screen_height - frame_height) / 2).max(0);
+
+            let hwnd = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                title.as_ptr(),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                x,
+                y,
+                frame_width,
+                frame_height,
+                0,
+                0,
+                instance,
+                ptr::null_mut(),
+            );
+            if hwnd == 0 {
+                return Err("CreateWindowExW failed".to_string());
+            }
+
+            ShowWindow(hwnd, SW_SHOW);
+            UpdateWindow(hwnd);
+
+            // A top-down DIB: a negative height means the first row of the buffer
+            // is the top row of the window, which is the order the framebuffer
+            // already has.
+            let info = BitmapInfo {
+                header: BitmapInfoHeader {
+                    size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                    width: width as i32,
+                    height: -(height as i32),
+                    planes: 1,
+                    bit_count: 32,
+                    compression: BI_RGB,
+                    size_image: 0,
+                    x_pels_per_meter: 0,
+                    y_pels_per_meter: 0,
+                    clr_used: 0,
+                    clr_important: 0,
+                },
+                colours: [0],
+            };
+
+            let screen_dc = GetDC(hwnd);
+            let mut bits: *mut c_void = ptr::null_mut();
+            let bitmap = CreateDIBSection(screen_dc, &info, DIB_RGB_COLORS, &mut bits, 0, 0);
+            ReleaseDC(hwnd, screen_dc);
+            if bitmap == 0 || bits.is_null() {
+                return Err("CreateDIBSection failed".to_string());
+            }
+
+            let memory_dc = CreateCompatibleDC(0);
+            if memory_dc == 0 {
+                DeleteObject(bitmap);
+                return Err("CreateCompatibleDC failed".to_string());
+            }
+            SelectObject(memory_dc, bitmap);
+
+            Ok(Self {
+                hwnd,
+                memory_dc,
+                bitmap,
+                bits: bits as *mut u8,
+                width,
+                height,
+                keys: all_keys(),
+            })
+        }
+    }
+
+    /// Handles the messages that have arrived. Returns false once the window has
+    /// been destroyed, which is what ends the frame loop.
+    pub fn pump(&mut self) -> bool {
+        unsafe {
+            let mut msg = Msg {
+                hwnd: 0,
+                message: 0,
+                w_param: 0,
+                l_param: 0,
+                time: 0,
+                pt: Point { x: 0, y: 0 },
+            };
+
+            while PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) != 0 {
+                if msg.message == 0x0012 {
+                    // WM_QUIT
+                    return false;
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+
+            true
+        }
+    }
+
+    /// Copies a frame into the DIB and blits it onto the window.
+    pub fn present(&mut self, frame: &Framebuffer) {
+        assert_eq!((frame.width(), frame.height()), (self.width, self.height));
+
+        unsafe {
+            // Windows wants BGRA, the framebuffer holds RGBA.
+            let pixels = frame.pixels();
+            let count = (self.width * self.height) as usize;
+            for index in 0..count {
+                let at = index * 4;
+                *self.bits.add(at) = pixels[at + 2];
+                *self.bits.add(at + 1) = pixels[at + 1];
+                *self.bits.add(at + 2) = pixels[at];
+                *self.bits.add(at + 3) = 255;
+            }
+
+            let dc = GetDC(self.hwnd);
+            BitBlt(
+                dc,
+                0,
+                0,
+                self.width as i32,
+                self.height as i32,
+                self.memory_dc,
+                0,
+                0,
+                SRCCOPY,
+            );
+            ReleaseDC(self.hwnd, dc);
+        }
+    }
+
+    /// The keys the application reads that are down right now.
+    ///
+    /// `GetAsyncKeyState` reports the state of the whole system's keyboard, so a
+    /// window that is not focused still sees keys -- which for a single-window
+    /// simulation is the behaviour a user expects, and one line to state.
+    pub fn keys(&self) -> Vec<Key> {
+        let mut down = Vec::new();
+        for key in self.keys {
+            // The high bit is "down now"; the low bit is "pressed since the last
+            // call", which this loop does not use.
+            if unsafe { GetAsyncKeyState(virtual_key(*key)) } < 0 {
+                down.push(*key);
+            }
+        }
+        down
+    }
+
+    /// The client area, in pixels -- the window can be resized, and the shell
+    /// reports the difference rather than pretending it cannot.
+    pub fn client_size(&self) -> (usize, usize) {
+        let mut rect = Rect::default();
+        unsafe {
+            GetClientRect(self.hwnd, &mut rect);
+        }
+        (
+            (rect.right - rect.left).max(0) as usize,
+            (rect.bottom - rect.top).max(0) as usize,
+        )
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        unsafe {
+            DeleteObject(self.bitmap);
+            DeleteDC(self.memory_dc);
+            DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+/// Every key the application's table reads, once.
+fn all_keys() -> &'static [Key] {
+    use std::sync::OnceLock;
+    static KEYS: OnceLock<Vec<Key>> = OnceLock::new();
+    KEYS.get_or_init(|| {
+        let mut keys: Vec<Key> = engine_sim_app::input::BINDINGS.iter().map(|b| b.key).collect();
+        keys.sort_by_key(|key| virtual_key(*key));
+        keys.dedup();
+        keys
+    })
+}
+
+/// The Windows virtual-key code for a key the application reads.
+///
+/// One arm per variant of `engine_sim_app::input::Key`, and the match is
+/// exhaustive on purpose: a key added to the table upstream fails to compile
+/// here rather than being silently unpollable.
+pub fn virtual_key(key: Key) -> i32 {
+    match key {
+        Key::N1 => 0x4e,
+        Key::N2 => 0x4f,
+        Key::N3 => 0x50,
+        Key::N4 => 0x51,
+        Key::N5 => 0x52,
+        Key::F1 => 0x46,
+        Key::F2 => 0x47,
+        Key::F3 => 0x48,
+        Key::Escape => 0x1b,
+        Key::Return => 0x0d,
+        Key::Tab => 0x09,
+        Key::F => 0x46,
+        Key::Insert => 0x2d,
+        Key::Right => 0x27,
+        Key::Space => 0x20,
+        Key::Z => 0x5a,
+        Key::X => 0x58,
+        Key::C => 0x43,
+        Key::V => 0x56,
+        Key::B => 0x42,
+        Key::N => 0x4e,
+        Key::G => 0x47,
+        Key::Q => 0x51,
+        Key::W => 0x57,
+        Key::E => 0x45,
+        Key::R => 0x52,
+        Key::M => 0x4d,
+        Key::OemComma => 0xbc,
+        Key::D => 0x44,
+        Key::H => 0x48,
+        Key::S => 0x53,
+        Key::A => 0x41,
+        Key::Up => 0x26,
+        Key::Down => 0x28,
+        Key::T => 0x54,
+        Key::U => 0x55,
+        Key::Shift => 0x10,
+        Key::Y => 0x59,
+    }
+}
+
+/// `CW_USEDEFAULT`, exported for the shell's own use when a window is placed by
+/// Windows rather than centred here.
+pub const PLACE_BY_WINDOWS: i32 = CW_USEDEFAULT;

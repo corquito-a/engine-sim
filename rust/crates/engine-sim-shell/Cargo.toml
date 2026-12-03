@@ -1,0 +1,17 @@
+[package]
+name = "engine-sim-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# No dependencies outside the workspace, and none on a system library: the
+# renderer writes pixels into a `Vec<u8>` and the Windows window/audio backends
+# declare `user32`/`gdi32`/`winmm` by hand, the way `engine-sim-play` declares
+# ALSA. See `src/lib.rs`.
+
+[dependencies]
+engine-sim-app = { path = "../engine-sim-app" }
+engine-sim-cli = { path = "../engine-sim-cli" }
+engine-sim-core = { path = "../engine-sim-core" }

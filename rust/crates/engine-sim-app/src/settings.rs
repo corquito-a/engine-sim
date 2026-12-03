@@ -35,7 +35,7 @@
 //! raw bit patterns, a hash over all 256 entries, and monotonicity, so an entry
 //! cannot be edited by accident.
 
-use engine_sim_script::objects::ApplicationSettings;
+pub use engine_sim_script::objects::ApplicationSettings;
 
 /// A linear RGBA colour, i.e. what `ysColor::srgbiToLinear` returns as a
 /// `ysVector`. `a` is not converted; it is passed through.

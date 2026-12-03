@@ -1,0 +1,260 @@
+//! An RGBA8 framebuffer, and the six operations a dashboard needs.
+//!
+//! Everything a frame is made of goes through here, which is what makes the
+//! shell testable without a display: [`Framebuffer::to_ppm`] turns one into a
+//! file this project can hash, and [`Framebuffer::xorshift`] into a number a test
+//! can pin. Both are deterministic for the same reason the engine is: integers,
+//! in a fixed order.
+
+use crate::font;
+
+/// Eight bits per channel, in memory order R, G, B, A.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rgba8([u8; 4]);
+
+impl Rgba8 {
+    pub const BLACK: Rgba8 = Rgba8([0, 0, 0, 255]);
+    pub const WHITE: Rgba8 = Rgba8([255, 255, 255, 255]);
+
+    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Rgba8([r, g, b, 255])
+    }
+
+    /// A linear-light colour -- what `engine_sim_app::settings::Rgba` holds, because
+    /// the C++ converts every setting through `ysColor::srgbiToLinear` -- turned
+    /// back into the eight bits a display expects.
+    ///
+    /// This is the inverse of `srgbi_to_linear`'s table, computed rather than
+    /// tabulated, and it is used *only* for presentation: no number the port
+    /// compares ever passes through it.
+    pub fn linear(r: f32, g: f32, b: f32) -> Self {
+        fn channel(v: f32) -> u8 {
+            let v = v.clamp(0.0, 1.0);
+            let s = if v <= 0.003_130_8 {
+                12.92 * v
+            } else {
+                1.055 * v.powf(1.0 / 2.4) - 0.055
+            };
+            (s * 255.0 + 0.5) as u8
+        }
+
+        Rgba8([channel(r), channel(g), channel(b), 255])
+    }
+
+    pub const fn channels(self) -> [u8; 4] {
+        self.0
+    }
+
+    /// The same colour at `amount` of its brightness, for captions: the settings
+    /// file's `shadow` is the *background*, so a caption drawn in it is invisible.
+    pub fn dim(self, amount: f32) -> Rgba8 {
+        let amount = amount.clamp(0.0, 1.0);
+        let mut out = self.0;
+        for channel in &mut out[..3] {
+            *channel = (*channel as f32 * amount) as u8;
+        }
+        Rgba8(out)
+    }
+}
+
+/// A width, a height, and `width * height * 4` bytes.
+#[derive(Clone, Debug)]
+pub struct Framebuffer {
+    width: usize,
+    height: usize,
+    pixels: Vec<u8>,
+}
+
+impl Framebuffer {
+    pub fn new(width: usize, height: usize) -> Self {
+        assert!(width > 0 && height > 0);
+        Self { width, height, pixels: vec![0; width * height * 4] }
+    }
+
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    /// The bytes, top row first, which is the order a Windows DIB wants when its
+    /// height is negative.
+    pub fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+
+    pub fn clear(&mut self, colour: Rgba8) {
+        let c = colour.channels();
+        for pixel in self.pixels.chunks_exact_mut(4) {
+            pixel.copy_from_slice(&c);
+        }
+    }
+
+    pub fn put(&mut self, x: i32, y: i32, colour: Rgba8) {
+        if x < 0 || y < 0 || x as usize >= self.width || y as usize >= self.height {
+            return;
+        }
+        let at = (y as usize * self.width + x as usize) * 4;
+        self.pixels[at..at + 4].copy_from_slice(&colour.channels());
+    }
+
+    pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, colour: Rgba8) {
+        for row in y..y + h {
+            for column in x..x + w {
+                self.put(column, row, colour);
+            }
+        }
+    }
+
+    /// A one-pixel rectangle outline, which is all a panel edge needs.
+    pub fn stroke_rect(&mut self, x: i32, y: i32, w: i32, h: i32, colour: Rgba8) {
+        self.fill_rect(x, y, w, 1, colour);
+        self.fill_rect(x, y + h - 1, w, 1, colour);
+        self.fill_rect(x, y, 1, h, colour);
+        self.fill_rect(x + w - 1, y, 1, h, colour);
+    }
+
+    /// Bresenham. Vertical and horizontal runs are rectangles instead, because a
+    /// needle is almost always one or the other and a run of `put`s is slower for
+    /// no gain in a pixel-exact renderer.
+    pub fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, colour: Rgba8) {
+        let (dx, dy) = ((x1 - x0).abs(), -(y1 - y0).abs());
+        let (sx, sy) = (if x0 < x1 { 1 } else { -1 }, if y0 < y1 { 1 } else { -1 });
+        let (mut x, mut y) = (x0, y0);
+        let mut error = dx + dy;
+        loop {
+            self.put(x, y, colour);
+            if x == x1 && y == y1 {
+                return;
+            }
+            let e2 = 2 * error;
+            if e2 >= dy {
+                error += dy;
+                x += sx;
+            }
+            if e2 <= dx {
+                error += dx;
+                y += sy;
+            }
+        }
+    }
+
+    /// Draws `text` with its top-left corner at (`x`, `y`), one `scale`x`scale`
+    /// block per font pixel. A character the font does not have draws as a filled
+    /// box, so a typo in a label is visible on screen.
+    pub fn text(&mut self, x: i32, y: i32, scale: usize, text: &str, colour: Rgba8) {
+        let scale = scale.max(1) as i32;
+        let mut pen = x;
+        for c in text.chars() {
+            let width = match font::glyph(c) {
+                Some(glyph) => {
+                    for row in 0..font::HEIGHT {
+                        for column in 0..glyph.width as usize {
+                            if glyph.pixel(row, column) {
+                                self.fill_rect(
+                                    pen + column as i32 * scale,
+                                    y + row as i32 * scale,
+                                    scale,
+                                    scale,
+                                    colour,
+                                );
+                            }
+                        }
+                    }
+                    glyph.width as i32
+                }
+                None => {
+                    self.fill_rect(pen, y, 3 * scale, font::HEIGHT as i32 * scale, colour);
+                    3
+                }
+            };
+            pen += (width + font::SPACING as i32) * scale;
+        }
+    }
+
+    /// A frame as a binary PPM (P6), which is the smallest image format a test can
+    /// write and a human can open: no header fields to get wrong, no compression
+    /// to make two identical frames differ.
+    pub fn to_ppm(&self) -> Vec<u8> {
+        let mut out = format!("P6\n{} {}\n255\n", self.width, self.height).into_bytes();
+        out.reserve(self.width * self.height * 3);
+        for pixel in self.pixels.chunks_exact(4) {
+            out.extend_from_slice(&pixel[..3]);
+        }
+        out
+    }
+
+    /// A frame as one number, for pinning a rendering that nobody wants to diff
+    /// byte by byte. It is a checksum, not a hash: it detects change, and the
+    /// recording in the test documents what the frame looked like when the
+    /// checksum was taken.
+    pub fn xorshift(&self) -> u64 {
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        for byte in &self.pixels {
+            state ^= u64::from(*byte);
+            state = state.wrapping_mul(0x100_0000_01b3);
+            state ^= state >> 29;
+        }
+        state
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drawing_stays_inside_the_frame() {
+        let mut frame = Framebuffer::new(8, 8);
+        frame.clear(Rgba8::BLACK);
+        // Every one of these is out of bounds or straddles an edge.
+        frame.put(-1, 0, Rgba8::WHITE);
+        frame.put(0, -1, Rgba8::WHITE);
+        frame.put(8, 0, Rgba8::WHITE);
+        frame.fill_rect(-4, -4, 6, 6, Rgba8::WHITE);
+        frame.text(-5, 6, 2, "TEST", Rgba8::WHITE);
+        frame.line(-3, -3, 20, 20, Rgba8::WHITE);
+        assert_eq!(frame.pixels().len(), 8 * 8 * 4);
+    }
+
+    #[test]
+    fn a_clear_frame_has_one_colour_and_a_written_one_does_not() {
+        let mut frame = Framebuffer::new(16, 16);
+        frame.clear(Rgba8::rgb(1, 2, 3));
+        let empty = frame.xorshift();
+        frame.fill_rect(4, 4, 8, 8, Rgba8::WHITE);
+        assert_ne!(empty, frame.xorshift());
+
+        let ppm = frame.to_ppm();
+        assert!(ppm.starts_with(b"P6\n16 16\n255\n"));
+        assert_eq!(ppm.len(), 13 + 16 * 16 * 3);
+    }
+
+    /// Linear light to sRGB is the inverse of the table `srgbi_to_linear` uses, to
+    /// within the rounding of eight bits -- the colours on screen are the ones the
+    /// settings file names, not a second palette.
+    #[test]
+    fn linear_colours_come_back_as_the_bytes_they_started_as() {
+        use engine_sim_app::settings::srgbi_to_linear;
+
+        for rgb in [0x00_00_00u32, 0xFF_FF_FF, 0x80_40_20, 0x10_20_30, 0xEA_33_2C] {
+            let linear = srgbi_to_linear(rgb, 1.0);
+            let back = Rgba8::linear(linear.r, linear.g, linear.b);
+            let expected = [
+                ((rgb >> 16) & 0xFF) as u8,
+                ((rgb >> 8) & 0xFF) as u8,
+                (rgb & 0xFF) as u8,
+            ];
+            for (got, want) in back.channels()[..3].iter().zip(expected) {
+                assert!(
+                    got.abs_diff(want) <= 1,
+                    "{rgb:#08x} came back as {:?}, wanted {:?}",
+                    back.channels(),
+                    expected
+                );
+            }
+        }
+    }
+}

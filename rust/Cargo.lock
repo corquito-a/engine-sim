@@ -50,5 +50,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine-sim-shell"
+version = "0.1.0"
+dependencies = [
+ "engine-sim-app",
+ "engine-sim-cli",
+ "engine-sim-core",
+]
+
+[[package]]
 name = "libm"
 version = "0.2.11"
