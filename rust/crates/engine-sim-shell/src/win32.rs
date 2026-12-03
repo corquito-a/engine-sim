@@ -156,6 +156,7 @@ extern "system" {
     fn LoadCursorW(instance: Hinstance, name: usize) -> isize;
     fn GetActiveWindow() -> Hwnd;
     fn SetFocus(hwnd: Hwnd) -> Hwnd;
+    fn SetProcessDPIAware() -> i32;
 }
 
 #[link(name = "gdi32")]
@@ -237,6 +238,17 @@ impl Window {
     /// on the primary monitor.
     pub fn open(title: &str, width: usize, height: usize) -> Result<Self, String> {
         unsafe {
+            // Without this, Windows treats the process as DPI-unaware on a display
+            // set above 100 % and *stretches* the finished window: the frame is
+            // 960x540 either way, but a stretched one is a blurry one, and the
+            // letterforms in it are two pixels wide. Saying it is aware makes a
+            // framebuffer pixel a screen pixel, which is the only thing a
+            // software renderer can promise. `DPI_AWARENESS_CONTEXT` and its
+            // per-monitor variants need `shcore`/`user32` 1703-era entry points
+            // that `GetProcAddress` would have to find; `SetProcessDPIAware` is
+            // user32 since Vista and is enough for one fixed-size window.
+            SetProcessDPIAware();
+
             let instance = GetModuleHandleW(ptr::null());
             if instance == 0 {
                 return Err("GetModuleHandleW failed".to_string());

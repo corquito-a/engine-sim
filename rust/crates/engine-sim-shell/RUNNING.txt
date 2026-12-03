@@ -3,9 +3,16 @@ engine-sim-shell - Windows x64
 
     engine-sim-shell.exe --version      which build this is
 
-Unzip anywhere. From this folder:
+Unzip anywhere. Then either double-click `engine-sim-shell.exe`, or from this
+folder:
 
     engine-sim-shell.exe assets\main.mr --search es --search assets
+
+With no arguments the program opens `assets\main.mr` beside itself and searches
+`es\` and `assets\` there, which is what a double-click in Explorer is. A
+console window opens behind the dashboard: that is where it says what it found,
+what it could not do, and how many frames per second it managed when you close
+it.
 
 A window opens with the dashboard, and the engine makes noise after you hold S
 (the starter) for about a second, then A (the ignition), then a throttle key.
@@ -50,6 +57,9 @@ What is verified, and what is not
       runner holds S, then W, then R on this exact binary (--hold "S@0:1.2,W@1.4:"
       and the same with R) and the rpm of each run is printed into the release
       notes this file came in.
+    * The window says it is DPI-aware, so on a display scaled to 125 % or 150 %
+      the frame is shown 1:1 rather than stretched -- sharp pixels, a small window.
+      The version is in the title bar.
     * The window itself and the sound card have never been observed by the person
       who wrote them: there was no Windows machine and no speaker to observe them
       on. If the window does not appear or the audio stutters, that is not

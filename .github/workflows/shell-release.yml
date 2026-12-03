@@ -154,7 +154,8 @@ jobs:
           $version = (& .\target\release\engine-sim-shell.exe --version | Out-String).Trim()
           $lines = @(
             "$version`n",
-            "No installer, no runtime to fetch. Unzip, then from that folder:`n",
+            "No installer, no runtime to fetch. Unzip, then double-click`n",
+            "engine-sim-shell.exe -- it opens the assets folder beside itself -- or run`n",
             "    engine-sim-shell.exe assets\main.mr --search es --search assets`n",
             "--selftest reports what this build can do on the machine it runs on; the",
             "output below is what it reported on the runner that produced this zip.`n",
