@@ -353,7 +353,7 @@ impl Window {
                 bits: bits as *mut u8,
                 width,
                 height,
-                keys: all_keys(),
+                keys: crate::keymap::all_keys(),
             })
         }
     }
@@ -437,7 +437,7 @@ impl Window {
         for key in self.keys {
             // The high bit is "down now"; the low bit is "pressed since the last
             // call", which this loop does not use.
-            if unsafe { GetAsyncKeyState(virtual_key(*key)) } < 0 {
+            if unsafe { GetAsyncKeyState(crate::keymap::virtual_key(*key)) } < 0 {
                 down.push(*key);
             }
         }
@@ -465,66 +465,6 @@ impl Drop for Window {
             DeleteDC(self.memory_dc);
             DestroyWindow(self.hwnd);
         }
-    }
-}
-
-/// Every key the application's table reads, once.
-fn all_keys() -> &'static [Key] {
-    use std::sync::OnceLock;
-    static KEYS: OnceLock<Vec<Key>> = OnceLock::new();
-    KEYS.get_or_init(|| {
-        let mut keys: Vec<Key> = engine_sim_app::input::BINDINGS.iter().map(|b| b.key).collect();
-        keys.sort_by_key(|key| virtual_key(*key));
-        keys.dedup();
-        keys
-    })
-}
-
-/// The Windows virtual-key code for a key the application reads.
-///
-/// One arm per variant of `engine_sim_app::input::Key`, and the match is
-/// exhaustive on purpose: a key added to the table upstream fails to compile
-/// here rather than being silently unpollable.
-pub fn virtual_key(key: Key) -> i32 {
-    match key {
-        Key::N1 => 0x4e,
-        Key::N2 => 0x4f,
-        Key::N3 => 0x50,
-        Key::N4 => 0x51,
-        Key::N5 => 0x52,
-        Key::F1 => 0x46,
-        Key::F2 => 0x47,
-        Key::F3 => 0x48,
-        Key::Escape => 0x1b,
-        Key::Return => 0x0d,
-        Key::Tab => 0x09,
-        Key::F => 0x46,
-        Key::Insert => 0x2d,
-        Key::Right => 0x27,
-        Key::Space => 0x20,
-        Key::Z => 0x5a,
-        Key::X => 0x58,
-        Key::C => 0x43,
-        Key::V => 0x56,
-        Key::B => 0x42,
-        Key::N => 0x4e,
-        Key::G => 0x47,
-        Key::Q => 0x51,
-        Key::W => 0x57,
-        Key::E => 0x45,
-        Key::R => 0x52,
-        Key::M => 0x4d,
-        Key::OemComma => 0xbc,
-        Key::D => 0x44,
-        Key::H => 0x48,
-        Key::S => 0x53,
-        Key::A => 0x41,
-        Key::Up => 0x26,
-        Key::Down => 0x28,
-        Key::T => 0x54,
-        Key::U => 0x55,
-        Key::Shift => 0x10,
-        Key::Y => 0x59,
     }
 }
 

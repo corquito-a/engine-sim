@@ -66,6 +66,20 @@ impl Readout {
     }
 }
 
+/// The gear as the application labels it.
+///
+/// `Transmission` counts from zero and calls `-1` neutral (`drivetrain.rs:391`),
+/// which is the opposite of what a driver counts: the application's own message is
+/// `"UPSHIFTED TO " + (getGear() + 1)`. Reading `0` as neutral -- which this
+/// dashboard did -- meant the display stayed on `N` for the whole of first gear.
+pub fn gear_label(gear: i32) -> String {
+    if gear < 0 {
+        "N".to_string()
+    } else {
+        format!("{}", gear + 1)
+    }
+}
+
 /// What a window has to say that a keyboard would have said: the four keys that
 /// start the engine, and the one that stops the program.
 pub const KEYS: [&str; 2] = ["S STARTER  A IGNITION", "QWER THROTTLE  ESC QUIT"];
@@ -300,13 +314,9 @@ impl Dashboard {
         // The gear, the other number a driver looks at, at the same size and in a
         // column of its own: at a quarter of the width, because a column that moved
         // with the width of the rev counter would jitter once a second.
-        let gear_text = if readout.gear == 0 {
-            "N".to_string()
-        } else {
-            format!("{}", readout.gear.abs())
-        };
+        let gear_text = gear_label(readout.gear);
         let gear_x = w / 4;
-        let gear_colour = if readout.gear < 0 { c.pink } else { c.yellow };
+        let gear_colour = if readout.gear < 0 { c.foreground } else { c.yellow };
         frame.text(gear_x, top, large as usize, &gear_text, gear_colour);
         frame.text(gear_x, top + large_h + small, small as usize, "GEAR", c.foreground.dim(0.65));
 
@@ -579,6 +589,16 @@ mod tests {
         // And it is the hint that changed, not the state line: the only other
         // difference between the two frames is `IGNITION OFF` against `ON`.
         assert!(waiting - running > 100, "two lines of text: {}", waiting - running);
+    }
+
+    /// The transmission counts from zero with `-1` for neutral; a driver counts
+    /// from one.
+    #[test]
+    fn the_gear_is_the_transmissions_plus_one() {
+        assert_eq!(gear_label(-1), "N");
+        assert_eq!(gear_label(0), "1");
+        assert_eq!(gear_label(1), "2");
+        assert_eq!(gear_label(5), "6");
     }
 
     #[test]
