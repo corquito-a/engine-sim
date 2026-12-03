@@ -95,7 +95,28 @@ oracle_maths_libs() {
                 echo "FAIL: rustc printed no native-static-libs for this target" >&2
                 return 1
             fi
-            echo "-L $sysroot/lib/rustlib/x86_64-pc-windows-gnu/lib/self-contained $archive $flags"
+
+            # Named by full path, not through `-L`: that directory also holds a
+            # `crt2.o` for rustup's own C runtime, and putting it on the search
+            # path makes g++ link *that* startup object against MSYS2's msvcrt,
+            # which fails on `_crt_atexit`. An import library named in full is
+            # just a file; a search path is a decision about everything else too.
+            local self_contained="$sysroot/lib/rustlib/x86_64-pc-windows-gnu/lib/self-contained"
+            local resolved=""
+            for flag in $flags; do
+                case "$flag" in
+                    -l*)
+                        local candidate="$self_contained/lib${flag#-l}.a"
+                        if [ -f "$candidate" ]; then
+                            resolved="$resolved $candidate"
+                        else
+                            resolved="$resolved $flag"
+                        fi
+                        ;;
+                    *) resolved="$resolved $flag" ;;
+                esac
+            done
+            echo "$archive$resolved"
             ;;
         *) echo "$archive -lpthread -ldl -lm" ;;
     esac
