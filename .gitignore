@@ -15,5 +15,10 @@ compile_commands.json
 rust/target/
 
 # `rust/tools/bootstrap-toolchain.sh` installs the pinned compiler here when no
-# rustup is available: ~560 MB, never committed. See docs/toolchain-performance.md §15.
+# rustup is available: 510 MB, never committed. See docs/toolchain-performance.md §15.
 .toolchain/
+
+# Python bytecode, from running the tooling in `rust/tools/` (`check_plan.py`,
+# `check_agents_md.py`) rather than installing it.
+__pycache__/
+*.pyc
