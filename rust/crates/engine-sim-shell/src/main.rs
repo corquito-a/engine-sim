@@ -42,6 +42,8 @@ usage: engine-sim-shell <script.mr> [options]
 
   --still <path.ppm>  draw one frame from a fixed readout and exit; no engine,
                       no script -- the renderer's own smoke test
+  --text [<columns>]  with --still, also print the frame as text (default 120
+                      columns); the view for a terminal or a pull request
   --headless          render to files instead of a window: needs --frames
   --frames <n>        how many frames to render headlessly
   --out <path.ppm>    where the last headless frame goes (default out.ppm);
@@ -77,6 +79,7 @@ struct ShellOptions {
     width: usize,
     height: usize,
     still: Option<String>,
+    text: Option<usize>,
     headless: bool,
     frames: usize,
     out: Option<String>,
@@ -109,6 +112,17 @@ impl ShellOptions {
                         .map_err(|e| format!("--height: {e}"))?
                 }
                 "--still" => shell.still = Some(value("--still")?),
+                "--text" => {
+                    // The columns are optional: `--text` alone means 120.
+                    let columns = arguments
+                        .clone()
+                        .next()
+                        .and_then(|next| next.parse::<usize>().ok());
+                    if columns.is_some() {
+                        arguments.next();
+                    }
+                    shell.text = Some(columns.unwrap_or(120));
+                }
                 "--headless" => shell.headless = true,
                 "--frames" => {
                     shell.frames = value("--frames")?
@@ -164,6 +178,9 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         dashboard.draw(&mut frame, &readout, &history);
         std::fs::write(path, frame.to_ppm()).map_err(|e| format!("{path}: {e}"))?;
         print(&format!("wrote {path} ({}x{})\n", shell.width, shell.height));
+        if let Some(columns) = shell.text {
+            print(&frame.to_ascii(columns));
+        }
         return Ok(());
     }
 
@@ -278,7 +295,8 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
         }
 
         let held = window.keys();
-        let ignored = engine_sim_shell::controls::apply(&mut controls, &held, &mut simulator, frame_time);
+        let ignored =
+            engine_sim_shell::controls::apply(&mut controls, &held, &mut simulator, frame_time);
         for item in ignored {
             if item.action == engine_sim_app::input::Action::Quit {
                 return finish(audio, &simulator);
@@ -328,7 +346,10 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
 }
 
 #[cfg(windows)]
-fn finish(mut audio: engine_sim_shell::waveout::WaveOutSink, simulator: &Simulator) -> Result<(), String> {
+fn finish(
+    mut audio: engine_sim_shell::waveout::WaveOutSink,
+    simulator: &Simulator,
+) -> Result<(), String> {
     audio.close();
     print(&format!(
         "rendered {:.2} s of engine time\n",

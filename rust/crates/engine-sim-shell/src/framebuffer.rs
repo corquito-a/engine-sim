@@ -186,6 +186,59 @@ impl Framebuffer {
         out
     }
 
+    /// A frame as text, for the places where a picture cannot go: a terminal, a
+    /// pull request, or a machine that has neither a window nor an image viewer.
+    ///
+    /// Each cell is a block of pixels, drawn with the ramp `" .:-=+*#%@"` from the
+    /// *fraction of the block that is lit* -- brighter than the background by more
+    /// than noise. Coverage rather than average brightness, because both extremes
+    /// lie: an average makes a three-pixel glyph stroke in an eight-pixel cell
+    /// nearly invisible, and the brightest pixel makes a one-pixel panel border
+    /// shout as loudly as a filled bar. The block is twice as tall as it is wide
+    /// because a character cell is, so the picture keeps its proportions.
+    ///
+    /// This is a *view*, not a second renderer: it reads the same pixels the
+    /// window blits, so a frame that looks wrong here looks wrong there.
+    pub fn to_ascii(&self, columns: usize) -> String {
+        const RAMP: [char; 10] = [' ', '.', ':', '-', '=', '+', '*', '#', '%', '@'];
+        let columns = columns.clamp(16, 400);
+        let cell_width = (self.width / columns).max(1);
+        let cell_height = (cell_width * 2).max(1);
+        let rows = (self.height / cell_height).max(1);
+        let columns = (self.width / cell_width).max(1);
+
+        let mut out = String::with_capacity((columns + 1) * rows);
+        for row in 0..rows {
+            for column in 0..columns {
+                let mut lit = 0u32;
+                let mut count = 0u32;
+                for y in row * cell_height..((row + 1) * cell_height).min(self.height) {
+                    for x in column * cell_width..((column + 1) * cell_width).min(self.width) {
+                        let at = (y * self.width + x) * 4;
+                        let pixel = &self.pixels[at..at + 3];
+                        // Perceived luminance, integer arithmetic: no reason for
+                        // the text view of a frame to involve a float.
+                        let luma = (299 * pixel[0] as u32
+                            + 587 * pixel[1] as u32
+                            + 113 * pixel[2] as u32)
+                            / 1000;
+                        if luma > 48 {
+                            lit += 1;
+                        }
+                        count += 1;
+                    }
+                }
+
+                let coverage = if count == 0 { 0 } else { (lit * 100) / count };
+                let level = (coverage as usize * (RAMP.len() - 1)) / 100;
+                out.push(RAMP[level.min(RAMP.len() - 1)]);
+            }
+            out.push('\n');
+        }
+
+        out
+    }
+
     /// A frame as one number, for pinning a rendering that nobody wants to diff
     /// byte by byte. It is a checksum, not a hash: it detects change, and the
     /// recording in the test documents what the frame looked like when the
@@ -230,6 +283,24 @@ mod tests {
         let ppm = frame.to_ppm();
         assert!(ppm.starts_with(b"P6\n16 16\n255\n"));
         assert_eq!(ppm.len(), 13 + 16 * 16 * 3);
+    }
+
+    #[test]
+    fn the_text_view_is_a_view_of_the_same_pixels() {
+        let mut frame = Framebuffer::new(64, 32);
+        frame.clear(Rgba8::rgb(14, 16, 18));
+        let empty = frame.to_ascii(32);
+        assert_eq!(empty.lines().count(), 8, "32 columns of 2x4 cells is 8 rows");
+        assert!(
+            empty.chars().filter(|c| *c != '\n').all(|c| c == ' '),
+            "a blank frame is blank text"
+        );
+
+        frame.fill_rect(0, 0, 64, 16, Rgba8::WHITE);
+        let half = frame.to_ascii(32);
+        let rows: Vec<&str> = half.lines().collect();
+        assert!(rows[0].chars().all(|c| c == '@'), "the white half is the top of the ramp");
+        assert!(rows[7].chars().all(|c| c == ' '), "the dark half is blank");
     }
 
     /// Linear light to sRGB is the inverse of the table `srgbi_to_linear` uses, to
