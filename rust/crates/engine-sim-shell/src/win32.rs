@@ -155,6 +155,7 @@ extern "system" {
     fn GetAsyncKeyState(key: i32) -> i16;
     fn LoadCursorW(instance: Hinstance, name: usize) -> isize;
     fn GetActiveWindow() -> Hwnd;
+    fn AdjustWindowRectEx(rect: *mut Rect, style: u32, menu: i32, ex_style: u32) -> i32;
     fn SetFocus(hwnd: Hwnd) -> Hwnd;
     fn SetProcessDPIAware() -> i32;
 }
@@ -277,10 +278,24 @@ impl Window {
             let title = format!("{title}\0").encode_utf16().collect::<Vec<u16>>();
 
             // The client area is what the framebuffer covers, so the window is
-            // asked for a little larger: `WS_OVERLAPPEDWINDOW` adds a frame and a
-            // caption, and a 960x540 client area is what the number means.
-            let frame_width = width as i32 + 16;
-            let frame_height = height as i32 + 39;
+            // asked for the client size plus its frame -- and the frame is not a
+            // constant: it is a caption and a border, both of which scale with the
+            // display's DPI. It used to be `+16` and `+39`, which is right at 96
+            // DPI and about twenty pixels short at 150 %, where the bottom of the
+            // dashboard would have been outside the window.
+            let style = WS_OVERLAPPEDWINDOW | WS_VISIBLE;
+            let mut client = Rect {
+                left: 0,
+                top: 0,
+                right: width as i32,
+                bottom: height as i32,
+            };
+            if AdjustWindowRectEx(&mut client, style, 0, 0) == 0 {
+                return Err("AdjustWindowRectEx failed".to_string());
+            }
+            let frame_width = client.right - client.left;
+            let frame_height = client.bottom - client.top;
+
             let screen_width = GetSystemMetrics(SM_CXSCREEN);
             let screen_height = GetSystemMetrics(SM_CYSCREEN);
             let x = ((screen_width - frame_width) / 2).max(0);
@@ -290,7 +305,7 @@ impl Window {
                 0,
                 class.as_ptr(),
                 title.as_ptr(),
-                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                style,
                 x,
                 y,
                 frame_width,
@@ -406,18 +421,20 @@ impl Window {
                 *self.bits.add(at + 3) = 255;
             }
 
+            // The DIB is exactly the framebuffer, but the *client area* is
+            // whatever Windows made of the window request: on a display whose DPI
+            // was set after the window opened, it can be a few pixels smaller. GDI
+            // clips, so asking for the intersection shows the part that fits
+            // instead of nothing -- and `open` says so on the console.
+            let (client_width, client_height) = self.client_size();
+            let copy_width = self.width.min(client_width) as i32;
+            let copy_height = self.height.min(client_height) as i32;
+            if copy_width == 0 || copy_height == 0 {
+                return;
+            }
+
             let dc = GetDC(self.hwnd);
-            BitBlt(
-                dc,
-                0,
-                0,
-                self.width as i32,
-                self.height as i32,
-                self.memory_dc,
-                0,
-                0,
-                SRCCOPY,
-            );
+            BitBlt(dc, 0, 0, copy_width, copy_height, self.memory_dc, 0, 0, SRCCOPY);
             ReleaseDC(self.hwnd, dc);
         }
     }
