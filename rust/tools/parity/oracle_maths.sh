@@ -73,7 +73,7 @@ oracle_maths_libs() {
     # primitives in `ntdll`/`kernel32`, and unlinking any of them shows up as
     # "undefined reference to WSAGetLastError" rather than as a missing flag.
     case "$(uname -s)" in
-        MINGW*|MSYS*|CYGWIN*) echo "$archive -lws2_32 -luserenv -lbcrypt -lntdll -ladvapi32" ;;
+        MINGW*|MSYS*|CYGWIN*) echo "$archive -lws2_32 -luserenv -lbcrypt -lntdll -ladvapi32 -l:api-ms-win-core-synch-l1-2-0" ;;
         *) echo "$archive -lpthread -ldl -lm" ;;
     esac
 }

@@ -65,18 +65,26 @@ jobs:
           echo "PWD=$PWD"
 
       # What rustc itself links, so the oracle's link line can be built from the
-      # same list rather than guessed one undefined symbol at a time.
+      # same list rather than guessed one undefined symbol at a time. Kept in its
+      # own file so a failure can post it alongside the gate's own log.
       - name: What rustc links
         env:
           RUSTUP_TOOLCHAIN: 1.100.0-x86_64-pc-windows-gnu
         run: |
-          sysroot=$(rustc --print sysroot)
-          echo "sysroot: $sysroot"
-          ls "$sysroot/lib/rustlib/x86_64-pc-windows-gnu/lib/self-contained" 2>/dev/null | head -20
-          echo "== the native libs cargo passes:"
-          ( cd rust && touch examples/gas_trace.rs && cargo build --release --example gas_trace -v 2>&1 \
-              | grep -o -- '-l[a-zA-Z:.0-9_-]*' | sort -u | tr '\n' ' ' ) || true
-          echo ""
+          {
+            sysroot=$(rustc --print sysroot)
+            echo "sysroot: $sysroot"
+            echo "== self-contained:"
+            ls "$sysroot/lib/rustlib/x86_64-pc-windows-gnu/lib/self-contained" 2>/dev/null | head -30
+            echo "== the native libs cargo passes:"
+            cd rust && touch examples/gas_trace.rs
+            cargo build --release --example gas_trace -v 2>&1 \
+                | grep -o -- '-l[a-zA-Z:.0-9_-]*' | sort -u | tr '\n' ' '
+            echo ""
+            echo "== does mingw have the synch api-set?"
+            ls /mingw64/x86_64-w64-mingw32/lib/libapi-ms-win-core-synch* 2>/dev/null || echo "(none)"
+          } > rustc-links.log 2>&1 || true
+          cat rustc-links.log
 
       - name: Gas gate, original against port
         env:
@@ -99,7 +107,15 @@ jobs:
             echo "### the probe failed"
             echo ""
             echo '```'
-            tail -n 60 probe.log 2>/dev/null || echo "(no log)"
+            tail -n 40 probe.log 2>/dev/null || echo "(no log)"
             echo '```'
+            echo ""
+            echo "<details><summary>what rustc links</summary>"
+            echo ""
+            echo '```'
+            cat rustc-links.log 2>/dev/null || echo "(no log)"
+            echo '```'
+            echo "</details>"
+
           } > "$RUNNER_TEMP/comment.md"
           gh pr comment "${{ github.event.pull_request.number }}" --body-file "$RUNNER_TEMP/comment.md"
