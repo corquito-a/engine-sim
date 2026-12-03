@@ -11,6 +11,8 @@
 //! * [`font`] -- a 3x5 bitmap font, digits and capitals, integer-scaled.
 //! * [`framebuffer`] -- RGBA8, rectangles, lines, glyphs, and a PPM writer so a
 //!   frame can be looked at (or hashed) from a test.
+//! * [`controls`] -- the two frames a key edge needs, and the simulator calls
+//!   that follow from the `engine-sim-app` table, also with no device.
 //! * [`dashboard`] -- the readout the shell shows and the drawing of it: an RPM
 //!   bar with a redline, torque and power, gear, throttle, and a rolling exhaust
 //!   flow plot, in the original's own colours from
@@ -29,9 +31,11 @@
 //! `--features` to remember. They compile on the Windows CI job, which is the
 //! only place in this project where a Windows binary is built.
 
+pub mod controls;
 pub mod dashboard;
 pub mod font;
 pub mod framebuffer;
 
+pub use controls::{apply, Controls, KeyTracker};
 pub use dashboard::{Dashboard, History, Readout};
 pub use framebuffer::{Framebuffer, Rgba8};

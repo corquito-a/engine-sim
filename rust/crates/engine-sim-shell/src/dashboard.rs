@@ -449,16 +449,6 @@ fn on_off(value: bool) -> &'static str {
     }
 }
 
-/// `font::text_width` for the two call sites that need it before the module is
-/// imported; kept here so the layout arithmetic above reads as it looks.
-fn engine_sim_shell_text_width(text: &str, scale: usize) -> i32 {
-    crate::font::text_width(text, scale) as i32
-}
-
-fn engine_sim_shell_text_height(scale: usize) -> i32 {
-    crate::font::text_height(scale) as i32
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

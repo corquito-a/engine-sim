@@ -25,6 +25,10 @@ sections further down are the specification each step has to meet.
 | 4 | SIMD across output samples | done | `9791fea` (merged as `0a216c0`): eight AVX2 lanes, one sample each — `f_multi8` 0.09 ns/tap against `f`'s 0.71 (7.9×), `port_over_orig` −17.4 % over 21 assets, 39/39 renders unchanged (§4.3); the offset-convention bug it first shipped with, and its fix, are §4.4 |
 | 5 | threads across channels | done | `0384c54`: three phases per block (input, convolution, tail) — only the convolution is threaded, 4–6 % on the stereo assets and nothing on mono, which is what step 4's 8-wide kernel left in it (§5); `every_thread_count_renders_the_same_audio`, 260 tests, 39/39 renders unchanged; `9876088` also overlaps block *k* with frame *k + 1* on a worker (§5.5): byte-identical audio, 39/39 renders, −12.4/−6.3/−4.8 % |
 | 6 | the gas path: skip what is inert (SIMD had no lanes) | done | `614ae81`: a shut valve's exchange returns before computing anything — 27–30 % of all exchanges, −2.2/−5.8/−5.6 % inline and −2.3/−4.6/−4.9 % overlapping, byte-identical WAVs, all four gates (§6.7); the SIMD premise was empty (§6.0) and arithmetic has no headroom (§6.6); `a140bd3` then decides the excess-velocity clamp with multiplies (§6.8). The audit counted every site in the path and found no inert rows in the constraint solve (§6.8); nine alternates were built and measured and three were kept — solver row slices, the dynamic-pressure sign before the division, the speed-of-sound clamp by multiply — −8.8/−10.7/−6.9 % together (§6.9); and the number at the top of this file is the one the item asked for |
+> **2026-11-23** — `rust/Cargo.toml` moved for a reason step 1 does not own: the
+> workspace gained a member, `engine-sim-shell` (`0ac8f89`), which draws the
+> dashboard and will carry the Windows window. The maths library, its vendored
+> `libm`, and every gate in this table are untouched by it.
 
 States are exactly: `not started`, `in progress`, `in review`, `done`. A `done`
 row must cite a commit that is on this branch — the checker verifies that the
