@@ -64,6 +64,20 @@ jobs:
           python3 --version || python --version
           echo "PWD=$PWD"
 
+      # What rustc itself links, so the oracle's link line can be built from the
+      # same list rather than guessed one undefined symbol at a time.
+      - name: What rustc links
+        env:
+          RUSTUP_TOOLCHAIN: 1.100.0-x86_64-pc-windows-gnu
+        run: |
+          sysroot=$(rustc --print sysroot)
+          echo "sysroot: $sysroot"
+          ls "$sysroot/lib/rustlib/x86_64-pc-windows-gnu/lib/self-contained" 2>/dev/null | head -20
+          echo "== the native libs cargo passes:"
+          ( cd rust && touch examples/gas_trace.rs && cargo build --release --example gas_trace -v 2>&1 \
+              | grep -o -- '-l[a-zA-Z:.0-9_-]*' | sort -u | tr '\n' ' ' ) || true
+          echo ""
+
       - name: Gas gate, original against port
         env:
           RUSTUP_TOOLCHAIN: 1.100.0-x86_64-pc-windows-gnu
