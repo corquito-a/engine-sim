@@ -64,6 +64,17 @@ impl KeyTracker {
     pub fn held(&self) -> &[Key] {
         &self.held
     }
+
+    /// One key's state for the frame most recently passed to [`KeyTracker::update`].
+    ///
+    /// The bindings are what a frame *does*; this is what the key *is*, which is
+    /// what a test wants to assert, and what a window needs to read a key the
+    /// table does not bind.
+    pub fn state(&self, key: Key) -> InputState {
+        let now = self.held.contains(&key);
+        let before = self.previous.contains(&key);
+        InputState { pressed: now && !before, held: now, released: !now && before }
+    }
 }
 
 /// What a shell could not do with a binding.
@@ -207,11 +218,16 @@ mod tests {
         assert!(states.iter().all(|(pressed, held, released)| *pressed && *held && !*released));
 
         let second = tracker.update(&keys(&[Key::Space]));
-        let (_, state) = second.iter().find(|(binding, _)| binding.key == Key::Space).unwrap();
+        let space = second.iter().filter(|(binding, _)| binding.key == Key::Space).count();
+        assert!(space >= 1, "a held key still runs its held bindings");
+        let state = tracker.state(Key::Space);
         assert!(!state.pressed && state.held && !state.released);
 
         let third = tracker.update(&keys(&[]));
-        let (_, state) = third.iter().find(|(binding, _)| binding.key == Key::Space).unwrap();
+        // Nothing fires for `Space` when it comes up: neither of its bindings is
+        // an edge or an idle trigger, so the release is visible only in the state.
+        assert_eq!(third.iter().filter(|(binding, _)| binding.key == Key::Space).count(), 0);
+        let state = tracker.state(Key::Space);
         assert!(!state.pressed && !state.held && state.released);
     }
 
