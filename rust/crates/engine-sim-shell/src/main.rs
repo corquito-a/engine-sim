@@ -284,7 +284,17 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     let mut simulator = build(&mut program, &options)?;
 
     let mut window = engine_sim_shell::win32::Window::open("Engine Simulator", width, height)?;
-    let mut audio = engine_sim_shell::waveout::WaveOutSink::open(44_100)?;
+
+    // A sound card is not a precondition. A machine with no output device -- a
+    // runner, a server, a laptop with the wrong default -- still gets the
+    // dashboard, and says so once instead of refusing to start.
+    let mut audio = match engine_sim_shell::waveout::WaveOutSink::open(44_100) {
+        Ok(sink) => Some(sink),
+        Err(error) => {
+            print(&format!("no sound card: {error}\n"));
+            None
+        }
+    };
 
     let colours = Colours::default_palette();
     let dashboard = Dashboard::new(width, height, colours);
@@ -328,13 +338,17 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
 
         simulator.collect_audio_block();
         let collected = simulator.read_audio_output(&mut buffer);
-        audio.write(&buffer[..collected]);
+        if let Some(sink) = audio.as_mut() {
+            sink.write(&buffer[..collected]);
+        }
         simulator.end_frame();
 
         let produced = simulator.render_audio_block();
         if !options.async_audio {
             let read = simulator.read_audio_output(&mut buffer);
-            audio.write(&buffer[..read]);
+            if let Some(sink) = audio.as_mut() {
+                sink.write(&buffer[..read]);
+            }
         }
         let _ = produced;
 
@@ -357,10 +371,12 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
 
 #[cfg(windows)]
 fn finish(
-    mut audio: engine_sim_shell::waveout::WaveOutSink,
+    audio: Option<engine_sim_shell::waveout::WaveOutSink>,
     simulator: &Simulator,
 ) -> Result<(), String> {
-    audio.close();
+    if let Some(mut audio) = audio {
+        audio.close();
+    }
     print(&format!(
         "rendered {:.2} s of engine time\n",
         simulator.rendered_samples() as f64 / 44_100.0
