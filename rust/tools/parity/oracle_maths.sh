@@ -67,8 +67,13 @@ oracle_maths_libs() {
     local archive
     archive=$(oracle_maths_archive "$1") || return 1
 
+    # The Windows list is Rust's own `windows-gnu` link line, minus the CRT
+    # libraries mingw's g++ already brings: `std` reaches winsock (`ws2_32`),
+    # the environment (`userenv`), hashing (`bcrypt`) and the wait-on-address
+    # primitives in `ntdll`/`kernel32`, and unlinking any of them shows up as
+    # "undefined reference to WSAGetLastError" rather than as a missing flag.
     case "$(uname -s)" in
-        MINGW*|MSYS*|CYGWIN*) echo "$archive" ;;
+        MINGW*|MSYS*|CYGWIN*) echo "$archive -lws2_32 -luserenv -lbcrypt -lntdll -ladvapi32" ;;
         *) echo "$archive -lpthread -ldl -lm" ;;
     esac
 }
