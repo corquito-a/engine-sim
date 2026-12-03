@@ -1,6 +1,8 @@
 engine-sim-shell - Windows x64
 ==============================
 
+    engine-sim-shell.exe --version      which build this is
+
 Unzip anywhere. From this folder:
 
     engine-sim-shell.exe assets\main.mr --search es --search assets
@@ -53,6 +55,8 @@ What is verified, and what is not
       on. If the window does not appear or the audio stutters, that is not
       surprising, and `--selftest` is the fastest way to say where.
 
+    engine-sim-shell.exe --version  the version and the target, in one line -- the
+                                    first thing to paste when something is wrong
     engine-sim-shell.exe --help     everything else: --headless, --hold, --still,
                                     --text, --frames, --out, --every
 

@@ -498,6 +498,9 @@ cargo run --release -p engine-sim-shell -- assets/main.mr \
     --hold "S@0:1.2,R@1.4:" --out rev.ppm
 ```
 
+`--version` prints one line — the version and the target — and `--selftest` names
+the build on its first line, because that output is what gets pasted.
+
 `--selftest` prints three lines — renderer, sound, window — and names which one
 failed and why; it needs no script, no asset tree and no GPU. That is the answer
 to "it does not start", and the reason it exists is that the window is the one
