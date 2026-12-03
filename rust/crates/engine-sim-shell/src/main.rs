@@ -53,6 +53,7 @@ usage: engine-sim-shell <script.mr> [options]
                       SHIFT, SPACE, ESCAPE, RETURN, TAB
   --selftest          say whether this build can render, open a sound card and
                       open a window here, then exit; nothing to install, no script
+  --version           which build this is, and which target it was built for
   --headless          render to files instead of a window: needs --frames
   --frames <n>        how many frames to render headlessly
   --out <path.ppm>    where the last headless frame goes (default out.ppm);
@@ -66,6 +67,13 @@ Options shared with engine-sim-cli:
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+
+    // Before anything else, and before `--help`: "which build is this?" is the
+    // first question a pasted bug report has to answer, and the answer is cheap.
+    if arguments.iter().any(|a| a == "--version" || a == "-V") {
+        print(&format!("{}\n", version_line()));
+        return ExitCode::SUCCESS;
+    }
 
     if arguments.is_empty() || arguments.iter().any(|a| a == "--help" || a == "-h") {
         print(&SHELL_USAGE.to_string());
@@ -473,6 +481,10 @@ fn finish(
 /// `winmm` code that says why, and the window either opens or returns the reason.
 /// It deliberately does not need a script, an asset tree or a GPU.
 fn selftest(dashboard: &Dashboard, width: usize, height: usize) -> Result<(), String> {
+    // The first line names the build, because this output is meant to be pasted
+    // and the first thing the reader needs is which binary it came from.
+    print(&format!("{}\n", version_line()));
+
     let mut history = History::new(240);
     let readout = Readout {
         engine_time: 1.0,
@@ -533,6 +545,17 @@ fn selftest(dashboard: &Dashboard, width: usize, height: usize) -> Result<(), St
     }
 
     Ok(())
+}
+
+/// `engine-sim-shell 0.1.2 (windows-x86_64)` -- the version is the release tag's,
+/// and the target is the one this binary was linked for.
+fn version_line() -> String {
+    format!(
+        "engine-sim-shell {} ({}-{})",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    )
 }
 
 /// One key and the engine-time window it is held for.
@@ -657,6 +680,23 @@ fn parse_key(name: &str) -> Result<engine_sim_app::input::Key, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The version line carries the crate's version, so a zip cannot be mistaken
+    /// for a newer one.
+    #[test]
+    fn the_version_is_the_crates() {
+        let line = version_line();
+        assert_eq!(
+            line,
+            format!(
+                "engine-sim-shell {} ({}-{})",
+                env!("CARGO_PKG_VERSION"),
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            )
+        );
+        assert!(line.starts_with(&format!("engine-sim-shell {} ", env!("CARGO_PKG_VERSION"))));
+    }
 
     /// A bare key is held from the first frame to the last, which is what
     /// `--hold S,A` has always meant.
