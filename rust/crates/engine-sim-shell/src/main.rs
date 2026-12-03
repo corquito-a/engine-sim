@@ -44,6 +44,8 @@ usage: engine-sim-shell <script.mr> [options]
                       no script -- the renderer's own smoke test
   --text [<columns>]  with --still, also print the frame as text (default 120
                       columns); the view for a terminal or a pull request
+  --selftest          say whether this build can render, open a sound card and
+                      open a window here, then exit; nothing to install, no script
   --headless          render to files instead of a window: needs --frames
   --frames <n>        how many frames to render headlessly
   --out <path.ppm>    where the last headless frame goes (default out.ppm);
@@ -80,6 +82,7 @@ struct ShellOptions {
     height: usize,
     still: Option<String>,
     text: Option<usize>,
+    selftest: bool,
     headless: bool,
     frames: usize,
     out: Option<String>,
@@ -124,6 +127,7 @@ impl ShellOptions {
                     shell.text = Some(columns.unwrap_or(120));
                 }
                 "--headless" => shell.headless = true,
+                "--selftest" => shell.selftest = true,
                 "--frames" => {
                     shell.frames = value("--frames")?
                         .parse()
@@ -150,6 +154,12 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     let (shell, rest) = ShellOptions::parse(&arguments)?;
     let colours = Colours::default_palette();
     let dashboard = Dashboard::new(shell.width, shell.height, colours);
+
+    // `--selftest`: the three things this build has to be able to do on this
+    // machine, asked separately, so that "it does not start" comes with a reason.
+    if shell.selftest {
+        return selftest(&dashboard, shell.width, shell.height);
+    }
 
     // `--still`: one frame, no script, no engine. The renderer's smoke test.
     if let Some(path) = &shell.still {
@@ -355,5 +365,75 @@ fn finish(
         "rendered {:.2} s of engine time\n",
         simulator.rendered_samples() as f64 / 44_100.0
     ));
+    Ok(())
+}
+
+/// Asks this build, on this machine, for the three things the shell needs and
+/// reports each one separately.
+///
+/// A window that does not appear is not a diagnosis. This is: the renderer either
+/// produces a frame or it panics, the sound card either opens or returns the
+/// `winmm` code that says why, and the window either opens or returns the reason.
+/// It deliberately does not need a script, an asset tree or a GPU.
+fn selftest(dashboard: &Dashboard, width: usize, height: usize) -> Result<(), String> {
+    let mut history = History::new(240);
+    let readout = Readout {
+        engine_time: 1.0,
+        rpm: 4200.0,
+        redline: 7800.0,
+        throttle: 0.35,
+        gear: 3,
+        torque: 210.0,
+        power: 92.0,
+        exhaust_flow: 0.42,
+        ignition: true,
+        starter: false,
+        dyno: true,
+    };
+    for _ in 0..240 {
+        history.push(&readout);
+    }
+    let mut frame = Framebuffer::new(width, height);
+    dashboard.draw(&mut frame, &readout, &history);
+    print(&format!(
+        "renderer  ok       {width}x{height} frame, checksum {:#018x}\n",
+        frame.xorshift()
+    ));
+
+    #[cfg(windows)]
+    {
+        print("sound     ");
+        let audio = engine_sim_shell::waveout::WaveOutSink::open(44_100);
+        match &audio {
+            Ok(_) => print("ok       waveOut opened at 44.1 kHz, mono, 16-bit\n"),
+            Err(error) => {
+                // Not fatal for the window, and worth saying plainly: a machine with
+                // no output device still gets a dashboard.
+                print(&format!("FAILED   {error}\n"));
+            }
+        }
+
+        print("window    ");
+        match engine_sim_shell::win32::Window::open("Engine Simulator", width, height) {
+            Ok(mut window) => {
+                window.present(&frame);
+                let (client_width, client_height) = window.client_size();
+                print(&format!(
+                    "ok       opened, one frame drawn, client area {client_width}x{client_height}\n"
+                ));
+            }
+            Err(error) => {
+                print(&format!("FAILED   {error}\n"));
+                return Err("the window could not be opened".to_string());
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        print("sound     n/a      this target has no sound-card backend (Windows x64 only)\n");
+        print("window    n/a      this target has no window backend (Windows x64 only)\n");
+    }
+
     Ok(())
 }
