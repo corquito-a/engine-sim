@@ -449,6 +449,9 @@ fn all_keys() -> &'static [Key] {
 }
 
 /// The Windows virtual-key code for a key the application reads.
+///
+/// Letters are their ASCII codes, as `VK_A` through `VK_Z` are; the rest are the
+/// named `VK_` constants.
 pub fn virtual_key(key: Key) -> i32 {
     match key {
         Key::N1 => 0x31,
@@ -459,15 +462,17 @@ pub fn virtual_key(key: Key) -> i32 {
         Key::F1 => 0x70,
         Key::F2 => 0x71,
         Key::F3 => 0x72,
-        Key::Escape => 0x1B,
-        Key::Return => 0x0D,
+        Key::Escape => 0x1b,
+        Key::Return => 0x0d,
         Key::Tab => 0x09,
-        Key::Insert => 0x2D,
+        Key::Insert => 0x2d,
         Key::Right => 0x27,
         Key::Up => 0x26,
         Key::Down => 0x28,
         Key::Space => 0x20,
-        Key::OemComma => 0xBC,
+        Key::OemComma => 0xbc,
+        Key::Shift => 0x10,
+        Key::Y => 0x59,
         Key::A => 0x41,
         Key::B => 0x42,
         Key::C => 0x43,
@@ -476,17 +481,23 @@ pub fn virtual_key(key: Key) -> i32 {
         Key::F => 0x46,
         Key::G => 0x47,
         Key::H => 0x48,
-        Key::M => 0x4D,
-        Key::N => 0x4E,
-        Key::O => 0x4F,
+        Key::I => 0x49,
+        Key::J => 0x4a,
+        Key::K => 0x4b,
+        Key::L => 0x4c,
+        Key::M => 0x4d,
+        Key::N => 0x4e,
+        Key::O => 0x4f,
+        Key::P => 0x50,
         Key::Q => 0x51,
         Key::R => 0x52,
         Key::S => 0x53,
         Key::T => 0x54,
+        Key::U => 0x55,
         Key::V => 0x56,
         Key::W => 0x57,
         Key::X => 0x58,
-        Key::Z => 0x5A,
+        Key::Z => 0x5a,
     }
 }
 
