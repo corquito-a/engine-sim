@@ -36,8 +36,11 @@ Keys (the application's own table, not this program's invention)
     T / U (hold)  clutch in / clutch out, at 0.2 per second
     Shift (hold)  clutch fully depressed
     Y (hold)      leave the clutch where it is; let go and it re-engages
-    D             dynamometer on/off
-    H             dyno hold on/off
+    D             dynamometer on/off: a load that measures torque at its own speed
+    H             dyno hold: pin that speed instead of sweeping. It starts at the
+                  engine's dyno floor and climbs 500 rpm a second while the engine
+                  pulls, so D then H reads one point of the curve and D alone
+                  sweeps it
     1 2 3 4 5     simulation speed 1/10, 1/100, 1/200, 1/500, 1/1000
     Escape        quit
 

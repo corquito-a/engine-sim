@@ -261,7 +261,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         out: shell.out.clone().unwrap_or_else(|| "out.ppm".to_string()),
         written: 0,
         held: shell.hold.clone(),
-        controls: engine_sim_shell::Controls::new(options.throttle),
+        controls: controls_for(&options),
         frame_time: 1.0 / options.fps,
         ignored: Vec::new(),
     };
@@ -415,16 +415,13 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     let dashboard = Dashboard::new(width, height, colours);
     let mut frame = Framebuffer::new(width, height);
     let mut history = History::new(240);
-    let mut controls = engine_sim_shell::Controls::new(options.throttle);
+    let mut controls = controls_for(&options);
 
     // `build` checks `--gear` for range but leaves the shift to the loop, which a
     // window does not have: it starts in the gear you asked for.
     if let Some(gear) = options.gear {
         simulator.change_gear(gear as i32 - 1);
     }
-    // `build` engaged the dyno for `--dyno`; the dashboard has to say so.
-    controls.dyno_enabled = options.dyno.is_some();
-    controls.dyno_hold = options.dyno.is_some();
 
     // The bindings a control surface will not run, said once rather than silently.
     let mut reported: Vec<engine_sim_shell::controls::Ignored> = Vec::new();
@@ -637,6 +634,21 @@ fn selftest(dashboard: &Dashboard, width: usize, height: usize) -> Result<(), St
     }
 
     Ok(())
+}
+
+/// The control state a run starts in, from the command line.
+///
+/// `--dyno <rpm>` is two things the control layer has to know: the dyno is engaged
+/// and held, and it is held *at that speed* -- otherwise the first frame's sweep
+/// would take it to the engine's floor and the number asked for would be ignored.
+fn controls_for(options: &Options) -> engine_sim_shell::Controls {
+    let mut controls = engine_sim_shell::Controls::new(options.throttle);
+    if let Some(rpm) = options.dyno {
+        controls.dyno_enabled = true;
+        controls.dyno_hold = true;
+        controls.dyno_speed = engine_sim_core::units::rpm(rpm);
+    }
+    controls
 }
 
 /// The command line a double-click stands for: the script and the two search
