@@ -84,6 +84,17 @@ fn issignaling_inline(x: f64) -> bool {
     2u64.wrapping_mul(ix ^ 0x0008_0000_0000_0000) > 2u64.wrapping_mul(0x7ff8_0000_0000_0000)
 }
 
+/// `opt_barrier_double` when not on AArch64: a volatile store and load.
+///
+/// The C uses it in two places in `pow` to stop the compiler speculating a
+/// division and raising `FE_DIVBYZERO` the branch never took, and to stop it
+/// folding `x * 2^52` for a subnormal argument. `powf`'s port kept the float
+/// version; this is the double one it needs.
+#[inline]
+fn opt_barrier_double(x: f64) -> f64 {
+    core::hint::black_box(x)
+}
+
 /// Underflow: the C returns `(sign ? -2^-767 : 2^-767) * 2^-767`, i.e. a signed
 /// zero under round-to-nearest.
 #[inline]
@@ -242,11 +253,13 @@ fn exp_inline(x: f64, xtail: f64, sign_bias: u32) -> f64 {
 }
 
 /// `x` to the power `y`, 0.54 ULP worst case.
+#[allow(unused_assignments)]
 pub fn pow(x: f64, y: f64) -> f64 {
     // Assigned in the `zeroinfnan(ix)` branch below exactly as the C does, even
     // though nothing reads it afterwards (the divzero path that would is gated on
-    // WANT_ERRNO, which is 0). Kept so the port stays a literal transcription.
-    #[allow(unused_assignments)]
+    // WANT_ERRNO, which is 0). Kept so the port stays a literal transcription,
+    // which is why the module allows the warning for the whole function: an
+    // `#[allow]` on the `let` does not reach an assignment inside a branch.
     let mut sign_bias: u32 = 0;
     let mut ix = x.to_bits();
     let mut topx = top12(x);
@@ -287,7 +300,13 @@ pub fn pow(x: f64, y: f64) -> f64 {
                 sign_bias = 1;
             }
             // WANT_ERRNO is 0, so the divzero branch is not taken.
-            return if (iy >> 63) != 0 { 1.0 / x2 } else { x2 };
+            // Without the barrier some versions of clang hoist the 1/x2 and
+            // thus division by zero exception can be signaled spuriously.
+            return if (iy >> 63) != 0 {
+                opt_barrier_double(1.0 / x2)
+            } else {
+                x2
+            };
         }
         // Here x and y are non-zero finite.
         if (ix >> 63) != 0 {
@@ -315,7 +334,7 @@ pub fn pow(x: f64, y: f64) -> f64 {
         }
         if topx == 0 {
             // Normalize subnormal x so the exponent becomes negative.
-            ix = (x * asdouble(P52)).to_bits();
+            ix = (opt_barrier_double(x) * asdouble(P52)).to_bits();
             ix &= 0x7fff_ffff_ffff_ffff;
             ix = ix.wrapping_sub(52u64 << 52);
         }

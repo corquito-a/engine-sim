@@ -200,7 +200,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     }
 
     if play.pacing {
-        report(&run, &dropped, recorder.latency_samples());
+        report(&run, &dropped, recorder.peak_latency());
     }
 
     if let Some(line) = engine_sim_cli::timing_line(&options, &run) {
@@ -210,6 +210,21 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     if !options.quiet {
         let mut text = summary(&simulator, &options, &run);
         text.push_str(&format!("  sink    {}\n", play.device.description()));
+
+        // The queue the device held, which the pacing line cannot show: that
+        // line is printed for the paced null sink, and a null sink holds
+        // nothing. Zero is left off rather than printed, because "0 samples"
+        // from a null sink says nothing about the run.
+        let peak = recorder.peak_latency();
+
+        if peak > 0 {
+            text.push_str(&format!(
+                "  queue   up to {} samples ({:.3} s) while it played\n",
+                peak,
+                peak as f64 / sink::SAMPLE_RATE
+            ));
+        }
+
         text.push_str(&engine_sim_cli::wrote_lines(
             &options,
             &run,
@@ -226,7 +241,9 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
 /// The line is CSV like the CLI's `timing` line, and nothing reads it back in CI:
 /// a real-time factor on a shared runner is a description of the runner. The
 /// fields are frames, wall seconds, engine seconds, the real-time factor, the
-/// late blocks, the block count and the sink's latency.
+/// late blocks, the block count and the sink's peak queue. The peak is always
+/// zero here: the paced sink is a null sink on a clock and holds nothing, which
+/// is why the device's queue is reported on the summary's `queue` line instead.
 ///
 /// "Late" is the plan's "dropped": a block whose deadline had passed when it
 /// arrived, so it was not slept on and the clock resynchronized. No samples are

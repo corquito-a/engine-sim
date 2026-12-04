@@ -119,9 +119,16 @@ impl AudioSink for PacedSink {
 /// It records what the *inner* sink accepted, not what it was offered, so a wave
 /// file written through a device that dropped a block says so in its length
 /// rather than quietly disagreeing with what was heard.
+///
+/// It also samples the inner sink's queue depth after every block and keeps the
+/// largest it saw. That is the only number a run can report after the fact --
+/// asking the sink once at the end would describe the tail of the run, and for a
+/// paced null sink it would always be zero -- so `--device` reports the peak in
+/// its summary line.
 pub struct Recorder {
     inner: Box<dyn AudioSink>,
     samples: Vec<i16>,
+    peak_latency: usize,
 }
 
 impl Recorder {
@@ -129,6 +136,7 @@ impl Recorder {
         Self {
             inner,
             samples: Vec::new(),
+            peak_latency: 0,
         }
     }
 
@@ -136,12 +144,23 @@ impl Recorder {
     pub fn samples(&self) -> &[i16] {
         &self.samples
     }
+
+    /// The deepest the inner sink's queue ever was, in samples.
+    pub fn peak_latency(&self) -> usize {
+        self.peak_latency
+    }
 }
 
 impl AudioSink for Recorder {
     fn write(&mut self, samples: &[i16]) -> usize {
-        let accepted = self.inner.write(samples);
+        // A sink that answers "more than you gave me" would otherwise index past
+        // the block it was handed; the trait says it cannot, and this is the
+        // cheap end of not trusting that in a loop that must not panic.
+        let accepted = self.inner.write(samples).min(samples.len());
+
         self.samples.extend_from_slice(&samples[..accepted]);
+        self.peak_latency = self.peak_latency.max(self.inner.latency_samples());
+
         accepted
     }
 
@@ -198,6 +217,68 @@ mod tests {
 
         assert_eq!(recorder.write(&[1, 2, 3, 4]), 2);
         assert_eq!(recorder.samples(), &[1, 2]);
+    }
+
+    /// A device that reports its queue honestly, block by block: the recorder
+    /// must keep the deepest one, not the last one.
+    struct RisingLatency {
+        queue: usize,
+    }
+
+    impl AudioSink for RisingLatency {
+        fn write(&mut self, samples: &[i16]) -> usize {
+            self.queue += 100;
+            samples.len()
+        }
+
+        fn latency_samples(&self) -> usize {
+            self.queue
+        }
+
+        fn close(&mut self) {
+            self.queue = 0;
+        }
+    }
+
+    #[test]
+    fn the_recorder_keeps_the_peak_queue_not_the_last_one() {
+        let mut recorder = Recorder::new(Box::new(RisingLatency { queue: 0 }));
+
+        recorder.write(&[0; 8]);
+        recorder.write(&[0; 8]);
+        recorder.write(&[0; 8]);
+
+        // 300 after the third block, then the sink is closed and drops to zero:
+        // the peak is what the run reports.
+        assert_eq!(recorder.peak_latency(), 300);
+        recorder.close();
+        assert_eq!(recorder.peak_latency(), 300);
+        assert_eq!(recorder.latency_samples(), 0);
+    }
+
+    /// The trait says `write` returns at most what it was offered. A sink that
+    /// breaks that would index past the block; the recorder clamps instead of
+    /// panicking in the audio loop.
+    struct Overclaiming;
+
+    impl AudioSink for Overclaiming {
+        fn write(&mut self, samples: &[i16]) -> usize {
+            samples.len() + 5
+        }
+
+        fn latency_samples(&self) -> usize {
+            0
+        }
+
+        fn close(&mut self) {}
+    }
+
+    #[test]
+    fn a_sink_that_claims_more_than_it_was_given_cannot_over_read() {
+        let mut recorder = Recorder::new(Box::new(Overclaiming));
+
+        assert_eq!(recorder.write(&[1, 2, 3, 4]), 4);
+        assert_eq!(recorder.samples(), &[1, 2, 3, 4]);
     }
 
     /// 100 ms of audio must take about 100 ms, and the report must not call that

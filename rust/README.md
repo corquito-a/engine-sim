@@ -36,7 +36,7 @@ Motivation and estimates: [`docs/rust-port-assessment.md`](../docs/rust-port-ass
 | `scripting/` bindings (`EngineContext` → `Engine`, vehicle, transmission) | `scripting/` | ✅ done | `RUN`, `DRIVEN`, `DRIVE` gates, 16 265 + 3 × ~800 000 checkpoints |
 | `engine-sim-cli` (a script run without the application) | `EngineSimApplication`'s frame loop | ✅ done | the same drive as `DRIVEN`, 12 tests |
 | breadth and performance (every engine driven; real time) | `EngineSimApplication` | ◐ done for the headless half | `RUNNING` (20 engines, half a second of engine time each), `measure_performance.sh` (1.30x real time) |
-| app shell (window/render/UI/audio out) | `delta-studio` | ◐ done as `engine-sim-shell`: Windows x64 window, dashboard, `winmm` audio; compiles and links on the Windows CI runner, seen by no one yet | `engine-sim-shell --selftest`, 41 tests |
+| app shell (window/render/UI/audio out) | `delta-studio` | ◐ done as `engine-sim-shell`: Windows x64 window, dashboard, `winmm` audio; compiles and links on the Windows CI runner, seen by no one yet | `engine-sim-shell --selftest`, 44 tests |
 
 **Verification result: the whole simulation core and the audio path are
 bit-exact.** Running the same single-cylinder engine (the `01_honda_trx520.mr`
@@ -122,8 +122,12 @@ two `es_script` classes whose value is a `GasSystem` calculation.
 
 ```bash
 cd rust
-cargo build --all-targets     # no warnings
-cargo test                    # 344 tests (core unit + gas + end-to-end + script + CLI + shell + parity gates)
+cargo build --all-targets     # the libraries and binaries are warning-free; the vendored
+                              # `libm` has deprecation warnings and a few benchmark/test
+                              # files still have unused-variable ones
+cargo test                    # 348 tests (core unit + gas + end-to-end + script + CLI + shell
+                              # + parity gates; --lib --bins --tests) and one doctest, `font`'s
+                              # glyph table
 cargo test --release
 ./tools/parity/run_core_parity.sh 200000   # 8 964 002 bit-identical checkpoints
 ```
@@ -536,10 +540,13 @@ Three sinks, and only one of them needs a device:
   twice rather than two implementations once.
 * **`--pacing`** -- the same sink on a sleep-until-deadline clock, so a run takes
   as long as the audio it renders, and reports `pacing,frames,wall,engine
-  seconds,real-time factor,late blocks,blocks,latency` on stderr. Reported, never
+  seconds,real-time factor,late blocks,blocks,queue` on stderr. Reported, never
   asserted: a real-time factor on a shared runner describes the runner. A late
   block is counted and not slept on, and no sample is lost -- the paced run's wave
-  file is byte-identical to the unpaced one, and the gate checks that too.
+  file is byte-identical to the unpaced one, and the gate checks that too. The
+  last field is the deepest the sink's queue got, in samples; a null sink holds
+  nothing, so `--pacing` always prints `0` there, and it is `--device` that has a
+  queue to report -- that run prints a `queue` line in its summary instead.
 * **`--device`** -- the sound card, `--features alsa`, hand-declared `extern "C"`
   because this tree cannot fetch `cpal`. **It has been compiled and never run**:
   no CI machine has an audio device, so `cargo check --features alsa` is the

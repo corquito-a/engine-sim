@@ -176,6 +176,12 @@ fn exp2_inline(xd: f64, sign_bias: u32) -> f32 {
 }
 
 /// `powf`: `x` raised to `y`, bit-for-bit the C in `arm-powf/powf.c`.
+///
+/// `sign_bias` is assigned in the `zeroinfnan(ix)` branch exactly as the C does
+/// and read only by the `WANT_ERRNO` path, which is 0: the assignment is kept
+/// for the transcription and the warning is allowed here rather than on the
+/// `let`, which would not reach an assignment inside a branch.
+#[allow(unused_assignments)]
 pub fn powf(x: f32, y: f32) -> f32 {
     let mut sign_bias: u32 = 0;
     let mut ix = x.to_bits();
