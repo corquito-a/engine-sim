@@ -5,7 +5,7 @@
 #   ./run_script_parity.sh --list        # the labels, and what each asks
 #   ./run_script_parity.sh --help        # this text
 #
-# Fourteen gates. One label each -- `--list` prints them, `--only` picks them:
+# Fifteen gates. One label each -- `--list` prints them, `--only` picks them:
 #
 #   IR     every script in `es/` and `assets/` is parsed by the Rust front end,
 #          the dump is read back by the C++ oracle into real piranha objects,
@@ -28,6 +28,15 @@
 #          starter. The RUN gate only ever turns the engine over, so it
 #          cannot see when a cylinder fires; this one can, because every firing
 #          has to land on the same crank angle on both sides.
+#
+#   DYNO   `assets/main.mr` built and run with a dynamometer holding the crank at
+#          `DYNO_RPM` (3000 default), wide open and lit, for `DYNO_SECONDS` (1
+#          default) of engine time; every checkpoint of the two traces is compared.
+#          Until this gate every traced run left the dyno switched off, so
+#          `dyno_torque` was a column of zeros on both sides and nothing checked the
+#          constraint's `v_bias`, the one-sided limits `Dynamometer::calculate` sets,
+#          or the number `getFilteredDynoTorque` averages -- the number the window
+#          shows and the `--dyno` line prints.
 #
 #   DRIVE  three scripts in `tools/parity/engines/`, driven in first gear with the
 #          clutch engaged: the Honda wrapper, which publishes the bike it came
@@ -120,7 +129,7 @@ ONLY=""
 # The gates, in the order they run. `--only` takes one or more of them,
 # comma-separated; `--list` prints them with what each asks. The header above is
 # the description of record -- a second copy here would be a copy that drifts.
-GATES=(IR RUN DRIVEN DRIVE DRIVE_ALL RUNNING GRAPH VALUES OBJECTS ENGINE OPTIMIZE WAVE ENGINES EXECUTE)
+GATES=(IR RUN DRIVEN DYNO DRIVE DRIVE_ALL RUNNING GRAPH VALUES OBJECTS ENGINE OPTIMIZE WAVE ENGINES EXECUTE)
 
 usage() {
     sed -n '2,/^# Requires the staged reference/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'
@@ -447,6 +456,47 @@ gate_driven() {
     else
         echo "FAIL: a running engine diverges from the original"
         diff "$WORK/driven.trace" "$WORK/driven.port.trace" | head -20
+        exit 1
+    fi
+}
+
+gate_dyno() {
+    # The dynamometer, holding the crank. Every gate above runs with it switched
+    # off, where the constraint contributes nothing and `dyno_torque` traces as
+    # zero on both sides -- so the constraint's own fields (its `v_bias`, the
+    # one-sided limits `Dynamometer::calculate` sets, the force the published torque
+    # is read from) were compared nowhere. Here it carries the crankshaft for a
+    # second of engine time, which is the state `--dyno <rpm>` and the `D` and `H`
+    # keys put the application in.
+    #
+    # A negative speed is not a second test of `getTorque`'s other branch: holding
+    # -1200 rpm with the ignition off leaves the crank's `v_theta` positive for the
+    # whole run (compression pushes back), so both speeds take the same branch.
+    # That branch is exercised through `DRIVETRAIN`, which calls `get_torque` on
+    # bodies built with either sign.
+    echo "== gate DYNO: a dynamometer holding the crank, both sides =="
+    DYNO_RPM=${DYNO_RPM:-3000}
+    DYNO_SECONDS=${DYNO_SECONDS:-1}
+    DYNO_STEPS=$(frames_for assets/main.mr "$DYNO_SECONDS") || exit 1
+    echo "-- holding $DYNO_RPM rpm for $DYNO_SECONDS s of engine time: $DYNO_STEPS frames"
+
+    # The oracle reads the IR `RUN` writes; `--only DYNO` has to make it itself.
+    main_ir
+
+    PARITY_STEPS="$DYNO_STEPS" PARITY_THROTTLE=1 PARITY_IGNITION=1 PARITY_DYNO_RPM="$DYNO_RPM" \
+        "$SCRIPT_TRACE" assets/main.mr > "$WORK/dyno.port.trace" 2> "$WORK/dyno.port.err" \
+        || { echo "FAIL: the port could not hold assets/main.mr at $DYNO_RPM rpm"; head -20 "$WORK/dyno.port.err"; exit 1; }
+
+    PARITY_STEPS="$DYNO_STEPS" PARITY_THROTTLE=1 PARITY_IGNITION=1 PARITY_DYNO_RPM="$DYNO_RPM" \
+        "$WORK/script_reference" --run assets/main.mr "$WORK/main.ir" "$DYNO_STEPS" \
+            > "$WORK/dyno.trace" 2> "$WORK/dyno.err" \
+        || { echo "FAIL: the oracle could not hold assets/main.mr at $DYNO_RPM rpm"; head -20 "$WORK/dyno.err"; exit 1; }
+
+    if diff -q "$WORK/dyno.trace" "$WORK/dyno.port.trace" >/dev/null; then
+        echo "PASS: $(( $(wc -l < "$WORK/dyno.trace") )) checkpoints with the dyno holding $DYNO_RPM rpm are identical"
+    else
+        echo "FAIL: a held dynamometer differs from the original"
+        diff "$WORK/dyno.trace" "$WORK/dyno.port.trace" | head -20
         exit 1
     fi
 }

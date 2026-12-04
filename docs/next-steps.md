@@ -47,7 +47,7 @@ their enforcement is worth, and today that is "whoever remembered".
   workflow is a faithful copy of the local ritual, so "works on my machine" and
   "works in CI" cannot disagree.
 - **Con** — **12 m 14 s** per push for the `gates` job alone (PR #86: cold build,
-  staging, 14 gates) and 2 m 43 s for `tests` on top of it. Every commit pays the C++ cost even when it touches nothing but a
+  staging, 14 gates as the suite stood then; 15 since `DYNO`) and 2 m 43 s for `tests` on top of it. Every commit pays the C++ cost even when it touches nothing but a
   comment; the first thing a contributor sees fail is often *staging*, not their
   change.
 - **Risk** — the oracle is the fragile part: it needs the MSVC-isms patched, a
@@ -596,7 +596,7 @@ Not doing, with reasons recorded:
 
 | piece | done when |
 |---|---|
-| CI | a PR shows `rust` (tests, Linux + Windows) and `parity` (all 14 gates, Linux); both required; a fixture-only change is flagged |
+| CI | a PR shows `rust` (tests, Linux + Windows) and `parity` (all 15 gates, Linux); both required; a fixture-only change is flagged |
 | drivetrain unit harness | ≥ 1 000 cases across gear/clutch/torque/speed, bit-exact, under a second, in `cargo test` — **met**: 1 012 cases, 2 696 values, 0 ms |
 | drivetrain sweep | all 20 assets, 0.5 s of engine time each, drivetrain fields identical, under a minute, in the gate suite — **met** `DRIVE_ALL`: 20/20 identical, 41 s |
 | `DRIVE`/`DRIVEN` | take seconds, not frames; the docs' numbers restate what the run is — **met** `8a7374f` |

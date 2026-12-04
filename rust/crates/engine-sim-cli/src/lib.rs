@@ -555,7 +555,30 @@ pub fn simulate(
     run
 }
 
+/// What the dynamometer was doing, for the summary line.
+///
+/// `Options::dyno` is the command line's answer -- a speed to hold -- but the
+/// shell's keys engage the dyno themselves and sweep it, so the caller that
+/// knows which of those happened says so. `Off` is a run nobody engaged it on.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum DynoState {
+    #[default]
+    Off,
+    /// `--dyno <rpm>`: the speed was set, and the hold pinched the crank there.
+    Held(f64),
+    /// The keys engaged it without the hold: the speed climbed through the run,
+    /// so the number below is where it finished rather than where it started.
+    Sweeping(f64),
+}
+
 pub fn summary(simulator: &Simulator, options: &Options, run: &Run) -> String {
+    let dyno = options.dyno.map(DynoState::Held).unwrap_or(DynoState::Off);
+    summary_of(simulator, options, run, dyno)
+}
+
+/// [`summary`], with the dynamometer's state supplied rather than read off the
+/// command line.
+pub fn summary_of(simulator: &Simulator, options: &Options, run: &Run, dyno: DynoState) -> String {
     let engine = &simulator.engine;
 
     let rpm_min = run.rows.iter().map(|row| row.rpm).fold(f64::MAX, f64::min);
@@ -599,20 +622,28 @@ pub fn summary(simulator: &Simulator, options: &Options, run: &Run) -> String {
         run.rows.last().map(|row| row.rpm).unwrap_or(0.0),
     ));
 
-    if let Some(rpm) = options.dyno {
-        text.push_str(&format!(
-            "dyno      holding {:.0} rpm: peak {:.1} Nm ({:.1} kW), \
+    match dyno {
+        // A held dyno sits at one speed, so its peak over the window is the whole
+        // story. A swept one moves through the run and the torque it measures is
+        // the load at each speed, not a curve anyone can read off a maximum --
+        // there the last sample is the honest number, and the summary says so
+        // rather than printing a peak that a sweep with negative torque turns into
+        // `-0.0 Nm`.
+        DynoState::Held(rpm) => text.push_str(&format!(
+            "dyno      holding {rpm:.0} rpm: peak {torque:.1} Nm ({:.1} kW), \
 final {:.1} Nm ({:.1} kW)\n",
-            rpm,
-            torque,
             power / units::KW,
             run.rows.last().map(output_torque).unwrap_or(0.0),
             run.rows.last().map(|row| -row.power).unwrap_or(0.0) / units::KW,
-        ));
-    } else {
-        text.push_str(
+        )),
+        DynoState::Sweeping(rpm) => text.push_str(&format!(
+            "dyno      sweeping to {rpm:.0} rpm: final {:.1} Nm ({:.1} kW)\n",
+            run.rows.last().map(output_torque).unwrap_or(0.0),
+            run.rows.last().map(|row| -row.power).unwrap_or(0.0) / units::KW,
+        )),
+        DynoState::Off => text.push_str(
             "dyno      not engaged (--dyno <rpm> holds the engine and fills torque/power)\n",
-        );
+        ),
     }
 
     text.push_str(&format!(
