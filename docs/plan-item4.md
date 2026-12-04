@@ -1665,6 +1665,18 @@ Two files that this document owns on behalf of steps 1 and 6 changed for shell
   gate that already exists: `frame_steps` is compared for every step of every
   recorded drive, and those traces are unchanged.
 
+* A later audit pass edited `crates/engine-sim-core/src/synth.rs` for
+  bookkeeping, not for item 4. `Synth::render_block_with` was a wrapper with no
+  caller anywhere, tests included, and its doc paragraph was the only place
+  `width` was explained, so the paragraph moved to `render_block_with_threads`
+  and the wrapper was deleted; `render_block_prepared` had no doc because
+  `pending_block_length`'s summary line was stuck to the end of its paragraph,
+  and the two are now separate. No arithmetic changed — the PLAY gate's three
+  wave files hash to the same sha256s as before the branch (`cc290608…`,
+  `42d2f3f6…`, `e0ad5785…`), and the pow gate re-ran bit-identical over
+  3 750 900 arguments, which also covers the `opt_barrier_double` calls that
+  pass added to `pow` for fidelity with the C.
+
 Recorded here so the ownership check stays meaningful rather than being widened
 until it says nothing.
 

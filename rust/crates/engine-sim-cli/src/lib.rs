@@ -290,8 +290,9 @@ pub trait AudioSink {
     fn write(&mut self, samples: &[i16]) -> usize;
 
     /// How many samples sit between `write` and the ear, as best it can be
-    /// known: zero for a file, the queue depth for a device. A front end that
-    /// reports timing uses it; nothing in the loop depends on it.
+    /// known: zero for a file, the queue depth for a device. The player samples
+    /// it after every block and reports the largest value as the run's peak
+    /// queue; nothing in the loop depends on it.
     fn latency_samples(&self) -> usize;
 
     /// Called once, after the last block: let anything queued play out.

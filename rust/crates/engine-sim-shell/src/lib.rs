@@ -34,6 +34,7 @@
 //! `--features` to remember. They compile on the Windows CI job, which is the
 //! only place in this project where a Windows binary is built.
 
+pub mod audio_queue;
 pub mod controls;
 #[cfg(windows)]
 pub mod waveout;

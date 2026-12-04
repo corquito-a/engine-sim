@@ -388,16 +388,11 @@ impl Synthesizer {
         self.channel_threads = threads;
     }
 
-    /// The same, with the widest convolution pass it is allowed to use.
-    ///
-    /// `width` is how many output samples the convolution may batch at once:
-    /// eight (one AVX2 lane each), two (the `f_two`/`f_pair_two` paths), or one,
-    /// which is the reference's own order. The rendered audio has to be
-    /// identical at every width, and `every_batching_width_renders_the_same_audio`
-    /// is what says so. Nothing outside this file has any reason to pass
-    /// anything but eight.
-    fn render_block_with(&mut self, rng: &mut Rng, width: usize) -> usize {
-        self.render_block_with_threads(rng, width, 1)
+    /// How long the next block will be, from the buffers as they stand.
+    pub fn pending_block_length(&self) -> usize {
+        let available = self.audio_buffer.size();
+        let n = (2000i64 - available as i64).max(0) as usize;
+        n.min(self.input_channels[0].data.size())
     }
 
     /// The body with the block length fixed by the caller.
@@ -408,13 +403,6 @@ impl Synthesizer {
     /// before it can draw them. The length is a function of the synthesizer's
     /// own state, which is frozen while the block is abroad, so the caller and
     /// this function always agree; passing it in makes that agreement explicit.
-    /// How long the next block will be, from the buffers as they stand.
-    pub fn pending_block_length(&self) -> usize {
-        let available = self.audio_buffer.size();
-        let n = (2000i64 - available as i64).max(0) as usize;
-        n.min(self.input_channels[0].data.size())
-    }
-
     pub fn render_block_prepared(
         &mut self,
         noise: &[f32],
@@ -428,6 +416,13 @@ impl Synthesizer {
 
     /// The body, with both knobs explicit: `width` for phase B's batching and
     /// `threads` for whether its channels run at once.
+    ///
+    /// `width` is how many output samples the convolution may batch at once:
+    /// eight (one AVX2 lane each), two (the `f_two`/`f_pair_two` paths), or one,
+    /// which is the reference's own order. The rendered audio has to be
+    /// identical at every width, and `every_batching_width_renders_the_same_audio`
+    /// is what says so. Nothing outside this file has any reason to pass
+    /// anything but eight.
     fn render_block_with_threads(&mut self, rng: &mut Rng, width: usize, threads: usize) -> usize {
         let mut random = RandomSource::Stream(rng);
         self.render_block_with_source(&mut random, None, width, threads)
