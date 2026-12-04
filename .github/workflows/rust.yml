@@ -194,6 +194,10 @@ jobs:
         run: |
           set -o pipefail
           bash tools/parity/run_play_parity.sh 2>&1 | tee play-parity.log
+          # `--keys` needs a terminal; `script(1)` provides one, and this is the
+          # only thing in the tree that has ever pressed a key with no person
+          # there. See rust/tools/parity/run_keys_pty.sh.
+          bash tools/parity/run_keys_pty.sh 2>&1 | tee keys-parity.log
 
       # `f32` `powf` is the one function in the port that is not musl's, and the
       # reason is a measurement rather than a preference: musl's `powf` differed
