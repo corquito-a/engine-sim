@@ -13,8 +13,9 @@
 use std::collections::VecDeque;
 
 use engine_sim_app::settings::{ApplicationSettings, Configuration};
-use engine_sim_core::Simulator;
+use engine_sim_core::{units, Simulator};
 
+use crate::controls::Controls;
 use crate::font;
 use crate::framebuffer::{Framebuffer, Rgba8};
 
@@ -33,13 +34,20 @@ pub struct Readout {
     pub gear: i32,
     /// `Simulator::get_filtered_dyno_torque`, in newton-metres.
     pub torque: f64,
-    /// `Simulator::get_dyno_power`, in kilowatts.
+    /// `Simulator::get_dyno_power`, in kilowatts -- the simulator publishes watts,
+    /// which this panel used to print under a `KW` label, making every reading a
+    /// thousand times too large.
     pub power: f64,
     /// `Simulator::get_total_exhaust_flow`, in cubic metres per second.
     pub exhaust_flow: f64,
     pub ignition: bool,
     pub starter: bool,
     pub dyno: bool,
+    /// The dyno's hold switch: an engaged dyno either pins the crank (`true`) or
+    /// sweeps its speed past it (`false`), and they are different things to watch.
+    pub dyno_hold: bool,
+    /// The speed the dyno is being driven at, in rpm -- the number the sweep moves.
+    pub dyno_rpm: f64,
 }
 
 impl Readout {
@@ -54,16 +62,64 @@ impl Readout {
             throttle: simulator.engine.get_throttle(),
             gear,
             torque: simulator.get_filtered_dyno_torque(),
-            power: simulator.get_dyno_power(),
+            power: kilowatts(simulator.get_dyno_power()),
             exhaust_flow: simulator.get_total_exhaust_flow(),
             ignition: simulator.engine.ignition.enabled,
             // The starter and the dyno are write-only on the simulator's public
-            // surface -- `set_starter_enabled` and `set_dyno_enabled`, each with no
-            // matching read -- so whoever drives them says what they are.
+            // surface -- `set_starter_enabled`, `set_dyno_enabled`,
+            // `set_dyno_hold`, `set_dyno_rotation_speed`, none with a matching
+            // read -- so whoever drives them says what they are. These four stay
+            // at rest until [`Readout::driven`] fills them in.
             starter: false,
             dyno: false,
+            dyno_hold: false,
+            dyno_rpm: 0.0,
         }
     }
+
+    /// Folds the driver's switches into a readout that came from the simulator.
+    ///
+    /// Nothing above is a guess: `starter`, `dyno`, `dyno_hold` and `dyno_rpm`
+    /// are what the shell last told the simulator, which is the only place that
+    /// knows -- the setters have no getters.
+    pub fn driven(mut self, driven: Driven) -> Self {
+        self.starter = driven.starter;
+        self.dyno = driven.dyno;
+        self.dyno_hold = driven.dyno_hold;
+        self.dyno_rpm = driven.dyno_rpm;
+        self
+    }
+}
+
+/// What the driver has switched on.
+///
+/// Four of the simulator's knobs are write-only -- the starter and the
+/// dynamometer's enable, hold and speed -- so the shell keeps the answer itself
+/// and hands it to the frame. Reading these back out of the simulator would mean
+/// adding getters to a struct the parity gates compare field for field.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Driven {
+    pub starter: bool,
+    pub dyno: bool,
+    pub dyno_hold: bool,
+    /// The dyno's commanded speed in rpm; `Controls::dyno_speed` is rad/s.
+    pub dyno_rpm: f64,
+}
+
+impl From<&Controls> for Driven {
+    fn from(controls: &Controls) -> Self {
+        Self {
+            starter: controls.starter_enabled,
+            dyno: controls.dyno_enabled,
+            dyno_hold: controls.dyno_hold,
+            dyno_rpm: units::to_rpm(controls.dyno_speed),
+        }
+    }
+}
+
+/// Watts to the kilowatts the panel's `KW` label promises.
+pub fn kilowatts(watts: f64) -> f64 {
+    watts / units::KW
 }
 
 /// The gear as the application labels it.
@@ -256,7 +312,7 @@ impl Dashboard {
             "IGNITION {}  STARTER {}  DYNO {}",
             on_off(readout.ignition),
             on_off(readout.starter),
-            on_off(readout.dyno)
+            dyno_state(readout)
         );
         let state_width = font::text_width(&state, small as usize) as i32;
         frame.text(
@@ -324,12 +380,18 @@ impl Dashboard {
         // of the tallest thing in the row rather than by a guess.
         let column = w / 2 + margin;
         let row_step = large_h + small_h + 4 * small;
+        // The dyno's speed is the fourth row, and only while the dyno is engaged:
+        // it is the number a sweep moves, and a row that is always there would be
+        // a lie the rest of the time (there is no dyno speed when there is no
+        // dyno). It is last so that the three gauges do not move when it appears.
         let stats = [
             ("TORQUE", format!("{:.0}", readout.torque), "NM"),
             ("POWER", format!("{:.0}", readout.power), "KW"),
             ("EXHAUST", format!("{:.3}", readout.exhaust_flow), "M3/S"),
+            ("DYNO", format!("{:.0}", readout.dyno_rpm), "RPM"),
         ];
-        for (index, (caption, value, unit)) in stats.iter().enumerate() {
+        let rows = if readout.dyno { stats.len() } else { 3 };
+        for (index, (caption, value, unit)) in stats.iter().take(rows).enumerate() {
             let y = top + index as i32 * row_step;
             frame.text(column, y, small as usize, caption, c.foreground.dim(0.65));
             frame.text(column, y + small_h + small, large as usize, value, c.foreground);
@@ -364,7 +426,7 @@ impl Dashboard {
         // in the space the original gives its 3D view, exhaust flow under it.
         let bottom_plot_h = 12 * small;
         let bottom_plot_y = h - 10 * small - bottom_plot_h;
-        let top_plot_y = top + 3 * row_step;
+        let top_plot_y = top + rows as i32 * row_step;
         let top_plot_h = bottom_plot_y - small_h - 2 * small - top_plot_y;
         // A frame too short to hold both plots draws neither: a plot of negative
         // height is a rectangle the framebuffer clips into nonsense.
@@ -502,6 +564,21 @@ fn on_off(value: bool) -> &'static str {
     }
 }
 
+/// The dyno in one word. A dyno that is engaged and held is not a dyno that is
+/// engaged and sweeping: the first pins the crank at a speed, the second drags it
+/// along as the speed climbs, and the torque under them is the same measurement
+/// taken two ways. `OFF` also covers a hold with no dyno, which the keys cannot
+/// produce and the readout can.
+fn dyno_state(readout: &Readout) -> &'static str {
+    if !readout.dyno {
+        "OFF"
+    } else if readout.dyno_hold {
+        "HOLD"
+    } else {
+        "ON"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -519,7 +596,35 @@ mod tests {
             ignition: true,
             starter: false,
             dyno: true,
+            dyno_hold: false,
+            dyno_rpm: 3500.0,
         }
+    }
+
+    /// The frame a readout draws, as a checksum and a count of pixels that are
+    /// not the background. Two frames that differ are two frames that look
+    /// different; the count keeps a "difference" that is one pixel from passing.
+    fn drawn(dashboard: &Dashboard, readout: &Readout) -> (u64, usize) {
+        let mut history = History::new(4);
+        history.push(readout);
+        let mut frame = Framebuffer::new(dashboard.width, dashboard.height);
+        dashboard.draw(&mut frame, readout, &history);
+        let background = Colours::default_palette().background.channels();
+        let written = frame
+            .pixels()
+            .chunks(4)
+            .filter(|pixel| *pixel != background)
+            .count();
+        (frame.xorshift(), written)
+    }
+
+    #[test]
+    fn the_power_is_kilowatts_not_watts() {
+        // `get_dyno_power` multiplies newton-metres by radians per second, so its
+        // unit is the watt. A 92 kW engine at 4200 rpm makes this number.
+        assert_eq!(kilowatts(92_000.0), 92.0);
+        assert_eq!(kilowatts(0.0), 0.0);
+        assert_eq!(kilowatts(-934.0), -0.934);
     }
 
     #[test]
@@ -632,6 +737,66 @@ mod tests {
         let mut frame = Framebuffer::new(640, 360);
         dashboard.draw(&mut frame, &Readout::default(), &History::new(240));
         assert_ne!(frame.xorshift(), 0);
+    }
+
+    /// The three words the header can say about the dyno, and the frame carrying
+    /// the difference: a held dyno is not drawn like a sweeping one.
+    #[test]
+    fn the_dyno_says_whether_it_is_held_or_sweeping() {
+        assert_eq!(dyno_state(&Readout { dyno: false, dyno_hold: true, ..steady() }), "OFF");
+        assert_eq!(dyno_state(&steady()), "ON");
+        assert_eq!(dyno_state(&Readout { dyno_hold: true, ..steady() }), "HOLD");
+
+        let dashboard = Dashboard::new(960, 540, Colours::default_palette());
+        let sweeping = drawn(&dashboard, &steady());
+        let held = drawn(&dashboard, &Readout { dyno_hold: true, ..steady() });
+        assert_ne!(sweeping.0, held.0, "the word is in the frame or it is decoration");
+        assert_ne!(
+            sweeping.1, held.1,
+            "HOLD is a letter longer than ON, so a different number of pixels"
+        );
+    }
+
+    /// The dyno's speed is on the frame while the dyno is engaged -- it is the
+    /// number a sweep moves -- and the row goes away with the dyno.
+    #[test]
+    fn the_dyno_row_is_there_only_while_the_dyno_is() {
+        let dashboard = Dashboard::new(960, 540, Colours::default_palette());
+        let slow = drawn(&dashboard, &Readout { dyno_rpm: 1000.0, ..steady() });
+        let fast = drawn(&dashboard, &Readout { dyno_rpm: 6000.0, ..steady() });
+        assert_ne!(slow.0, fast.0, "the dyno's speed is not drawn");
+
+        let on = drawn(&dashboard, &steady());
+        let off = drawn(&dashboard, &Readout { dyno: false, ..steady() });
+        assert!(
+            on.1 > off.1,
+            "an engaged dyno draws a row of its own: {} vs {}",
+            on.1,
+            off.1
+        );
+
+        // With no dyno there is no dyno speed, so the number must not reach the
+        // frame by another route.
+        let other_speed = drawn(&dashboard, &Readout { dyno: false, dyno_rpm: 0.0, ..steady() });
+        assert_eq!(off.0, other_speed.0, "a speed drawn with the dyno off");
+    }
+
+    /// The shell's switches, not the simulator's: `driven` takes what the keys put
+    /// in `Controls`, and changes nothing else about the readout.
+    #[test]
+    fn the_drivers_switches_come_from_the_keys() {
+        let mut controls = Controls::default();
+        controls.dyno_enabled = true;
+        controls.dyno_hold = true;
+        controls.dyno_speed = units::rpm(3000.0);
+        let driven = Driven::from(&controls);
+        assert!(driven.dyno && driven.dyno_hold && !driven.starter);
+        assert!((driven.dyno_rpm - 3000.0).abs() < 1e-9, "{}", driven.dyno_rpm);
+
+        let folded = Readout { rpm: 4200.0, ..steady() }.driven(driven);
+        assert!(folded.dyno && folded.dyno_hold && !folded.starter);
+        assert_eq!(folded.dyno_rpm, 3000.0, "to the last place the units allow");
+        assert_eq!(folded.rpm, 4200.0, "and nothing else moved");
     }
 }
 

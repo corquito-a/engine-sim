@@ -30,9 +30,10 @@ use engine_sim_cli::{build, load, print, search_paths, simulate, Controller, Opt
 // that holds a device.
 #[cfg(windows)]
 use engine_sim_cli::AudioSink;
+use engine_sim_cli::DynoState;
 use engine_sim_core::Simulator;
 use engine_sim_shell::dashboard::Colours;
-use engine_sim_shell::{Dashboard, Framebuffer, History, Readout};
+use engine_sim_shell::{Dashboard, Driven, Framebuffer, History, Readout};
 
 const SHELL_USAGE: &str = "\
 usage: engine-sim-shell <script.mr> [options]
@@ -224,6 +225,8 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             ignition: true,
             starter: false,
             dyno: true,
+            dyno_hold: false,
+            dyno_rpm: 3500.0,
         };
         for frame in 0..240 {
             let mut readout = readout;
@@ -273,7 +276,35 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     }
 
     let run = simulate(&mut simulator, &options, &mut sink, &mut renderer);
-    print(&engine_sim_cli::summary(&simulator, &options, &run));
+    // The dyno line is the driver's, not the command line's: `--hold D` engages it
+    // without `--dyno`, and then the summary's own guess would be wrong.
+    let dyno_rpm = engine_sim_core::units::to_rpm(renderer.controls.dyno_speed);
+    let dyno = if !renderer.controls.dyno_enabled {
+        DynoState::Off
+    } else if renderer.controls.dyno_hold {
+        DynoState::Held(dyno_rpm)
+    } else {
+        DynoState::Sweeping(dyno_rpm)
+    };
+    print(&engine_sim_cli::summary_of(&simulator, &options, &run, dyno));
+
+    // `--wav` and `--csv` are the command line's options and this binary accepts
+    // them -- its help lists them -- so it has to honour them. Until this was
+    // here they were parsed and dropped, which made `--csv telemetry.csv` a run
+    // that reported nothing about the file it did not write.
+    if let Some(path) = &options.wav {
+        engine_sim_cli::wav::write(path, &sink.samples, 44100)?;
+        print(&format!(
+            "  wrote   {} ({} samples)\n",
+            path,
+            sink.samples.len()
+        ));
+    }
+    if let Some(path) = &options.csv {
+        engine_sim_cli::write_csv(path, &run)?;
+        print(&format!("  wrote   {} ({} rows)\n", path, run.rows.len()));
+    }
+
     print(&format!(
         "rendered {} frame(s) of {}x{}\n",
         renderer.written, shell.width, shell.height
@@ -332,9 +363,8 @@ impl Controller for HeadlessRenderer {
             }
         }
 
-        let mut readout = Readout::from_simulator(simulator, engine_time);
-        readout.dyno = self.controls.dyno_enabled;
-        readout.starter = self.controls.starter_enabled;
+        let readout =
+            Readout::from_simulator(simulator, engine_time).driven(Driven::from(&self.controls));
         self.history.push(&readout);
         self.dashboard.draw(&mut self.frame, &readout, &self.history);
 
@@ -484,9 +514,8 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
 
         engine_time += steps as f64 * simulator.get_timestep();
 
-        let mut readout = Readout::from_simulator(&simulator, engine_time);
-        readout.dyno = controls.dyno_enabled;
-        readout.starter = controls.starter_enabled;
+        let readout =
+            Readout::from_simulator(&simulator, engine_time).driven(Driven::from(&controls));
         history.push(&readout);
         dashboard.draw(&mut frame, &readout, &history);
         window.present(&frame);
@@ -586,6 +615,8 @@ fn selftest(dashboard: &Dashboard, width: usize, height: usize) -> Result<(), St
         ignition: true,
         starter: false,
         dyno: true,
+        dyno_hold: false,
+        dyno_rpm: 3500.0,
     };
     for _ in 0..240 {
         history.push(&readout);

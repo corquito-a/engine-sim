@@ -45,5 +45,5 @@ pub mod framebuffer;
 pub mod keymap;
 
 pub use controls::{apply, Controls, KeyTracker};
-pub use dashboard::{Dashboard, History, Readout};
+pub use dashboard::{Dashboard, Driven, History, Readout};
 pub use framebuffer::{Framebuffer, Rgba8};

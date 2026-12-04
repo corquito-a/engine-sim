@@ -209,7 +209,7 @@ scenario as a Rust binary, and diff raw `f64` bit patterns:
 ./tools/parity/run_core_parity.sh 200000      # whole core, 24 fields per step
 PARITY_DYNO=1 ./tools/parity/run_core_parity.sh 20000   # same, dyno hold engaged
 ./tools/parity/run_dsp_parity.sh              # every audio filter + the synthesizer
-./tools/parity/run_script_parity.sh           # .mr front end: IR, RUN, DRIVEN, RUNNING, GRAPH, VALUES, OBJECTS, OPTIMIZE, EXECUTE
+./tools/parity/run_script_parity.sh           # .mr front end: IR, RUN, DRIVEN, DYNO, RUNNING, GRAPH, VALUES, OBJECTS, OPTIMIZE, EXECUTE
 ./tools/parity/run_script_parity.sh --list    # those labels, and what each one asks
 ./tools/parity/run_script_parity.sh --only RUN,EXECUTE   # a subset -- what a diff touches
 ./tools/parity/measure_performance.sh         # not a gate: how fast either side renders (real-time factor)

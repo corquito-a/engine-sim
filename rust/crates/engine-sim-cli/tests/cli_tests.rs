@@ -96,6 +96,32 @@ fn a_gear_the_transmission_does_not_have_is_refused() {
     assert!(stderr(&output).contains("--gear is 0 to 6"));
 }
 
+/// The dyno line says what the dynamometer was doing, in words rather than a
+/// number that would read as zero when nobody engaged it. The command line can
+/// only hold a speed, so that is what this pins; the shell can also sweep it and
+/// passes its own state to `summary_of`.
+#[test]
+fn the_dyno_line_says_what_the_dyno_was_doing() {
+    let held = run(&["assets/main.mr", "--dyno", "3000", "--seconds", "0.2"]);
+    assert!(held.status.success(), "{}", stderr(&held));
+
+    let text = stdout(&held);
+    let line = text
+        .lines()
+        .find(|line| line.starts_with("dyno "))
+        .expect("the summary has a dyno line");
+    assert!(line.contains("holding 3000 rpm"), "{line}");
+    assert!(line.contains("peak") && line.contains("final"), "{line}");
+
+    let off = run(&["assets/main.mr", "--seconds", "0.2"]);
+    assert!(off.status.success(), "{}", stderr(&off));
+    assert!(
+        stdout(&off).contains("dyno      not engaged"),
+        "{}",
+        stdout(&off)
+    );
+}
+
 #[test]
 fn a_run_writes_a_wave_file_of_the_length_it_simulated() {
     let wave = scratch("run.wav");
