@@ -1508,7 +1508,8 @@ release later. `run_play_parity.sh` covers the player the same way by comparing
 its bytes with the command line's, and `run_keys_pty.sh` covers `--keys` — the
 one flag that needed a terminal — by allocating a pty with `script(1)`: a paced
 run with `r` pressed partway through must not end at the idle run's rpm, and
-Ctrl-C must leave the terminal with `echo`, `icanon` and `isig` all on. It is
+both an ordinary run and Ctrl-C must leave the terminal with `echo`, `icanon` and
+`isig` all on. It is
 called from the same step, so it runs on every pull request on the ubuntu job.
 
 `--dyno <rpm>` is the other thing the CLI adds that a trace cannot express: a

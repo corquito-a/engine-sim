@@ -12,7 +12,8 @@
 #      twice as fast as the idle one) because this is a check that the path is
 #      connected, not a measurement of it;
 #
-#   2. Ctrl-C leaves the terminal as it found it. `stty -isig` is off, so the
+#   2. the settings come back. After an ordinary run, and after Ctrl-C, the pty
+#      must read `echo`, `icanon` and `isig` all on. `stty -isig` is off, so the
 #      interrupt arrives as byte 0x03 and the reader thread restores the settings
 #      itself, which is checked by reading them back afterwards. Without that, a
 #      terminal is left with echo off and `-icanon`, which is what the first
@@ -93,9 +94,33 @@ else
     echo "   restored: $(printf '%s' "$state" | grep -o 'echo icanon isig')"
 fi
 
+echo "== an ordinary run puts them back too"
+normal=$(mktemp)
+
+cat > "$normal" <<NORMAL
+$player --pacing --keys --seconds 2 $script_mr ${search[*]} > /dev/null 2>&1
+echo "exit=\$?"
+stty -a | tr ' ' '\n' | grep -E '^(icanon|-icanon|echo|-echo|isig|-isig)\$' | sort | tr '\n' ' '
+echo
+NORMAL
+chmod +x "$normal"
+
+state=$( ( sleep 2.6 ) | script -qec "$normal" /dev/null 2>&1 | tr -d '\r')
+rm -f "$normal"
+
+if ! printf '%s' "$state" | grep -q 'exit=0'; then
+    echo "FAIL: the run did not finish cleanly ($state)"
+    failures=$((failures + 1))
+elif ! printf '%s' "$state" | grep -q 'echo icanon isig'; then
+    echo "FAIL: the settings were not put back ($state)"
+    failures=$((failures + 1))
+else
+    echo "   restored: $(printf '%s' "$state" | grep -o 'echo icanon isig')"
+fi
+
 if [ "$failures" -ne 0 ]; then
     echo "FAIL: the keyboard does not behave"
     exit 1
 fi
 
-echo "PASS: keys reach the engine through a terminal, and Ctrl-C gives it back"
+echo "PASS: keys reach the engine through a terminal, and the terminal comes back either way"
