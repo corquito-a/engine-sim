@@ -106,6 +106,10 @@ pub struct Controls {
     /// exposes only the setters.
     pub dyno_enabled: bool,
     pub dyno_hold: bool,
+    /// `m_dynoSpeed`: the dynamometer's own speed, in rad/s. The application
+    /// sweeps it rather than setting it, which is what makes `D` a dynamometer
+    /// and not a brake.
+    pub dyno_speed: f64,
     /// `m_starterMotor.m_enabled`. The simulator has a setter and no getter, and a
     /// dashboard needs to draw the lamp, so the state is kept where it is written
     /// -- the same arrangement as the two above.
@@ -132,6 +136,7 @@ impl Controls {
             simulation_speed: 1.0,
             dyno_enabled: false,
             dyno_hold: false,
+            dyno_speed: 0.0,
             starter_enabled: false,
         }
     }
@@ -252,6 +257,23 @@ pub fn apply(
         }
     }
 
+    // `:839-855`: the dyno's speed is a sweep, not a setting. It is written back
+    // every frame, so enabling the dyno does not leave the crank pinned at
+    // whatever `--dyno` (or nothing) put there -- which, left alone, is zero, and
+    // `D` stopped the engine instead of measuring it.
+    dyno_frame(
+        &mut controls.dyno_enabled,
+        controls.dyno_hold,
+        &mut controls.dyno_speed,
+        simulator.get_filtered_dyno_torque(),
+        simulator.engine.redline,
+        simulator.engine.dyno_min_speed,
+        simulator.engine.dyno_max_speed,
+        frame_dt,
+    );
+    simulator.set_dyno_enabled(controls.dyno_enabled);
+    simulator.set_dyno_rotation_speed(controls.dyno_speed);
+
     // `:860-873`: the starter is the key's state, not a latch.
     controls.starter_enabled = starter;
     simulator.set_starter_enabled(starter);
@@ -298,6 +320,44 @@ fn throttle_target(
         }
     }
     target
+}
+
+/// One frame of the dynamometer's own speed, `:839-855`.
+///
+/// Engaged and not held, the dyno sweeps: its speed climbs by 500 rpm per second
+/// while the engine is pulling more than a foot-pound, decays towards zero when it
+/// is not, and lets go when it reaches the redline. Disengaged, the speed falls to
+/// zero unless the hold is on. Then it is clamped to the engine's own dyno range --
+/// which is `[1000 rpm, redline]` for a script that says nothing, and is what makes
+/// a dyno read a torque curve instead of stalling the engine.
+fn dyno_frame(
+    enabled: &mut bool,
+    hold: bool,
+    speed: &mut f64,
+    torque: f64,
+    redline: f64,
+    min: f64,
+    max: f64,
+    dt: f64,
+) {
+    if *enabled {
+        if !hold {
+            if torque > engine_sim_core::units::torque(1.0, engine_sim_core::units::FT_LB) {
+                *speed += engine_sim_core::units::rpm(500.0) * dt;
+            } else {
+                *speed *= 1.0 / (1.0 + dt);
+            }
+
+            if *speed > redline {
+                *enabled = false;
+                *speed = 0.0;
+            }
+        }
+    } else if !hold {
+        *speed = 0.0;
+    }
+
+    *speed = speed.clamp(min, max);
 }
 
 /// `:203-222`: the simulator's speed for this frame, `1.0` when no number key is
@@ -442,6 +502,46 @@ mod tests {
         assert_eq!(throttle_target(0.0, false, &tracker.update(&[Key::R])), 1.0);
         assert_eq!(throttle_target(0.0, false, &tracker.update(&[Key::W])), 0.1);
         assert_eq!(throttle_target(0.0, false, &tracker.update(&[])), 0.0, "released");
+    }
+
+    /// The dyno sweeps, decays, lets go at the redline, holds when held, and is
+    /// always inside the engine's own range.
+    #[test]
+    fn the_dyno_sweeps_instead_of_being_a_brake() {
+        let rpm = engine_sim_core::units::rpm;
+        let torque = engine_sim_core::units::torque(1.0, engine_sim_core::units::FT_LB) * 2.0;
+        let (min, redline, max) = (rpm(1000.0), rpm(7000.0), rpm(7000.0));
+        let dt = 1.0 / 60.0;
+
+        // Pulling: 500 rpm per second, so a sixtieth of a second is 8.33 rpm.
+        let (mut enabled, mut speed) = (true, rpm(2000.0));
+        dyno_frame(&mut enabled, false, &mut speed, torque, redline, min, max, dt);
+        assert!((speed - rpm(2000.0 + 500.0 / 60.0)).abs() < 1e-9, "climbing: {speed}");
+        assert!(enabled);
+
+        // Not pulling: it decays towards zero, and the engine's floor catches it.
+        let mut speed = rpm(3000.0);
+        dyno_frame(&mut enabled, false, &mut speed, 0.0, redline, min, max, dt);
+        assert!(speed < rpm(3000.0) && speed >= min, "decaying: {speed}");
+
+        // At the redline it lets go and drops to nothing.
+        let mut enabled_after = true;
+        let mut speed = redline;
+        dyno_frame(&mut enabled_after, false, &mut speed, torque, redline, min, max, dt);
+        assert!(!enabled_after, "the dyno lets go at the redline");
+        assert_eq!(speed, min, "and falls back to the floor, not above it");
+
+        // Held, it stays where it is, which is how a torque curve is read.
+        let mut speed = rpm(4200.0);
+        dyno_frame(&mut enabled, true, &mut speed, torque, redline, min, max, dt);
+        assert_eq!(speed, rpm(4200.0), "hold holds");
+
+        // Disengaged and not held: back to zero -- then clamped up to the floor,
+        // because the clamp is the application's and it applies to every path.
+        let mut enabled_off = false;
+        let mut speed = rpm(4200.0);
+        dyno_frame(&mut enabled_off, false, &mut speed, torque, redline, min, max, dt);
+        assert_eq!(speed, min);
     }
 
     /// The simulation speed is the key's state for the frame, not a setting that
