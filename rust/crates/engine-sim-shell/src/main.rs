@@ -434,6 +434,8 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     let mut buffer = [0i16; 8192];
     let opened = std::time::Instant::now();
     let mut frames = 0usize;
+    let mut audio_samples = 0usize;
+    let mut audio_queued = 0usize;
 
     loop {
         if !window.pump() {
@@ -444,9 +446,11 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
         let held = window.keys();
         let ignored =
             engine_sim_shell::controls::apply(&mut controls, &held, &mut simulator, frame_time);
+        let mut quitting = false;
         for item in ignored {
             if item.action == engine_sim_app::input::Action::Quit {
-                return finish(audio, &simulator);
+                quitting = true;
+                continue;
             }
             if !reported.iter().any(|seen| seen.key == item.key) {
                 print(&format!(
@@ -465,16 +469,18 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
 
         simulator.collect_audio_block();
         let collected = simulator.read_audio_output(&mut buffer);
+        audio_samples += collected;
         if let Some(sink) = audio.as_mut() {
-            sink.write(&buffer[..collected]);
+            audio_queued += sink.write(&buffer[..collected]);
         }
         simulator.end_frame();
 
         let produced = simulator.render_audio_block();
         if !options.async_audio {
             let read = simulator.read_audio_output(&mut buffer);
+            audio_samples += read;
             if let Some(sink) = audio.as_mut() {
-                sink.write(&buffer[..read]);
+                audio_queued += sink.write(&buffer[..read]);
             }
         }
         let _ = produced;
@@ -488,15 +494,35 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
         dashboard.draw(&mut frame, &readout, &history);
         window.present(&frame);
 
-        // Real time. With a sound card the queue is the clock -- `write` blocks
-        // until a buffer has played, so sleeping as well would underrun it. With
-        // no device the frame clock is all there is.
-        if audio.is_none() {
-            let spent = started.elapsed().as_secs_f64();
-            if spent < frame_time {
-                std::thread::sleep(std::time::Duration::from_secs_f64(frame_time - spent));
-            }
+        // Real time, by the clock, whatever the sound card is doing.
+        //
+        // This was conditional on there being *no* device -- the reasoning being
+        // that the queue paces the loop by itself and a sleep on top would starve
+        // it. That is backwards: a frame produces as much audio as it lasts, so
+        // sleeping to sixty a second keeps the queue where it started, and leaving
+        // the sleep to the queue makes the loop run four frames as fast as it can
+        // and then stop for four frames' worth of audio -- a window that updates
+        // in little bursts and audio that is permanently one queue behind. The
+        // queue is still a bound: `write` blocks when it is full, which is what
+        // keeps a fast machine from running away.
+        let spent = started.elapsed().as_secs_f64();
+        if spent < frame_time {
+            std::thread::sleep(std::time::Duration::from_secs_f64(frame_time - spent));
         }
+
+        if quitting {
+            break;
+        }
+    }
+
+    // The block that was dispatched before the loop ended is part of the run, so
+    // it is collected and played rather than cut off: `engine_sim_cli::simulate`
+    // ends the same way.
+    simulator.collect_audio_block();
+    let collected = simulator.read_audio_output(&mut buffer);
+    audio_samples += collected;
+    if let Some(sink) = audio.as_mut() {
+        audio_queued += sink.write(&buffer[..collected]);
     }
 
     // How the loop kept up, said at the point the window closes. It is the number
@@ -510,6 +536,13 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
             elapsed,
             frames as f64 / elapsed,
             engine_time,
+        ));
+    }
+    if audio_queued < audio_samples {
+        print(&format!(
+            "audio     {} of {} samples were not queued: the device was not keeping up\n",
+            audio_samples - audio_queued,
+            audio_samples
         ));
     }
 
