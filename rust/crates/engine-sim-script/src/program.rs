@@ -820,12 +820,39 @@ impl Program {
                 Ok(())
             }
 
+            // `DirectThrottleLinkageNode::_evaluate` reads its one input;
+            // `generate` turns it into the throttle object, in `build`.
             "direct_throttle_linkage" => {
                 self.context.set_throttle(
                     node,
-                    crate::objects::ThrottleData {
+                    crate::objects::ThrottleData::Linkage {
                         gamma: self.number(node, "gamma").unwrap_or(0.0),
                     },
+                );
+
+                Ok(())
+            }
+
+            // `GovernorNode::_evaluate` reads its seven inputs; the port names
+            // are the builtin's (`min_v`/`max_v`, not the struct's), and the
+            // fallbacks are the es layer's port defaults in
+            // `es/objects/objects.mr` -- every script reaches this builtin
+            // through that wrapper, so an unconnected input would already be
+            // holding one of those.
+            "governor" => {
+                self.context.set_throttle(
+                    node,
+                    crate::objects::ThrottleData::Governor(
+                        engine_sim_core::drivetrain::GovernorParameters {
+                            min_speed: self.number(node, "min_speed").unwrap_or(1.0),
+                            max_speed: self.number(node, "max_speed").unwrap_or(1.0),
+                            min_velocity: self.number(node, "min_v").unwrap_or(-2.0),
+                            max_velocity: self.number(node, "max_v").unwrap_or(2.0),
+                            k_s: self.number(node, "k_s").unwrap_or(1.0),
+                            k_d: self.number(node, "k_d").unwrap_or(300.0),
+                            gamma: self.number(node, "gamma").unwrap_or(0.1),
+                        },
+                    ),
                 );
 
                 Ok(())

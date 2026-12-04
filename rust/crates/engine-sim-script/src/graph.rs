@@ -681,6 +681,14 @@ const DIRECT_THROTTLE_LINKAGE: ClassSpec = spec(
     &["gamma"],
 );
 
+// The inputs in the order the reference's graph dump indexes them, which is
+// alphabetical -- `registerInputs` writes `min_speed` first, the dump does not.
+const GOVERNOR: ClassSpec = spec(
+    NodeClass::Builtin,
+    &[("__out", "ThrottleChannel")],
+    &["gamma", "k_d", "k_s", "max_speed", "max_v", "min_speed", "min_v"],
+);
+
 const ENGINE: ClassSpec = spec(
     NodeClass::Builtin,
     &[("__out", "EngineChannel")],
@@ -895,6 +903,7 @@ fn class_spec(builtin: &str) -> Option<ClassSpec> {
         "fuel" => FUEL,
         "function" => FUNCTION,
         "generate_harmonic_cam_lobe" => GENERATE_HARMONIC_CAM_LOBE,
+        "governor" => GOVERNOR,
         "ignition_module" => IGNITION_MODULE,
         "ignition_wire" => IGNITION_WIRE,
         "intake" => INTAKE,
