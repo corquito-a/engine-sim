@@ -11,8 +11,11 @@
 //! about the other.
 
 use std::ptr;
+use std::sync::atomic::{compiler_fence, Ordering};
 
 use engine_sim_cli::AudioSink;
+
+use crate::audio_queue::InFlight;
 
 type Hwaveout = isize;
 type Mmresult = u32;
@@ -73,6 +76,18 @@ pub const SAMPLE_RATE: u32 = 44_100;
 const BUFFER_SAMPLES: usize = 4_096;
 const BUFFERS: usize = 4;
 
+/// The flag word of a header the device owns while it plays.
+///
+/// `winmm` writes `dwFlags` from its own thread, so this is a volatile read: a
+/// plain one can be hoisted out of the poll loop below, which would turn "wait
+/// for a free buffer" into "wait forever" (or, worse, into "hand back a buffer
+/// the device is still reading"). Rust has no atomics for memory it does not own,
+/// so a volatile read plus the acquire fence at the point the buffer is reused is
+/// the closest this gets to correct.
+fn header_flags(header: &WaveHdr) -> u32 {
+    unsafe { ptr::read_volatile(&header.flags) }
+}
+
 /// Mono 16-bit PCM into the default output device.
 pub struct WaveOutSink {
     device: Hwaveout,
@@ -81,7 +96,9 @@ pub struct WaveOutSink {
     buffers: Vec<Vec<i16>>,
     headers: Vec<Box<WaveHdr>>,
     next: usize,
-    queued_samples: usize,
+    /// Samples in the device, per buffer. `WAVEHDR::dwBytesRecorded` is an *input*
+    /// field -- the driver never fills it for output -- so the count is kept here.
+    in_flight: InFlight,
 }
 
 unsafe impl Send for WaveOutSink {}
@@ -134,7 +151,13 @@ impl WaveOutSink {
             headers.push(header);
         }
 
-        Ok(Self { device, buffers, headers, next: 0, queued_samples: 0 })
+        Ok(Self {
+            device,
+            buffers,
+            headers,
+            next: 0,
+            in_flight: InFlight::new(BUFFERS),
+        })
     }
 
     /// Waits until at least one buffer has finished playing.
@@ -144,11 +167,13 @@ impl WaveOutSink {
     /// poll is nothing against a 93 ms queue.
     fn wait_for_a_free_buffer(&mut self) {
         loop {
-            let header = &self.headers[self.next];
-            if header.flags & WHDR_INQUEUE == 0 || header.flags & WHDR_DONE != 0 {
-                self.queued_samples = self
-                    .queued_samples
-                    .saturating_sub(header.bytes_recorded as usize / 2);
+            let index = self.next;
+            let flags = header_flags(&self.headers[index]);
+            if flags & WHDR_INQUEUE == 0 || flags & WHDR_DONE != 0 {
+                // The device has finished reading this buffer: everything it wrote
+                // happened before this point, and the copy below overwrites it.
+                compiler_fence(Ordering::Acquire);
+                self.in_flight.release(index);
                 return;
             }
             std::thread::sleep(std::time::Duration::from_micros(100));
@@ -177,7 +202,7 @@ impl AudioSink for WaveOutSink {
                 waveOutWrite(self.device, &mut **header, std::mem::size_of::<WaveHdr>() as u32)
             };
             if code == MMSYSERR_NOERROR {
-                self.queued_samples += count;
+                self.in_flight.queue(index, count);
                 written += count;
             } else {
                 // A device that refuses a block is a device that cannot keep up:
@@ -192,7 +217,7 @@ impl AudioSink for WaveOutSink {
     }
 
     fn latency_samples(&self) -> usize {
-        self.queued_samples
+        self.in_flight.depth()
     }
 
     fn close(&mut self) {
@@ -207,7 +232,7 @@ impl AudioSink for WaveOutSink {
             }
             waveOutClose(self.device);
         }
-        self.queued_samples = 0;
+        self.in_flight = InFlight::new(BUFFERS);
         // Cleared so `Drop` cannot close the same handle twice.
         self.device = 0;
     }

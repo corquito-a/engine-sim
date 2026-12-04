@@ -40,6 +40,7 @@ const SW_SHOW: i32 = 5;
 const CW_USEDEFAULT: i32 = -2147483648;
 
 const WM_DESTROY: u32 = 0x0002;
+const WM_QUIT: u32 = 0x0012;
 const WM_CLOSE: u32 = 0x0010;
 const WM_PAINT: u32 = 0x000F;
 
@@ -222,6 +223,10 @@ pub struct Window {
     hwnd: Hwnd,
     memory_dc: Hdc,
     bitmap: Hbitmap,
+    /// What `SelectObject` displaced -- the DC's stock 1x1 bitmap. Kept so the
+    /// selected object can be handed back before this one is deleted: Windows
+    /// refuses to delete an object that is still selected into a DC.
+    previous_bitmap: Hbitmap,
     bits: *mut u8,
     width: usize,
     height: usize,
@@ -359,12 +364,13 @@ impl Window {
                 DeleteObject(bitmap);
                 return Err("CreateCompatibleDC failed".to_string());
             }
-            SelectObject(memory_dc, bitmap);
+            let previous_bitmap = SelectObject(memory_dc, bitmap);
 
             Ok(Self {
                 hwnd,
                 memory_dc,
                 bitmap,
+                previous_bitmap,
                 bits: bits as *mut u8,
                 width,
                 height,
@@ -387,8 +393,9 @@ impl Window {
             };
 
             while PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) != 0 {
-                if msg.message == 0x0012 {
-                    // WM_QUIT
+                if msg.message == WM_QUIT {
+                    // `PostQuitMessage` from `WM_DESTROY`: the window is gone and
+                    // the loop that called this is over.
                     return false;
                 }
                 TranslateMessage(&msg);
@@ -478,6 +485,10 @@ impl Window {
 impl Drop for Window {
     fn drop(&mut self) {
         unsafe {
+            // The bitmap is still selected into the memory DC, and `DeleteObject`
+            // fails on a selected object -- which would leak it along with the DC.
+            // Hand the DC its own bitmap back first, in the order GDI requires.
+            SelectObject(self.memory_dc, self.previous_bitmap);
             DeleteObject(self.bitmap);
             DeleteDC(self.memory_dc);
             DestroyWindow(self.hwnd);
