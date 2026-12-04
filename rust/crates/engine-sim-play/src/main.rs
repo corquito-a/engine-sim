@@ -165,6 +165,15 @@ fn main() -> ExitCode {
 }
 
 fn run(arguments: Vec<String>) -> Result<(), String> {
+    // `--app-state` is a question about the script, not a run: every front end
+    // answers it the same way and exits. It is answered before `Play::parse`,
+    // which refuses to go on without a sink.
+    if arguments.iter().any(|argument| argument == "--app-state") {
+        let options = Options::parse(arguments)?;
+        print(&engine_sim_cli::app_state(&options)?);
+        return Ok(());
+    }
+
     let play = Play::parse(arguments)?;
     let options = play.options;
 
@@ -194,23 +203,18 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         report(&run, &dropped, recorder.latency_samples());
     }
 
+    if let Some(line) = engine_sim_cli::timing_line(&options, &run) {
+        eprintln!("{}", line);
+    }
+
     if !options.quiet {
         let mut text = summary(&simulator, &options, &run);
-
         text.push_str(&format!("  sink    {}\n", play.device.description()));
-
-        if let Some(path) = &options.wav {
-            text.push_str(&format!(
-                "  wrote   {} ({} samples)\n",
-                path,
-                recorder.samples().len()
-            ));
-        }
-
-        if let Some(path) = &options.csv {
-            text.push_str(&format!("  wrote   {} ({} rows)\n", path, run.rows.len()));
-        }
-
+        text.push_str(&engine_sim_cli::wrote_lines(
+            &options,
+            &run,
+            recorder.samples().len(),
+        ));
         print(&text);
     }
 

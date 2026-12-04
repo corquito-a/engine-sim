@@ -1478,11 +1478,34 @@ kind.
 | `a_gear_the_transmission_does_not_have_is_refused` | `--gear 99` is refused after the script builds (the gear count is not knowable before) |
 | `a_run_writes_a_wave_file_of_the_length_it_simulated` | 0.2 s → 8 820 samples; RIFF/`WAVE`/`fmt `/`data`; mono, 44 100 Hz, 16-bit; data block = 2 × samples; one CSV row per frame plus the header |
 | `the_engine_runs_once_the_starter_is_released` | > 1 500 rpm one and a half seconds in (the starter's own speed is 500), and under 500 rpm with `--no-ignition` |
+| `the_dyno_line_says_what_the_dyno_was_doing` | `--dyno 3000` says `holding 3000 rpm` with a peak and a final; without it, `not engaged` |
+| `quiet_prints_nothing_and_still_writes` | `--quiet` is nothing on stdout — and the wave file is written anyway |
+| `timing_is_one_line_on_stderr` | `--timing` is `timing,<frames>,<samples>,<seconds>` on stderr, four fields, while the report stays on stdout |
+| `app_state_answers_and_exits` | `--app-state` prints the 17 lines of `configure()`'s derived state and does not run the engine |
 
 That last one is the important shape: it does not check a number, it checks that
 the engine *is an engine* — that it fires, and that turning the spark off stops
 it. A regression that silently disabled combustion would fail it, and nothing else
 in the suite would notice.
+
+**The options three front ends share, and the ones that did nothing.** The
+command line, the player and the shell all parse the same `Options`, and each of
+them used to print its own copy of what a run did. Copies drift: an audit of
+every option the shell accepted found five that it accepted, listed in `--help`,
+and never acted on — `--wav` and `--csv` wrote no file (fixed first, with the
+dyno's summary line), `--quiet` and `--timing` were ignored, and `--app-state`
+either opened a window (Windows) or answered "the window is Windows x64 only"
+(Linux) to a question that never asked for one. The player had the same hole for
+`--timing` and `--app-state`. The fix is not five patches: `wrote_lines`, `timing_line` and `app_state` moved into the library, and
+the three binaries print them, which is the arrangement `cli/src/main.rs` asks for
+in its own header ("anything that both front ends would need belongs in `lib.rs`").
+
+What was missing was a test that runs the shell *as a program*:
+`crates/engine-sim-shell/tests/shell_options_tests.rs`, five tests — a report, a
+quiet run, a timing line, the files it names, and `--app-state` — so an option
+that stops being honoured now fails a test instead of being found by hand a
+release later. `run_play_parity.sh` covers the player the same way by comparing
+its bytes with the command line's.
 
 `--dyno <rpm>` is the other thing the CLI adds that a trace cannot express: a
 held speed with a real torque reading. The sign is the API's — the dynamometer

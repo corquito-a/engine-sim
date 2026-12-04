@@ -15,6 +15,7 @@
 //! Nothing here decides *when* to run: [`simulate`] renders as fast as it is
 //! called. Pacing is the sink's business (`engine-sim-play`'s `PacedSink`).
 
+use engine_sim_app::settings::Configuration;
 use engine_sim_core::simulator::Simulator;
 use engine_sim_core::units;
 
@@ -47,7 +48,8 @@ usage: engine-sim-cli <script.mr> [options]
   --no-starter       do not spin the starter at all
   --no-ignition      leave the ignition disabled (the engine will not fire)
   --search <dir>     add an import search path          (default: ../../es/, ../es/, es/)
-  --quiet            the summary only
+  --quiet            print nothing on stdout: the files are still written and
+                      `--timing` still reports
   --timing           print the frame loop's own wall time to stderr, as
                      `timing,<frames>,<samples>,<seconds>` (measure_performance.sh)
   --no-async-audio   render each audio block inline instead of on a worker
@@ -656,6 +658,54 @@ final {:.1} Nm ({:.1} kW)\n",
 }
 
 /// One CSV row per frame, the header naming the columns.
+/// `--app-state`: what `EngineSimApplication::configure()` derives from the
+/// script's settings, as lines. Every front end prints the same text from here,
+/// which is what makes "the shell's state has one definition" checkable rather
+/// than a claim; the `APPSTATE` gate compares it with the reference.
+pub fn app_state(options: &Options) -> Result<String, String> {
+    let program = load(options, &search_paths(options))?;
+    let configuration = Configuration::from_settings(&program.settings);
+    let mut text = String::new();
+    for line in configuration.app_state_lines() {
+        text.push_str(&line);
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+/// The lines a run's files earn: one per file that was written. Both front ends
+/// print them, so they are written once -- the shell and the player each used to
+/// carry a copy, and a copy is a thing that stops matching.
+pub fn wrote_lines(options: &Options, run: &Run, samples: usize) -> String {
+    let mut text = String::new();
+
+    if let Some(path) = &options.wav {
+        text.push_str(&format!("  wrote   {} ({} samples)\n", path, samples));
+    }
+
+    if let Some(path) = &options.csv {
+        text.push_str(&format!("  wrote   {} ({} rows)\n", path, run.rows.len()));
+    }
+
+    text
+}
+
+/// `--timing`'s line, or `None` when the flag was not given. It goes to stderr so
+/// that the report can go to stdout and `measure_performance.sh` can read the
+/// number without the prose around it.
+pub fn timing_line(options: &Options, run: &Run) -> Option<String> {
+    if !options.timing {
+        return None;
+    }
+
+    Some(format!(
+        "timing,{},{},{:.6}",
+        run.rows.len(),
+        run.written_samples,
+        run.wall_seconds
+    ))
+}
+
 pub fn write_csv(path: &str, run: &Run) -> Result<(), String> {
     let mut csv = String::from(
         "frame,time_s,rpm,vehicle_kmh,crank_rad_s,throttle,dyno_torque_nm,dyno_power_w,exhaust_pa,chamber0_pa,audio_samples\n",

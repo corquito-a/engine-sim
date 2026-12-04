@@ -34,9 +34,9 @@ Motivation and estimates: [`docs/rust-port-assessment.md`](../docs/rust-port-ass
 | `script` validation (reported errors) | `piranha/src/ir_*.cpp` | ✅ done | 15 negative fixtures reproduce the reference's exact code multiset |
 | `script` references / expansion / type checks / node graph | `piranha/src/ir_*.cpp`, `node_graph.cpp` | ✅ done | `GRAPH`, `VALUES`, `EXECUTE`, `OPTIMIZE` gates |
 | `scripting/` bindings (`EngineContext` → `Engine`, vehicle, transmission) | `scripting/` | ✅ done | `RUN`, `DRIVEN`, `DRIVE` gates, 16 265 + 3 × ~800 000 checkpoints |
-| `engine-sim-cli` (a script run without the application) | `EngineSimApplication`'s frame loop | ✅ done | the same drive as `DRIVEN`, 7 tests |
+| `engine-sim-cli` (a script run without the application) | `EngineSimApplication`'s frame loop | ✅ done | the same drive as `DRIVEN`, 12 tests |
 | breadth and performance (every engine driven; real time) | `EngineSimApplication` | ◐ done for the headless half | `RUNNING` (20 engines, half a second of engine time each), `measure_performance.sh` (1.30x real time) |
-| app shell (window/render/UI/audio out) | `delta-studio` | ◐ done as `engine-sim-shell`: Windows x64 window, dashboard, `winmm` audio; compiles and links on the Windows CI runner, seen by no one yet | `engine-sim-shell --selftest`, 15 tests |
+| app shell (window/render/UI/audio out) | `delta-studio` | ◐ done as `engine-sim-shell`: Windows x64 window, dashboard, `winmm` audio; compiles and links on the Windows CI runner, seen by no one yet | `engine-sim-shell --selftest`, 41 tests |
 
 **Verification result: the whole simulation core and the audio path are
 bit-exact.** Running the same single-cylinder engine (the `01_honda_trx520.mr`
@@ -123,7 +123,7 @@ two `es_script` classes whose value is a `GasSystem` calculation.
 ```bash
 cd rust
 cargo build --all-targets     # no warnings
-cargo test                    # 183 tests (core unit + gas + end-to-end + script + CLI + parity gates)
+cargo test                    # 344 tests (core unit + gas + end-to-end + script + CLI + shell + parity gates)
 cargo test --release
 ./tools/parity/run_core_parity.sh 200000   # 8 964 002 bit-identical checkpoints
 ```

@@ -245,6 +245,16 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         return Ok(());
     }
 
+    // `--app-state` is a question, not a run: the same lines the command line
+    // prints, before the question of whether this binary has a window. Without
+    // this the shell either opened one on Windows or answered "the window is
+    // Windows x64 only" on Linux, to a command that never asked for a window.
+    if rest.iter().any(|argument| argument == "--app-state") {
+        let options = Options::parse(rest)?;
+        print(&engine_sim_cli::app_state(&options)?);
+        return Ok(());
+    }
+
     if !shell.headless {
         return windows_app(&rest, shell.width, shell.height);
     }
@@ -270,8 +280,10 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     };
 
     if let Some(schedule) = &shell.hold {
-        for slot in schedule {
-            print(&format!("holding {}\n", slot.describe()));
+        if !options.quiet {
+            for slot in schedule {
+                print(&format!("holding {}\n", slot.describe()));
+            }
         }
     }
 
@@ -286,29 +298,32 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     } else {
         DynoState::Sweeping(dyno_rpm)
     };
-    print(&engine_sim_cli::summary_of(&simulator, &options, &run, dyno));
-
     // `--wav` and `--csv` are the command line's options and this binary accepts
     // them -- its help lists them -- so it has to honour them. Until this was
     // here they were parsed and dropped, which made `--csv telemetry.csv` a run
     // that reported nothing about the file it did not write.
     if let Some(path) = &options.wav {
         engine_sim_cli::wav::write(path, &sink.samples, 44100)?;
-        print(&format!(
-            "  wrote   {} ({} samples)\n",
-            path,
-            sink.samples.len()
-        ));
     }
     if let Some(path) = &options.csv {
         engine_sim_cli::write_csv(path, &run)?;
-        print(&format!("  wrote   {} ({} rows)\n", path, run.rows.len()));
     }
 
-    print(&format!(
-        "rendered {} frame(s) of {}x{}\n",
-        renderer.written, shell.width, shell.height
-    ));
+    // The same two lines the command line prints, from the same code, because the
+    // shell used to print neither `--timing` nor the report's file lines at all.
+    if let Some(line) = engine_sim_cli::timing_line(&options, &run) {
+        eprintln!("{}", line);
+    }
+
+    if !options.quiet {
+        let mut text = engine_sim_cli::summary_of(&simulator, &options, &run, dyno);
+        text.push_str(&engine_sim_cli::wrote_lines(&options, &run, sink.samples.len()));
+        text.push_str(&format!(
+            "rendered {} frame(s) of {}x{}\n",
+            renderer.written, shell.width, shell.height
+        ));
+        print(&text);
+    }
 
     Ok(())
 }

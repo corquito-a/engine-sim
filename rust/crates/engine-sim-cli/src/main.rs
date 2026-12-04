@@ -17,8 +17,6 @@ use engine_sim_cli::{
     load, print, search_paths, simulate, summary, Collector, NoController, Options,
 };
 
-use engine_sim_app::settings::Configuration;
-
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
         Ok(()) => ExitCode::SUCCESS,
@@ -29,26 +27,12 @@ fn main() -> ExitCode {
     }
 }
 
-/// `EngineSimApplication::configure()` with the window removed, through the
-/// crate the application will use rather than a copy of its arithmetic. The
-/// reference's `--app-state` is what this is compared against.
-fn app_state(options: &Options) -> Result<(), String> {
-    let program = load(options, &search_paths(options))?;
-
-    let configuration = Configuration::from_settings(&program.settings);
-
-    for line in configuration.app_state_lines() {
-        println!("{}", line);
-    }
-
-    Ok(())
-}
-
 fn run(arguments: Vec<String>) -> Result<(), String> {
     let options = Options::parse(arguments)?;
 
     if options.app_state {
-        return app_state(&options);
+        print(&engine_sim_cli::app_state(&options)?);
+        return Ok(());
     }
 
     let mut program = load(&options, &search_paths(&options))?;
@@ -66,26 +50,13 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         engine_sim_cli::write_csv(path, &run)?;
     }
 
-    if options.timing {
-        eprintln!(
-            "timing,{},{},{:.6}",
-            run.rows.len(),
-            run.written_samples,
-            run.wall_seconds
-        );
+    if let Some(line) = engine_sim_cli::timing_line(&options, &run) {
+        eprintln!("{}", line);
     }
 
     if !options.quiet {
         let mut text = summary(&simulator, &options, &run);
-
-        if let Some(path) = &options.wav {
-            text.push_str(&format!("  wrote   {} ({} samples)\n", path, samples));
-        }
-
-        if let Some(path) = &options.csv {
-            text.push_str(&format!("  wrote   {} ({} rows)\n", path, run.rows.len()));
-        }
-
+        text.push_str(&engine_sim_cli::wrote_lines(&options, &run, samples));
         print(&text);
     }
 
