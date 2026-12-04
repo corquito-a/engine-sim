@@ -20,7 +20,7 @@ sections further down are the specification each step has to meet.
 |---|---|---|---|
 | 1 | portable maths: one library, both sides | done | `e591928`; all script-parity gates green, displacement line resolved (below) |
 | 1b | get step 1's 10 % back | done | `8b8e88b`: `pow` ported from ARM optimized-routines, 2.8x and bit-identical to the C; gate and unit tests in place |
-| 2 | the measuring stick: audio parity + performance record | done | `8dfa0b4`: 39 renders, 39 baseline hashes, the perf TSV pair; one gap found (§2.3), still the only one; `8a7374f` turns the script gates' frame counts into durations (§2.6) |
+| 2 | the measuring stick: audio parity + performance record | done | `8dfa0b4`: 39 renders, 39 baseline hashes, the perf TSV pair; one gap found (§2.3), the only one, since closed by the governor port; `8a7374f` turns the script gates' frame counts into durations (§2.6) |
 | 3 | bounds checks and the linearised shift register | done | `fbc3ef2`: `f_pair_two` −17 % per tap at 5 636 taps, 39/39 renders unchanged; frame-level change inside the noise (§3.3) |
 | 4 | SIMD across output samples | done | `9791fea` (merged as `0a216c0`): eight AVX2 lanes, one sample each — `f_multi8` 0.09 ns/tap against `f`'s 0.71 (7.9×), `port_over_orig` −17.4 % over 21 assets, 39/39 renders unchanged (§4.3); the offset-convention bug it first shipped with, and its fix, are §4.4 |
 | 5 | threads across channels | done | `0384c54`: three phases per block (input, convolution, tail) — only the convolution is threaded, 4–6 % on the stereo assets and nothing on mono, which is what step 4's 8-wide kernel left in it (§5); `every_thread_count_renders_the_same_audio`, 260 tests, 39/39 renders unchanged; `9876088` also overlaps block *k* with frame *k + 1* on a worker (§5.5): byte-identical audio, 39/39 renders, −12.4/−6.3/−4.8 % |
@@ -444,14 +444,26 @@ The baseline is only rewritten by `--record`, and `--record` refuses to run
 without `--reason "…"`; the reason and the commit are written into the file's
 header. A refresh therefore arrives as a diff with a sentence attached to it.
 
-Three of the thirteen never fire inside the pull's two seconds — the Merlin and
-the radial-9 are heavier than the starter, the Kohler turns over without
-catching — so on those three `pull` and `decay` record the *same* stream, and it
-is the ladder, where the dynamometer pins the speed and the ignition brings the
-cylinder in, that exercises them. The baseline shows it: identical sha256 for the
-two modes on those three, different on the other ten.
+Two of the thirteen never fire inside the pull's two seconds — the Merlin and
+the radial-9 are heavier than the starter — so on those two `pull` and `decay`
+record the *same* stream, and it is the ladder, where the dynamometer pins the
+speed and the ignition brings the cylinder in, that exercises them. The baseline
+shows it: identical sha256 for the two modes on those two, different on the other
+eleven. The Kohler was a third until the governor port closed §2.3; it catches
+now, and its `pull` and `decay` hashes are different like the other ten's.
 
 ### 2.3 The gap the gate found
+
+**State:** closed. The port had no `__engine_sim__governor` class at all — no
+graph spec, no evaluate arm, no throttle object built — so its Kohler ran with
+the intake plate frozen where `Intake::initialize` left it while the reference
+ran a real `Governor`. The port now builds the same object the reference does;
+`KNOWN_PARITY_GAPS` in `run_audio_parity.sh` is empty, the baseline was
+re-recorded with that reason in its header, and all three drives match row for
+row. What follows is what the gap looked like while it was open, and the
+diagnosis it suggested — which was wrong in a useful way: the harness channel
+was reaching exactly the object it always reached, there was just no governor
+on the other end of it.
 
 The reference and the port disagree on one of the thirteen engines,
 `atg-video-1/02_kohler_ch750`, in all three drives — and the shape of it says
@@ -482,7 +494,9 @@ engine at the application's pacing. It is older than this gate and is **not**
 fixed here: the gate lists the engine in `KNOWN_PARITY_GAPS`, still renders it,
 still hashes it and still fails if its samples move, and fails the other way
 too — if the engine starts matching the reference, the gate fails and says to
-take the entry out. A follow-up step settles which side is right.
+take the entry out. That is how this section ended: the governor port made the
+two sides match, the gate failed in the second direction, and the entry came
+out.
 
 ### 2.4 The gate was tested against a build that is wrong
 
