@@ -96,6 +96,65 @@ fn a_gear_the_transmission_does_not_have_is_refused() {
     assert!(stderr(&output).contains("--gear is 0 to 6"));
 }
 
+/// `--quiet` means "nothing on stdout", not "nothing happens": the files are
+/// still written and the timing line still reaches stderr, which is what
+/// `measure_performance.sh` reads while it renders to `/dev/null`.
+#[test]
+fn quiet_prints_nothing_and_still_writes() {
+    let wave = scratch("quiet.wav");
+    let output = run(&[
+        "assets/main.mr",
+        "--seconds",
+        "0.1",
+        "--wav",
+        wave.to_str().unwrap(),
+        "--quiet",
+    ]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "", "quiet printed a report");
+    let bytes = std::fs::read(&wave).expect("the wave file was written anyway");
+    assert_eq!(&bytes[0..4], b"RIFF");
+}
+
+/// `--timing` is one comma-separated line on *stderr* -- four fields, the third
+/// the number of samples -- so a reader can take it without the prose around it.
+#[test]
+fn timing_is_one_line_on_stderr() {
+    let output = run(&["assets/main.mr", "--seconds", "0.1", "--timing"]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let line = stderr(&output)
+        .lines()
+        .find(|line| line.starts_with("timing,"))
+        .expect("a timing line on stderr")
+        .to_string();
+    let fields: Vec<&str> = line.split(',').collect();
+    assert_eq!(fields.len(), 4, "{line}");
+    let samples: usize = fields[2].parse().expect("the sample count is a number");
+    assert!(samples > 0, "{line}");
+    assert!(fields[3].parse::<f64>().is_ok(), "{line}");
+
+    // And the report is still on stdout, because the line went to stderr.
+    assert!(stdout(&output).contains("engine    "), "{}", stdout(&output));
+}
+
+/// `--app-state` is a question about the script, not a run: it prints the
+/// configured units and colours and exits, without an engine or a wave file.
+#[test]
+fn app_state_answers_and_exits() {
+    let output = run(&["assets/main.mr", "--app-state"]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let text = stdout(&output);
+    assert_eq!(text.lines().count(), 17, "{}", text);
+    assert!(text.contains("power_units\thp"), "{}", text);
+    assert!(text.contains("color_background\t"), "{}", text);
+    assert!(!text.contains("engine    "), "it ran the engine: {}", text);
+}
+
 /// The dyno line says what the dynamometer was doing, in words rather than a
 /// number that would read as zero when nobody engaged it. The command line can
 /// only hold a speed, so that is what this pins; the shell can also sweep it and
