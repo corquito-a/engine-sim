@@ -325,10 +325,12 @@ pub enum ValvetrainData {
     },
 }
 
-/// `direct_throttle_linkage`'s one input.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ThrottleData {
-    pub gamma: f64,
+/// The throttle object a script wired: `direct_throttle_linkage` carries its
+/// one input, `governor` the seven `Governor::Parameters` takes.
+#[derive(Clone, Copy, Debug)]
+pub enum ThrottleData {
+    Linkage { gamma: f64 },
+    Governor(engine_sim_core::drivetrain::GovernorParameters),
 }
 
 /// `IgnitionModuleNode`'s own state: its parameters plus the posts

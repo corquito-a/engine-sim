@@ -131,9 +131,10 @@ cd "$REPO_ROOT"
 # the reference is reported rather than required, because the difference is
 # older than this gate and is being tracked separately (docs/plan-item4.md 2.3).
 # An entry that starts matching fails the gate, so the list cannot rot.
-KNOWN_PARITY_GAPS=(
-    atg-video-1_02_kohler_ch750
-)
+# Empty as of the governor port: the Kohler was the one entry, the gap was the
+# port missing `__engine_sim__governor` rather than anything the reference did,
+# and the port now matches it in all three drives (docs/plan-item4.md 2.3).
+KNOWN_PARITY_GAPS=()
 
 is_known_gap() {
     local engine="$1" gap

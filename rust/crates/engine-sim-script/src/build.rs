@@ -32,7 +32,7 @@
 
 use std::sync::Arc;
 
-use engine_sim_core::drivetrain::{Transmission, Vehicle};
+use engine_sim_core::drivetrain::{Governor, Transmission, Vehicle};
 use engine_sim_core::engine::Engine;
 use engine_sim_core::function::Function;
 use engine_sim_core::ignition::IgnitionModule;
@@ -149,12 +149,20 @@ pub fn build(program: &mut Program) -> Result<Option<BuiltEngine>, String> {
 
     // The throttle the script wired. An engine with none is one the original
     // cannot run either (`Engine::initialize` stores the pointer and every
-    // throttle read dereferences it).
+    // throttle read dereferences it). A governor becomes the real `Governor`,
+    // which is the class `governor()` names; anything else is the linkage, and
+    // a throttle the port connected but never evaluated keeps the gamma 0 it
+    // has always had here.
     built.throttle = match engine.throttle {
-        Some(node) => {
-            let gamma = program.context.throttle(node).map(|t| t.gamma).unwrap_or(0.0);
-            Box::new(DirectThrottleLinkage::new(gamma))
-        }
+        Some(node) => match program.context.throttle(node) {
+            Some(crate::objects::ThrottleData::Governor(params)) => {
+                Box::new(Governor::new(*params))
+            }
+            Some(crate::objects::ThrottleData::Linkage { gamma }) => {
+                Box::new(DirectThrottleLinkage::new(*gamma))
+            }
+            None => Box::new(DirectThrottleLinkage::new(0.0)),
+        },
         None => Box::new(DirectThrottle::default()),
     };
 

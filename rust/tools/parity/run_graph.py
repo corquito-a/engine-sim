@@ -75,10 +75,16 @@ REFERENCE = WORK / "script_reference"
 
 # The scripts the port must build as well as the fixtures do: everything under
 # `assets/`, which is the engine's own library and all of its engine
-# definitions. They need the engine's rules, so neither side runs in the
-# test-rules mode the fixtures use.
+# definitions, plus the wrappers under `tools/parity/engines/` -- the scripts
+# that *call* those definitions. An asset by itself instantiates no engine
+# beyond `main.mr`'s, so a class only named inside another definition's body
+# (the Kohler's `governor`) reaches neither graph without a wrapper. They need
+# the engine's rules, so neither side runs in the test-rules mode the fixtures
+# use.
 SCRIPTS = [(path.relative_to(REPO).as_posix(), "engine-sim")
            for path in sorted((REPO / "assets").rglob("*.mr"))]
+SCRIPTS += [(path.relative_to(REPO).as_posix(), "engine-sim")
+            for path in sorted((REPO / "rust/tools/parity/engines").rglob("*.mr"))]
 
 
 def run(command, **kwargs):
