@@ -561,7 +561,13 @@ letters. `stty -icanon -echo` gives bytes, and bytes have no key-up, so the
 application's *held* keys are latched here and `--throttle`, `--starter`,
 `--gear` and `--shift` remain the exact, scriptable way to set the same things.
 The terminal's settings are saved with `stty -g` and restored on the way out,
-including on an error.
+including on an error and on Ctrl-C: `stty -isig` is off, so the interrupt arrives
+as byte 0x03 and the reader thread puts the settings back before exiting 130. The
+price of that choice is that Ctrl-Z and Ctrl-\ no longer suspend or quit from
+that terminal. `tools/parity/run_keys_pty.sh` checks both halves under a pty —
+`r` partway through a paced run has to end well above the idle run's rpm, and the
+settings have to read back on after Ctrl-C — so `--keys` is the one interactive
+path in the tree that a gate actually presses.
 
 What is absent, exactly: no Windows or macOS sink (the `extern "C"` adapter is
 ALSA's; a WASAPI or CoreAudio one is the same shape and has not been written), no

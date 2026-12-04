@@ -1,0 +1,101 @@
+#!/bin/bash
+# The keyboard gate: `--keys` under a terminal, without a person at one.
+#
+# `--keys` was the one flag in the port that nothing had ever exercised: it needs
+# a terminal, and CI has none. `script(1)` makes one -- it allocates a pty and
+# forwards its own stdin to it -- so the two things the keyboard owes can both be
+# checked here:
+#
+#   1. a key reaches the engine. The same paced run twice, once with `r` (wide
+#      open) pressed partway through and once with nothing pressed, must not end
+#      at the same rpm. The margin asked for is wide (the open run ends more than
+#      twice as fast as the idle one) because this is a check that the path is
+#      connected, not a measurement of it;
+#
+#   2. Ctrl-C leaves the terminal as it found it. `stty -isig` is off, so the
+#      interrupt arrives as byte 0x03 and the reader thread restores the settings
+#      itself, which is checked by reading them back afterwards. Without that, a
+#      terminal is left with echo off and `-icanon`, which is what the first
+#      version of this did.
+#
+# `script` is util-linux's; if it is not on this machine the gate says so and
+# exits 0, because a missing pty tool is not a port that has stopped working.
+#
+#   ./run_keys_pty.sh
+set -uo pipefail
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
+cd "$root/rust"
+
+if ! command -v script > /dev/null 2>&1; then
+    echo "skipped: no script(1) on this machine, so no pty for --keys"
+    exit 0
+fi
+
+cargo build --offline --release -q -p engine-sim-play || exit 1
+
+player="$root/rust/target/release/engine-sim-play"
+script_mr="$root/assets/main.mr"
+search=(--search "$root/es" --search "$root/assets")
+
+failures=0
+
+# The rpm line the summary prints, from a run inside a pty.
+final_rpm() {
+    script -qec "$player --pacing --keys --seconds 3 $script_mr ${search[*]}" \
+        /dev/null 2>&1 | tr -d '\r' | sed -n 's/^rpm .*(final \([0-9]*\)).*/\1/p' | tail -1
+}
+
+# The player reads the pty and this feeds it. The sleeps are wall time: `--pacing`
+# holds the run to real time, so `--seconds 3` is three seconds of it.
+echo "== keyboard, no key pressed"
+idle=$( ( sleep 3.4 ) | script -qec \
+    "$player --pacing --keys --seconds 3 $script_mr ${search[*]}" /dev/null 2>&1 |
+    tr -d '\r' | sed -n 's/^rpm .*(final \([0-9]*\)).*/\1/p' | tail -1)
+
+echo "== keyboard, 'r' pressed at 1.5 s"
+open=$( ( sleep 1.5; printf 'r'; sleep 2.5 ) | script -qec \
+    "$player --pacing --keys --seconds 3 $script_mr ${search[*]}" /dev/null 2>&1 |
+    tr -d '\r' | sed -n 's/^rpm .*(final \([0-9]*\)).*/\1/p' | tail -1)
+
+if [ -z "$idle" ] || [ -z "$open" ]; then
+    echo "FAIL: a run printed no rpm line (idle='$idle' open='$open')"
+    failures=$((failures + 1))
+elif [ "$open" -le $((idle * 2)) ]; then
+    echo "FAIL: 'r' did not open the throttle (idle ${idle} rpm, open ${open} rpm)"
+    failures=$((failures + 1))
+else
+    echo "   idle ${idle} rpm, with 'r' ${open} rpm"
+fi
+
+echo "== Ctrl-C leaves the terminal as it found it"
+probe=$(mktemp)
+trap 'rm -f "$probe"' EXIT
+
+cat > "$probe" <<PROBE
+trap : INT
+$player --pacing --keys --seconds 3 $script_mr ${search[*]} > /dev/null 2>&1
+echo "exit=\$?"
+stty -a | tr ' ' '\n' | grep -E '^(icanon|-icanon|echo|-echo|isig|-isig)\$' | sort | tr '\n' ' '
+echo
+PROBE
+chmod +x "$probe"
+
+state=$( ( sleep 1.2; printf '\003'; sleep 2 ) | script -qec "$probe" /dev/null 2>&1 | tr -d '\r')
+
+if ! printf '%s' "$state" | grep -q 'exit=130'; then
+    echo "FAIL: Ctrl-C did not exit 130 ($state)"
+    failures=$((failures + 1))
+elif ! printf '%s' "$state" | grep -q 'echo icanon isig'; then
+    echo "FAIL: the terminal was not restored ($state)"
+    failures=$((failures + 1))
+else
+    echo "   restored: $(printf '%s' "$state" | grep -o 'echo icanon isig')"
+fi
+
+if [ "$failures" -ne 0 ]; then
+    echo "FAIL: the keyboard does not behave"
+    exit 1
+fi
+
+echo "PASS: keys reach the engine through a terminal, and Ctrl-C gives it back"

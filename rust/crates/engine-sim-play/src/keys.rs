@@ -18,6 +18,7 @@
 //! | `w` | `held(Throttle(0.1))` | throttle to 0.1 |
 //! | `e` | `held(Throttle(0.2))` | throttle to 0.2 |
 //! | `r` | `held(Throttle(1.0))` | throttle wide open |
+//! | Ctrl-C | — | restores the terminal and exits 130 |
 //!
 //! The two `held` rows become *latched* states: a press sets them and the next
 //! press clears them, because there is no key-up to clear them for us. That is a
@@ -25,8 +26,18 @@
 //! the application's input; `--throttle`, `--starter`, `--gear` and `--shift`
 //! remain the exact, scriptable way to set the same things.
 //!
-//! Nothing here runs in CI: `--keys` needs a terminal. It is compiled on both
-//! operating systems, which is what the tests job can prove.
+//! Ctrl-C is a *byte* here, not a signal (`stty -isig` is off), because a signal
+//! would kill the process before `RawMode::drop` could put the terminal back: the
+//! shell would then be left with echo off, which is the state this module exists
+//! to avoid. The reader thread restores the saved settings and exits instead. The
+//! price is that Ctrl-Z and Ctrl-\ no longer suspend or quit the process; a
+//! second terminal can still reach it.
+//!
+//! `--keys` needs a terminal, so CI gives it one: `tools/parity/run_keys_pty.sh`
+//! runs the player under `script(1)`, presses `r` partway through a paced run and
+//! requires the engine to end above twice the idle run's rpm, then sends Ctrl-C
+//! and reads the settings back. That gate is what the behaviour below is checked
+//! by; before it existed, this module was compiled and never run.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -75,9 +86,16 @@ impl RawMode {
             return Err("`stty -g` reported nothing; is stdin a terminal?".to_string());
         }
 
-        stty(&["-icanon", "-echo", "min", "1", "time", "0"])?;
+        // Constructed before the settings are applied, so a persistent setting
+        // that `stty` refuses (`-isig` on an unusual terminal, say) is still
+        // rolled back by the drop instead of leaving half of them behind.
+        let raw = RawMode { saved };
 
-        Ok(RawMode { saved })
+        // `-isig`: Ctrl-C arrives as byte 0x03 rather than as SIGINT, so the
+        // terminal can be restored before the process goes away.
+        stty(&["-icanon", "-echo", "-isig", "min", "1", "time", "0"])?;
+
+        Ok(raw)
     }
 }
 
@@ -137,6 +155,10 @@ impl Keyboard {
 
         let queue = Arc::clone(&presses);
 
+        // The thread owns its own copy of the saved settings: it has to put them
+        // back itself, because the exit it takes does not unwind.
+        let restore = raw.saved.clone();
+
         std::thread::spawn(move || {
             use std::io::Read;
 
@@ -146,6 +168,14 @@ impl Keyboard {
             // A read error means the terminal went away; there is nothing left to
             // do, and the run keeps going without new keys.
             while let Ok(1) = stdin.read(&mut byte) {
+                // Ctrl-C, as a byte rather than a signal (see the module note).
+                // Exiting here skips the wave file, exactly as SIGINT did before.
+                if byte[0] == 0x03 {
+                    let _ = stty(&[restore.as_str()]);
+                    eprintln!("\nengine-sim-play: interrupted, terminal restored");
+                    std::process::exit(130);
+                }
+
                 if byte[0].is_ascii() {
                     let character = byte[0] as char;
 
