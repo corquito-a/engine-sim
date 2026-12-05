@@ -10,6 +10,9 @@
 #   -ffp-contract=off is not optional: the Rust port emits no fused multiply-add,
 #   and if the C contracted an expression into one the two would disagree on
 #   arguments where the fusing matters, which would look like a porting bug.
+#   -DHAVE_FAST_FMA=0 -DHAVE_FAST_ROUND=0 pins the same non-FMA / non-intrinsic
+#   branches the Rust port implements, even if the host <math.h> defines
+#   FP_FAST_FMA or the build runs on aarch64.
 #
 # Usage: rust/tools/parity/run_pow_parity.sh [count]   (default 1 000 000)
 set -eu
@@ -23,7 +26,7 @@ trap 'rm -rf "$work"' EXIT
 cc=${CC:-gcc}
 
 echo "building the C original ($cc)"
-"$cc" -O2 -ffp-contract=off -fno-builtin -I "$arm" \
+"$cc" -O2 -ffp-contract=off -fno-builtin -DHAVE_FAST_FMA=0 -DHAVE_FAST_ROUND=0 -I "$arm" \
     "$arm/ref_pow.c" "$arm/pow.c" "$arm/pow_log_data.c" "$arm/exp_data.c" \
     "$arm/math_err.c" -lm -o "$work/ref_pow"
 
