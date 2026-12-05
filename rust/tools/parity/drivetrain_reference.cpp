@@ -24,6 +24,8 @@
 #include "vehicle_drag_constraint.h"
 #include "dynamometer.h"
 #include "starter_motor.h"
+#include "governor.h"
+#include "engine.h"
 
 #include "scs.h"
 
@@ -78,6 +80,15 @@ class HarnessTransmission : public Transmission {
         }
 
         atg_scs::ClutchConstraint *clutch() { return &m_clutchConstraint; }
+};
+
+class HarnessGovernorEngine : public Engine {
+    public:
+        double speed = 0.0;
+        double lastThrottle = 0.0;
+
+        virtual double getSpeed() const override { return speed; }
+        virtual void setThrottle(double throttle) override { lastThrottle = throttle; }
 };
 
 } // namespace
@@ -236,6 +247,37 @@ int main() {
         emit("drag", k, "limit0", output.limits[0][0]);
         emit("drag", k, "limit1", output.limits[0][1]);
         emit("drag", k, "v_bias", output.v_bias[0]);
+    }
+
+    // 10. `Governor::setSpeedControl` and `Governor::update`
+    for (int k = 0; k < 64; ++k) {
+        const double gamma = (k % 3 == 0) ? 0.25 : ((k % 3 == 1) ? 1.0 : 2.0);
+        Governor::Parameters params;
+        params.minSpeed = 128.0;
+        params.maxSpeed = 384.0;
+        params.minVelocity = -4.0;
+        params.maxVelocity = 4.0;
+        params.k_s = 1.0 / 1024.0;
+        params.k_d = 192.0;
+        params.gamma = gamma;
+
+        struct ExposedGovernor : public Governor {
+            double vel() const { return m_velocity; }
+            double cur() const { return m_currentThrottle; }
+        } governor;
+        governor.initialize(params);
+        const double s = (double)(k % 9) / 8.0;
+        governor.setSpeedControl(s);
+
+        HarnessGovernorEngine fakeEngine;
+        const double baseSpeed = (double)((k / 9) % 8) * 64.0 - 32.0;
+        for (int step = 0; step < 4; ++step) {
+            fakeEngine.speed = std::abs(baseSpeed + (double)step * 16.0);
+            governor.update(kDt, &fakeEngine);
+            emit("governor", k * 4 + step, "throttle", fakeEngine.lastThrottle);
+            emit("governor", k * 4 + step, "velocity", governor.vel());
+            emit("governor", k * 4 + step, "current_throttle", governor.cur());
+        }
     }
 
     return 0;

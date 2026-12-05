@@ -498,6 +498,13 @@ take the entry out. That is how this section ended: the governor port made the
 two sides match, the gate failed in the second direction, and the entry came
 out.
 
+**Additional topology coverage:** `run_audio_parity.sh` also adds 60-frame
+(1 s) `pull` checks via `TOPOLOGY_PULL_ENGINES` for five previously uncovered
+topologies (`2jz`, `odd_fire_v6`, `gm_ls`, `lfa_v10`, `ferrari_412_t2`),
+extending `rust/tools/parity/audio_baseline.txt` from 39 to 44 baseline rows
+(135 runs / 5 299 421 samples, all 39 existing rows unchanged), alongside
+Group 10 governor parity traces in `run_drivetrain_parity.sh`.
+
 ### 2.4 The gate was tested against a build that is wrong
 
 A gate nobody has seen fail is a guess. The synthesizer was perturbed by one

@@ -7,6 +7,7 @@
 use engine_sim_core::constants;
 use engine_sim_core::gas::{FlowParameters, GasSystem, Mix};
 use engine_sim_core::units;
+use engine_sim_maths::Maths;
 
 fn near(actual: f64, expected: f64, tolerance: f64, what: &str) {
     let delta = (actual - expected).abs();
@@ -481,4 +482,412 @@ fn invariants_hold_over_a_long_flow_run() {
     near(energy0, hi.total_energy() + lo.total_energy(), 1e-4, "energy conserved");
     assert!(hi.pressure().is_finite() && lo.pressure().is_finite());
     assert!(hi.pressure() >= 0.0 && lo.pressure() >= 0.0);
+}
+
+// GasSystemTests.FlowVariableVolume
+#[test]
+fn flow_variable_volume() {
+    let mut system1 = GasSystem::default();
+    system1.initialize_default(
+        units::pressure(100.0, units::ATM),
+        units::volume(1.0, units::M3),
+        units::celcius(25.0),
+    );
+
+    let p_env = units::pressure(2.0, units::ATM);
+    let t_env = units::celcius(25.0);
+    let max_flow = system1.pressure_equilibrium_max_flow_env(p_env, t_env);
+    assert!(max_flow > 0.0 && max_flow.is_finite());
+
+    let dv = units::volume(1_000_000.0, units::CC) / 100.0;
+    let mut pre_compress_p = 0.0;
+    let mut last_f1 = 0.0;
+    for i in 0..99 {
+        let last_f0 = system1.flow_env_default(
+            0.01,
+            1.0 / 60.0,
+            units::pressure(0.1, units::ATM),
+            units::celcius(25.0),
+        );
+        last_f1 = system1.flow_env_default(
+            0.01,
+            1.0 / 60.0,
+            units::pressure(0.2, units::ATM),
+            units::celcius(25.0),
+        );
+        assert!(last_f0.is_finite() && last_f1.is_finite());
+        assert!(last_f0 > 0.0, "step {i}: expected outflow toward 0.1 atm sink");
+        pre_compress_p = system1.pressure();
+        system1.change_volume(-dv);
+        system1.change_temperature(100.0);
+    }
+
+    // Matches C++ step 98 (`P == 20265 Pa` before the final compression + heating).
+    near(pre_compress_p, units::pressure(0.2, units::ATM), 1e-6, "equilibrium at 0.2 atm sink before step-98 compression");
+    assert!(last_f1 < 0.0, "inflow from 0.2 atm sink once 0.1 atm drains below 0.2 atm");
+    assert!(system1.pressure() > pre_compress_p && system1.pressure().is_finite());
+}
+
+// GasSystemTests.PowerStrokeTest
+#[test]
+fn power_stroke_test() {
+    let mut system1 = GasSystem::default();
+    system1.initialize_default(
+        units::pressure(100.0, units::ATM),
+        units::volume(1.0, units::M3),
+        units::celcius(2000.0),
+    );
+
+    let p_env = units::pressure(1.0, units::ATM);
+    let mut prev_p = system1.pressure();
+    for _ in 0..100 {
+        let flow_rate = system1.flow_env_default(1.0, 1.0 / 60.0, p_env, units::celcius(25.0));
+        // Once step 0 equilibrates at 1 atm, subsequent steps can reflect ~1e-13 mol FP jitter.
+        assert!(flow_rate.is_finite() && flow_rate > -1e-9);
+        let p = system1.pressure();
+        assert!(p <= prev_p + 1e-6);
+        assert!(p >= p_env - 1e-6);
+        prev_p = p;
+    }
+
+    near(system1.pressure(), p_env, 1e-3, "blowdown reaches ambient pressure");
+}
+
+// GasSystemTests.IntakeStrokeTest
+#[test]
+fn intake_stroke_test() {
+    let mut system1 = GasSystem::default();
+    system1.initialize_default(
+        units::pressure(1.0, units::ATM),
+        units::volume(1000.0, units::M3),
+        units::celcius(25.0),
+    );
+
+    let mut system2 = GasSystem::default();
+    system2.initialize_default(
+        units::pressure(1.0, units::ATM),
+        units::volume(1.0, units::M3),
+        units::celcius(25.0),
+    );
+
+    let dv = units::volume(4.0, units::M3);
+    let dt = 0.01;
+    system2.change_volume(dv * dt * 100.0);
+
+    let flow_params = FlowParameters {
+        cross_section_area_0: 1.0,
+        cross_section_area_1: 1.0,
+        direction_x: 1.0,
+        direction_y: 0.0,
+        dt,
+        k_flow: GasSystem::k_carb(100_000.0),
+    };
+
+    for _ in 0..100 {
+        GasSystem::flow(&mut system1, &mut system2, &flow_params);
+    }
+
+    let theoretical_n =
+        units::pressure(1.0, units::ATM) * system2.volume() / (constants::R * units::celcius(25.0));
+    near(system2.n(), theoretical_n, theoretical_n * 0.05, "intake fills cylinder near ideal-gas equilibrium");
+}
+
+// GasSystemTests.ChokedFlowTest
+#[test]
+fn choked_flow_test() {
+    let mut system1 = GasSystem::default();
+    system1.initialize_default(
+        units::pressure(2.5, units::ATM),
+        units::volume(1.0, units::M3),
+        units::celcius(2000.0),
+    );
+
+    let hcr = GasSystem::heat_capacity_ratio_of(5);
+    let flow_k = GasSystem::flow_constant(
+        units::flow(400.0, units::SCFM),
+        units::pressure(2.5, units::ATM),
+        units::pressure(1.5, units::ATM),
+        units::celcius(2000.0),
+        hcr,
+    );
+
+    let limit = GasSystem::choked_flow_limit(5);
+    let rate_cached = GasSystem::choked_flow_rate(5);
+
+    let choked_flow = GasSystem::flow_rate(
+        flow_k,
+        system1.pressure(),
+        units::pressure(1.0, units::ATM),
+        system1.temperature(),
+        units::celcius(25.0),
+        hcr,
+        limit,
+        rate_cached,
+    );
+    let noncritical_flow = GasSystem::flow_rate(
+        flow_k,
+        system1.pressure(),
+        units::pressure(2.0, units::ATM),
+        system1.temperature(),
+        units::celcius(25.0),
+        hcr,
+        limit,
+        rate_cached,
+    );
+
+    let choked_scfm = units::convert(choked_flow, units::SCFM);
+    let noncritical_scfm = units::convert(noncritical_flow, units::SCFM);
+    assert!(choked_scfm > noncritical_scfm);
+    assert!(noncritical_scfm > 0.0);
+
+    // Lower downstream pressure once choked stays capped at the choked plateau.
+    let deeper_choked = GasSystem::flow_rate(
+        flow_k,
+        system1.pressure(),
+        units::pressure(0.2, units::ATM),
+        system1.temperature(),
+        units::celcius(25.0),
+        hcr,
+        limit,
+        rate_cached,
+    );
+    near(deeper_choked, choked_flow, 1e-12, "choked flow plateaus below critical pressure ratio");
+}
+
+// GasSystemTests.CfmConversions
+#[test]
+fn cfm_conversions() {
+    let flow_28 = GasSystem::k_28in_h2o(300.0);
+    let hcr = GasSystem::heat_capacity_ratio_of(5);
+    let p0 = units::pressure(1.0, units::ATM);
+    let t0 = units::celcius(25.0);
+
+    let rate_28 = GasSystem::flow_rate(
+        flow_28,
+        p0,
+        p0 - units::pressure(28.0, units::IN_H2O),
+        t0,
+        t0,
+        hcr,
+        GasSystem::choked_flow_limit(5),
+        GasSystem::choked_flow_rate(5),
+    );
+    near(units::convert(rate_28, units::SCFM), 300.0, 2.0, "28 inH2O reference depression");
+
+    let rate_41 = GasSystem::flow_rate(
+        flow_28,
+        p0,
+        p0 - units::pressure(41.0, units::IN_H2O),
+        t0,
+        t0,
+        hcr,
+        GasSystem::choked_flow_limit(5),
+        GasSystem::choked_flow_rate(5),
+    );
+    assert!(units::convert(rate_41, units::SCFM) > 350.0);
+}
+
+// GasSystemTests.GasVelocityProducesScavengingEffect
+#[test]
+fn gas_velocity_produces_scavenging_effect() {
+    let cylinder_area =
+        constants::PI * units::distance(2.0, units::INCH) * units::distance(2.0, units::INCH);
+    let tube_area = constants::PI
+        * units::distance(1.75 / 2.0, units::INCH)
+        * units::distance(1.75 / 2.0, units::INCH);
+
+    let mut system1 = GasSystem::default();
+    system1.initialize_default(
+        units::pressure(1000.0, units::PSI),
+        units::volume(1000.0, units::CC),
+        units::celcius(1000.0),
+    );
+    system1.set_geometry(
+        units::distance(10.0, units::CM),
+        units::distance(1.0, units::CM),
+        1.0,
+        0.0,
+    );
+
+    let mut system2 = GasSystem::default();
+    system2.initialize_default(
+        units::pressure(15.0, units::PSI),
+        tube_area * units::distance(50.0, units::INCH),
+        units::celcius(25.0),
+    );
+    system2.set_geometry(
+        units::distance(50.0, units::INCH),
+        tube_area.sqrt(),
+        1.0,
+        0.0,
+    );
+
+    let mut atmosphere = GasSystem::default();
+    atmosphere.initialize_default(
+        units::pressure(15.0, units::PSI),
+        units::volume(10000.0, units::M3),
+        units::celcius(25.0),
+    );
+
+    let atmosphere_area = 1000.0;
+    let dt = 1.0 / (16.0 * 4000.0);
+    let mut peak_tube_velocity = 0.0_f64;
+    let mut min_cyl_pressure = system1.pressure();
+
+    for _ in 1..=10_000 {
+        if system1.volume() > units::volume(118.0, units::CC) {
+            system1.change_volume(-units::volume(200_000.0, units::CC) * dt);
+        } else {
+            system1.set_volume(units::volume(118.0, units::CC));
+        }
+
+        GasSystem::flow(
+            &mut system1,
+            &mut system2,
+            &FlowParameters {
+                k_flow: GasSystem::k_28in_h2o(230.0),
+                cross_section_area_0: cylinder_area,
+                cross_section_area_1: tube_area,
+                direction_x: 1.0,
+                direction_y: 0.0,
+                dt,
+            },
+        );
+
+        GasSystem::flow(
+            &mut system2,
+            &mut atmosphere,
+            &FlowParameters {
+                k_flow: GasSystem::k_carb(1000.0),
+                cross_section_area_0: tube_area,
+                cross_section_area_1: atmosphere_area,
+                direction_x: 1.0,
+                direction_y: 0.0,
+                dt,
+            },
+        );
+
+        system1.update_velocity_default(dt);
+        system2.update_velocity_default(dt);
+        system1.dissipate_excess_velocity();
+        system2.dissipate_excess_velocity();
+
+        peak_tube_velocity = peak_tube_velocity.max(system2.velocity_x().abs());
+        min_cyl_pressure = min_cyl_pressure.min(system1.pressure());
+    }
+
+    assert!(peak_tube_velocity > 1.0);
+    assert!(min_cyl_pressure.is_finite() && min_cyl_pressure < units::pressure(15.0, units::PSI));
+    assert!(system1.pressure().is_finite() && system2.pressure().is_finite());
+}
+
+// GasSystemTests.GasVelocityProducesRamEffect
+#[test]
+fn gas_velocity_produces_ram_effect() {
+    let cylinder_area =
+        constants::PI * units::distance(2.0, units::INCH) * units::distance(2.0, units::INCH);
+    let runner_area =
+        constants::PI * units::distance(0.5, units::INCH) * units::distance(0.5, units::INCH);
+
+    let mut cylinder = GasSystem::default();
+    cylinder.initialize_default(
+        units::pressure(1.0, units::ATM),
+        units::volume(118.0, units::CC),
+        units::celcius(25.0),
+    );
+    cylinder.set_geometry(
+        units::distance(10.0, units::CM),
+        units::distance(1.0, units::CM),
+        1.0,
+        0.0,
+    );
+
+    let mut runner = GasSystem::default();
+    runner.initialize_default(
+        units::pressure(1.0, units::ATM),
+        units::volume(320.0, units::CC),
+        units::celcius(25.0),
+    );
+    runner.set_geometry(
+        units::distance(5.0, units::INCH),
+        runner_area.sqrt(),
+        1.0,
+        0.0,
+    );
+
+    let mut atmosphere = GasSystem::default();
+    atmosphere.initialize_default(
+        units::pressure(1.0, units::ATM),
+        units::volume(10000.0, units::M3),
+        units::celcius(25.0),
+    );
+
+    let atmosphere_area = 1000.0;
+    let dt = 1.0 / (16.0 * 4000.0);
+    let speed = 3000.0;
+    let stroke = units::distance(4.0, units::INCH);
+
+    let mut max_n = 0.0;
+    let mut max_n_angle = 0.0;
+    let mut max_v = 0.0;
+    let mut max_v_angle = 0.0;
+
+    for i in 1..=10_000 {
+        let t = i as f64 * dt;
+        let piston_height = units::distance(0.25, units::INCH)
+            + stroke / 2.0
+            + (stroke / 2.0) * -Maths::cos(2.0 * constants::PI * (t * (speed / 60.0)));
+
+        cylinder.set_volume(piston_height * cylinder_area);
+        if i == 1 {
+            let p_diff = units::pressure(1.0, units::ATM) - cylinder.pressure();
+            cylinder.change_pressure(p_diff);
+        }
+
+        GasSystem::flow(
+            &mut runner,
+            &mut cylinder,
+            &FlowParameters {
+                k_flow: GasSystem::k_28in_h2o(230.0),
+                cross_section_area_0: runner_area,
+                cross_section_area_1: cylinder_area,
+                direction_x: 1.0,
+                direction_y: 0.0,
+                dt,
+            },
+        );
+
+        GasSystem::flow(
+            &mut atmosphere,
+            &mut runner,
+            &FlowParameters {
+                k_flow: GasSystem::k_carb(500.0),
+                cross_section_area_0: atmosphere_area,
+                cross_section_area_1: cylinder_area,
+                direction_x: 1.0,
+                direction_y: 0.0,
+                dt,
+            },
+        );
+
+        cylinder.update_velocity(dt, 1.0);
+        runner.update_velocity(dt, 0.1);
+        cylinder.dissipate_excess_velocity();
+        runner.dissipate_excess_velocity();
+
+        let angle = 360.0 * (t * (speed / 60.0));
+        if cylinder.n() > max_n {
+            max_n = cylinder.n();
+            max_n_angle = angle;
+        }
+        if cylinder.volume() > max_v {
+            max_v = cylinder.volume();
+            max_v_angle = angle;
+        }
+    }
+
+    // Pinned against C++ `src/gas_system.cpp` + `engine-sim-maths`.
+    near(max_n, 0.073825041729918189, 1e-15, "peak trapped moles");
+    assert_eq!(max_n_angle, 161.15625);
+    assert_eq!(max_v_angle, 180.0);
 }

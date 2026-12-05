@@ -1,0 +1,8 @@
+import "engine_sim.mr"
+import "../../../../assets/engines/kohler/kohler_ch750.mr" as eng
+
+public node start {
+    set_engine(eng::kohler_ch750())
+}
+
+start()

@@ -547,4 +547,110 @@ mod tests {
         assert!((s_max - (rod.length + 0.05)).abs() < 1e-12);
         assert!((s_max - s_min - 2.0 * 0.05).abs() < 1e-12);
     }
+
+    #[test]
+    fn place_rod_returns_none_when_geometry_is_unreachable() {
+        let crank = Arc::new(Crankshaft::new(CrankshaftParameters {
+            mass: 10.0,
+            flywheel_mass: 5.0,
+            moment_of_inertia: 0.1,
+            crank_throw: 0.25,
+            rod_journals: 1,
+            pos_x: 0.0,
+            pos_y: 0.0,
+            tdc: 0.0,
+            friction_torque: 1.0,
+        }));
+        let bank = Arc::new(CylinderBank::new(CylinderBankParameters {
+            angle: 0.0,
+            bore: 0.08,
+            deck_height: 0.3,
+            cylinder_count: 1,
+            position_x: 0.5,
+            position_y: 0.0,
+            display_depth: 0.4,
+            index: 0,
+        }));
+        let short_rod = Arc::new(ConnectingRod::new(ConnectingRodParameters {
+            center_of_mass: 0.0,
+            length: 0.1,
+            mass: 0.5,
+            moment_of_inertia: 0.001,
+            journal: 0,
+            crankshaft: Some(crank),
+            slave_throw: 0.0,
+            rod_journals: 1,
+            master: None,
+            piston_bank: Some(bank.clone()),
+            piston_cylinder_index: 0,
+        }));
+
+        assert!(place_rod(&short_rod, &bank, 0.0).is_none());
+    }
+
+    #[test]
+    fn set_governor_replaces_throttle_and_drives_update() {
+        use crate::drivetrain::GovernorParameters;
+        use crate::fuel::FuelParameters;
+        use crate::function::Function;
+        use crate::parts::{Intake, IntakeParameters};
+
+        let curve = Arc::new(Function::default());
+        let fuel = Arc::new(Fuel::new(FuelParameters {
+            molecular_mass: units::mass(114.23, units::G),
+            energy_density: 44.0e6,
+            density: 740.0,
+            turbulence_to_flame_speed_ratio: curve.clone(),
+            molecular_afr: 12.5,
+            burning_efficiency_randomness: 0.0,
+            max_burning_efficiency: 1.0,
+            max_dilution_effect: 1.0,
+            max_turbulence_effect: 1.0,
+            low_efficiency_attenuation: 0.0,
+        }));
+        let mut engine = Engine::new(
+            "governed".to_owned(),
+            fuel,
+            curve.clone(),
+            IgnitionModule::new(0, curve, 5000.0, 0.05),
+        );
+        let crank = Arc::new(Crankshaft::new(CrankshaftParameters {
+            mass: 5.0,
+            flywheel_mass: 5.0,
+            moment_of_inertia: 0.2,
+            crank_throw: 0.03,
+            rod_journals: 1,
+            pos_x: 0.0,
+            pos_y: 0.0,
+            tdc: 0.0,
+            friction_torque: 1.0,
+        }));
+        crank.body.set(0);
+        engine.crankshafts.push(crank);
+        engine.intakes.push(Intake::new(&IntakeParameters::default()));
+        engine.set_governor(Governor::new(GovernorParameters {
+            min_speed: 100.0,
+            max_speed: 300.0,
+            min_velocity: -5.0,
+            max_velocity: 5.0,
+            k_s: 0.001,
+            k_d: 1.0,
+            gamma: 2.0,
+        }));
+
+        let mut bodies = vec![RigidBody::default()];
+        bodies[0].v_theta = 150.0;
+        engine.set_speed_control(1.0); // target = 300 > 150 -> opens throttle (lowers throttle_value)
+        for _ in 0..30 {
+            engine.update(1.0 / 60.0, &bodies);
+        }
+        let fast_target_throttle = engine.get_throttle();
+        assert!(fast_target_throttle < 0.1);
+
+        engine.set_speed_control(0.0); // target = 100 < 150 -> closes throttle (raises throttle_value)
+        for _ in 0..60 {
+            engine.update(1.0 / 60.0, &bodies);
+        }
+        assert!(engine.get_throttle() > fast_target_throttle);
+    }
 }

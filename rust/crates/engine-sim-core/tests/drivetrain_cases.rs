@@ -20,8 +20,10 @@
 #![allow(dead_code)]
 
 use engine_sim_core::drivetrain::{
-    Dynamometer, StarterMotor, Transmission, Vehicle, VehicleDragConstraint,
+    Dynamometer, Governor, GovernorParameters, StarterMotor, Transmission, Vehicle,
+    VehicleDragConstraint,
 };
+use engine_sim_core::parts::{Throttle, ThrottleConditions};
 use engine_sim_core::scs::{Constraint, Output, RigidBody, SystemState};
 use std::sync::Arc;
 
@@ -226,6 +228,50 @@ pub fn lines() -> Vec<String> {
         emit(&mut out, "drag", k, "limit0", output.limits[0][0]);
         emit(&mut out, "drag", k, "limit1", output.limits[0][1]);
         emit(&mut out, "drag", k, "v_bias", output.v_bias[0]);
+    }
+
+    // 10. `Governor::setSpeedControl` and `Governor::update` -- the 0.5 * min_speed
+    //     stall reset, velocity clamp, throttle clamp, and gamma shaping.
+    for k in 0..64 {
+        let gamma = match k % 3 {
+            0 => 0.25,
+            1 => 1.0,
+            _ => 2.0,
+        };
+        let mut governor = Governor::new(GovernorParameters {
+            min_speed: 128.0,
+            max_speed: 384.0,
+            min_velocity: -4.0,
+            max_velocity: 4.0,
+            k_s: 1.0 / 1024.0,
+            k_d: 192.0,
+            gamma,
+        });
+        let s = (k % 9) as f64 / 8.0;
+        governor.set_speed_control(s);
+
+        let base_speed = ((k / 9) % 8) as f64 * 64.0 - 32.0;
+        for step in 0..4 {
+            let speed = (base_speed + step as f64 * 16.0).abs();
+            let throttle = governor
+                .update(DT, &ThrottleConditions { speed })
+                .unwrap_or(0.0);
+            emit(&mut out, "governor", k * 4 + step, "throttle", throttle);
+            emit(
+                &mut out,
+                "governor",
+                k * 4 + step,
+                "velocity",
+                governor.velocity,
+            );
+            emit(
+                &mut out,
+                "governor",
+                k * 4 + step,
+                "current_throttle",
+                governor.current_throttle,
+            );
+        }
     }
 
     out

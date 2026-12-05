@@ -1070,3 +1070,117 @@ impl Throttle for DirectThrottle {
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::function::Function;
+
+    fn lobe_function(peak: f64) -> Arc<Function> {
+        let mut f = Function::new(0, 0.25);
+        f.add_sample(0.0, 0.0);
+        f.add_sample(0.5, peak);
+        f.add_sample(1.0, 0.0);
+        Arc::new(f)
+    }
+
+    #[test]
+    fn camshaft_wraps_negative_and_multi_turn_angles() {
+        let cam = Camshaft::new(CamshaftParameters {
+            lobes: 2,
+            lobe_profile: lobe_function(0.01),
+            advance: 0.2,
+            base_radius: 0.015,
+        });
+
+        let a_base = cam.get_angle(0.4);
+        let a_wrapped = cam.get_angle(0.4 - 4.0 * constants::PI);
+        let a_plus = cam.get_angle(0.4 + 4.0 * constants::PI);
+        assert!((a_base - a_wrapped).abs() < 1e-12);
+        assert!((a_base - a_plus).abs() < 1e-12);
+
+        // Negative lobe angles wrap cleanly into [0, 2*pi).
+        let lift_pos = cam.sample_lobe(0.5);
+        let lift_neg = cam.sample_lobe(0.5 - 2.0 * constants::PI);
+        assert!((lift_pos - lift_neg).abs() < 1e-12);
+        // Lobe region [pi, 2*pi) wraps to negative x on triangle filter, which clamps to 0.
+        assert_eq!(cam.sample_lobe(constants::PI + 0.5), 0.0);
+    }
+
+    #[test]
+    fn vtec_valvetrain_switches_profiles_and_thresholds() {
+        let mut lo_in = Camshaft::new(CamshaftParameters {
+            lobes: 1,
+            lobe_profile: lobe_function(0.008),
+            advance: 0.0,
+            base_radius: 0.015,
+        });
+        lo_in.set_lobe_centerline(0, 0.0);
+        let mut hi_in = Camshaft::new(CamshaftParameters {
+            lobes: 1,
+            lobe_profile: lobe_function(0.012),
+            advance: 0.0,
+            base_radius: 0.015,
+        });
+        hi_in.set_lobe_centerline(0, 0.0);
+        let lo_ex = lo_in.clone();
+        let hi_ex = Camshaft::new(CamshaftParameters {
+            lobes: 1,
+            lobe_profile: lobe_function(0.011),
+            advance: 0.0,
+            base_radius: 0.015,
+        });
+
+        let lo_in_arc = Arc::new(lo_in);
+        let lo_ex_arc = Arc::new(lo_ex);
+        let hi_in_arc = Arc::new(hi_in);
+        let hi_ex_arc = Arc::new(hi_ex);
+
+        let vtec = Valvetrain::Vtec {
+            intake_camshaft: lo_in_arc.clone(),
+            exhaust_camshaft: lo_ex_arc.clone(),
+            vtec_intake_camshaft: hi_in_arc.clone(),
+            vtec_exhaust_camshaft: hi_ex_arc.clone(),
+            min_rpm: 500.0,
+            min_speed: 0.0,
+            min_throttle_position: 0.5,
+            manifold_vacuum: 50_000.0,
+        };
+
+        // Low manifold pressure -> inactive.
+        assert!(!vtec.is_vtec_enabled(&VtecConditions {
+            manifold_pressure: 40_000.0,
+            speed: 600.0,
+            throttle: 0.0,
+        }));
+        // Closed throttle ((1 - 0.9) = 0.1 < 0.5) -> inactive.
+        assert!(!vtec.is_vtec_enabled(&VtecConditions {
+            manifold_pressure: 90_000.0,
+            speed: 600.0,
+            throttle: 0.9,
+        }));
+        // Low speed -> inactive.
+        assert!(!vtec.is_vtec_enabled(&VtecConditions {
+            manifold_pressure: 90_000.0,
+            speed: 400.0,
+            throttle: 0.1,
+        }));
+        // All thresholds satisfied -> engaged!
+        assert!(vtec.is_vtec_enabled(&VtecConditions {
+            manifold_pressure: 90_000.0,
+            speed: 600.0,
+            throttle: 0.1,
+        }));
+
+        assert!((vtec.intake_valve_lift(0, 1.0, false) - 0.008).abs() < 1e-12);
+        assert!((vtec.intake_valve_lift(0, 1.0, true) - 0.012).abs() < 1e-12);
+        assert!((vtec.exhaust_valve_lift(0, 1.0, true) - 0.011).abs() < 1e-12);
+        assert!(std::ptr::eq(vtec.active_intake_camshaft(false), &*lo_in_arc));
+        assert!(std::ptr::eq(vtec.active_intake_camshaft(true), &*hi_in_arc));
+        assert!(std::ptr::eq(vtec.active_exhaust_camshaft(false), &*lo_ex_arc));
+        assert!(std::ptr::eq(vtec.active_exhaust_camshaft(true), &*hi_ex_arc));
+        assert!((vtec.active_intake_camshaft(false).sample_lobe(0.5) - 0.008).abs() < 1e-12);
+        assert!((vtec.active_intake_camshaft(true).sample_lobe(0.5) - 0.012).abs() < 1e-12);
+        assert!((vtec.active_exhaust_camshaft(true).sample_lobe(0.5) - 0.011).abs() < 1e-12);
+    }
+}

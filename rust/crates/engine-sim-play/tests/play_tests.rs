@@ -219,3 +219,45 @@ fn keys_without_a_terminal_says_so() {
 
     assert!(stderr(&output).contains("terminal"), "{}", stderr(&output));
 }
+
+#[test]
+fn help_prints_player_and_shared_options() {
+    let output = play(&["--help"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert!(out.contains("--null-device"), "{out}");
+    assert!(out.contains("--pacing"), "{out}");
+    assert!(out.contains("--throttle"), "{out}");
+}
+
+#[test]
+fn pacing_and_device_are_mutually_exclusive() {
+    let output = play(&["--pacing", "--device", SCRIPT, "--seconds", SECONDS]);
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("--pacing and --device"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn null_device_csv_matches_cli_csv() {
+    let Some(cli) = cli_binary() else {
+        return;
+    };
+    let cli_csv = scratch("cli.csv");
+    let play_csv = scratch("play.csv");
+
+    let a = run(&cli, &[SCRIPT, "--quiet", "--seconds", SECONDS, "--csv", cli_csv.to_str().unwrap()]);
+    let b = play(&["--null-device", SCRIPT, "--quiet", "--seconds", SECONDS, "--csv", play_csv.to_str().unwrap()]);
+    assert!(a.status.success(), "{}", stderr(&a));
+    assert!(b.status.success(), "{}", stderr(&b));
+
+    assert_eq!(
+        std::fs::read_to_string(&cli_csv).unwrap(),
+        std::fs::read_to_string(&play_csv).unwrap()
+    );
+    let _ = std::fs::remove_file(&cli_csv);
+    let _ = std::fs::remove_file(&play_csv);
+}

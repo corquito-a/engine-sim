@@ -158,3 +158,76 @@ fn app_state_is_answered_without_a_window() {
     assert_eq!(text.lines().count(), 17, "{}", text);
     assert!(text.contains("power_units\thp"), "{}", text);
 }
+
+#[test]
+fn still_and_text_render_without_engine() {
+    let still = scratch("still.ppm");
+    let output = Command::new(env!("CARGO_BIN_EXE_engine-sim-shell"))
+        .args(["--still", still.to_str().unwrap(), "--text", "80"])
+        .current_dir(repo_root())
+        .output()
+        .expect("the binary runs");
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(still.exists(), "still PPM written");
+    let bytes = std::fs::read(&still).unwrap();
+    assert!(bytes.starts_with(b"P6\n960 540\n255\n"));
+    let ascii = stdout(&output);
+    assert!(!ascii.is_empty() && ascii.lines().count() > 5);
+    let _ = std::fs::remove_file(&still);
+}
+
+#[test]
+fn every_flag_writes_numbered_frames_and_selftest_reports() {
+    let stem = scratch("every.ppm");
+    let output = run(&["--every", "--out", stem.to_str().unwrap()]);
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let base = stem.to_str().unwrap().strip_suffix(".ppm").unwrap();
+    let frame0 = PathBuf::from(format!("{base}-0000.ppm"));
+    let frame10 = PathBuf::from(format!("{base}-0010.ppm"));
+    assert!(frame0.exists() && frame10.exists(), "numbered frames missing");
+    for i in 0..12 {
+        let _ = std::fs::remove_file(format!("{base}-{i:04}.ppm"));
+    }
+
+    let selftest = Command::new(env!("CARGO_BIN_EXE_engine-sim-shell"))
+        .args(["--selftest"])
+        .current_dir(repo_root())
+        .output()
+        .expect("selftest runs");
+    assert!(stdout(&selftest).contains("renderer  ok"), "{}", stdout(&selftest));
+    #[cfg(not(windows))]
+    {
+        assert!(selftest.status.success(), "{}", stderr(&selftest));
+        assert!(stdout(&selftest).contains("sound     n/a"));
+        assert!(stdout(&selftest).contains("window    n/a"));
+    }
+}
+
+#[test]
+fn invalid_shell_option_combinations_fail_with_context() {
+    let no_frames = Command::new(env!("CARGO_BIN_EXE_engine-sim-shell"))
+        .args(["assets/main.mr", "--headless"])
+        .current_dir(repo_root())
+        .output()
+        .unwrap();
+    assert!(!no_frames.status.success());
+    assert!(stderr(&no_frames).contains("--headless needs --frames"));
+
+    let hold_windowed = Command::new(env!("CARGO_BIN_EXE_engine-sim-shell"))
+        .args(["assets/main.mr", "--hold", "S"])
+        .current_dir(repo_root())
+        .output()
+        .unwrap();
+    assert!(!hold_windowed.status.success());
+    assert!(stderr(&hold_windowed).contains("--hold is for a --headless run"));
+
+    let tiny = Command::new(env!("CARGO_BIN_EXE_engine-sim-shell"))
+        .args(["--still", "x.ppm", "--width", "32"])
+        .current_dir(repo_root())
+        .output()
+        .unwrap();
+    assert!(!tiny.status.success());
+    assert!(stderr(&tiny).contains("64x64"));
+}

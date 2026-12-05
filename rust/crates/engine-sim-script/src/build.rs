@@ -771,3 +771,110 @@ pub fn impulse_response(samples: usize) -> Vec<i16> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lower::Arena;
+    use crate::resolve::load_graph;
+    use crate::Rules;
+    use std::path::{Path, PathBuf};
+
+    fn compile_script(path: &Path) -> Program {
+        let es = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../es");
+        let es = es.to_string_lossy().to_string();
+        let graph = load_graph(&path.to_string_lossy(), &[es.as_str()]).expect("script loads");
+
+        let mut arena = Arena::lower(&graph.units);
+        arena.set_rules(Rules::EngineSim);
+        arena.link_imports(&graph.imports);
+        arena.resolve_all_definitions();
+        arena.check_circular_definitions_all();
+        arena.expand_all();
+
+        let mut program = Program::new(arena.build_graph());
+        program.execute().expect("script executes");
+        program
+    }
+
+    fn write_temp_script(tag: &str, source: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "engine-sim-script-build-tests-{}-{}",
+            std::process::id(),
+            tag
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("script.mr");
+        std::fs::write(&path, source).expect("write temp script");
+        path
+    }
+
+    #[test]
+    fn script_without_engine_returns_none_and_simulator_fails() {
+        let groups = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/parity/execute/groups.mr");
+        let mut program = compile_script(&groups);
+        assert!(build(&mut program).expect("build ok").is_none());
+
+        let mut program = compile_script(&groups);
+        let err = match simulator(&mut program) {
+            Ok(_) => panic!("expected simulator build error when no engine was published"),
+            Err(err) => err,
+        };
+        assert!(err.contains("builds no engine"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn engine_with_orphan_rod_journal_fails_cleanly_on_build() {
+        let script = write_temp_script(
+            "orphan_journal",
+            r#"
+import "engine_sim.mr"
+private node orphan {
+    engine e(name: "orphan")
+    cylinder_bank b(bore: 0.08, deck_height: 0.2)
+    b.add_cylinder(
+        piston: piston(mass: 0.3),
+        connecting_rod: connecting_rod(),
+        rod_journal: rod_journal(angle: 0.0),
+        intake: intake(),
+        exhaust_system: exhaust_system(),
+        ignition_wire: ignition_wire()
+    )
+    e.add_cylinder_bank(b)
+    set_engine(e)
+}
+orphan()
+"#,
+        );
+        let mut program = compile_script(&script);
+        let _ = std::fs::remove_dir_all(script.parent().unwrap());
+        let err = match build(&mut program) {
+            Ok(_) => panic!("expected build error for connecting rod with orphan rod_journal"),
+            Err(err) => err,
+        };
+        assert!(
+            err.contains("no crankshaft"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn missing_impulse_response_wav_fails_cleanly_in_simulator() {
+        let err = crate::wav::read("/nonexistent/does_not_exist_ir.wav")
+            .expect_err("missing WAV must return Err, not panic");
+        assert!(
+            err.contains("does_not_exist_ir.wav") || err.contains("No such file") || err.contains("cannot"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn fallback_impulse_response_is_deterministic() {
+        let table = impulse_response(512);
+        assert_eq!(table.len(), 512);
+        assert_eq!(table[0], -1992);
+        assert_eq!(table[255], 0);
+        assert_eq!(table[256], 755);
+    }
+}

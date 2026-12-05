@@ -292,3 +292,57 @@ fn the_engine_runs_once_the_starter_is_released() {
         stdout(&dead)
     );
 }
+
+#[test]
+fn async_and_inline_audio_produce_identical_wav_and_csv_matches_frame_count() {
+    let wav_async = scratch("async.wav");
+    let wav_inline = scratch("inline.wav");
+    let csv = scratch("run.csv");
+
+    let a = run(&[
+        "assets/main.mr",
+        "--seconds",
+        "0.2",
+        "--throttle",
+        "1.0",
+        "--lift",
+        "0.1",
+        "--wav",
+        wav_async.to_str().unwrap(),
+        "--csv",
+        csv.to_str().unwrap(),
+    ]);
+    let b = run(&[
+        "assets/main.mr",
+        "--seconds",
+        "0.2",
+        "--throttle",
+        "1.0",
+        "--lift",
+        "0.1",
+        "--no-async-audio",
+        "--wav",
+        wav_inline.to_str().unwrap(),
+    ]);
+
+    assert!(a.status.success(), "{}", stderr(&a));
+    assert!(b.status.success(), "{}", stderr(&b));
+    assert_eq!(
+        std::fs::read(&wav_async).unwrap(),
+        std::fs::read(&wav_inline).unwrap(),
+        "--no-async-audio changed rendered WAV bytes"
+    );
+
+    let csv_text = std::fs::read_to_string(&csv).unwrap();
+    let lines: Vec<&str> = csv_text.lines().collect();
+    assert!(lines[0].starts_with("frame,time_s,rpm,vehicle_kmh,crank_rad_s,throttle,"));
+    assert_eq!(lines.len(), 12, "header + 11 frames covering 0.2s at 60 fps");
+    // `--throttle 1.0` opens the linkage (`throttle = 0.0`), then `--lift 0.1` closes it (`1.0`).
+    let early_throttle: f64 = lines[2].split(',').nth(5).unwrap().parse().unwrap();
+    let late_throttle: f64 = lines.last().unwrap().split(',').nth(5).unwrap().parse().unwrap();
+    assert!(early_throttle < 0.1 && late_throttle > 0.9, "{early_throttle} -> {late_throttle}");
+
+    let _ = std::fs::remove_file(&wav_async);
+    let _ = std::fs::remove_file(&wav_inline);
+    let _ = std::fs::remove_file(&csv);
+}

@@ -27,8 +27,8 @@ const WHDR_DONE: u32 = 0x0000_0001;
 const WHDR_INQUEUE: u32 = 0x0000_0010;
 const MMSYSERR_NOERROR: Mmresult = 0;
 
-/// `WAVEFORMATEX`.
-#[repr(C)]
+/// `WAVEFORMATEX` (18 bytes under `<mmsystem.h>`'s 1-byte packing).
+#[repr(C, packed)]
 struct WaveFormatEx {
     format_tag: u16,
     channels: u16,
@@ -246,5 +246,54 @@ impl Drop for WaveOutSink {
             self.close();
             self.device = 0;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::{offset_of, size_of};
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn winmm_repr_c_layouts_match_x64_abi() {
+        assert_eq!(size_of::<WaveHdr>(), 48);
+        assert_eq!(offset_of!(WaveHdr, data), 0);
+        assert_eq!(offset_of!(WaveHdr, buffer_length), 8);
+        assert_eq!(offset_of!(WaveHdr, bytes_recorded), 12);
+        assert_eq!(offset_of!(WaveHdr, user), 16);
+        assert_eq!(offset_of!(WaveHdr, flags), 24);
+        assert_eq!(offset_of!(WaveHdr, loops), 28);
+        assert_eq!(offset_of!(WaveHdr, next), 32);
+        assert_eq!(offset_of!(WaveHdr, reserved), 40);
+
+        assert_eq!(size_of::<WaveFormatEx>(), 18);
+        assert_eq!(offset_of!(WaveFormatEx, format_tag), 0);
+        assert_eq!(offset_of!(WaveFormatEx, channels), 2);
+        assert_eq!(offset_of!(WaveFormatEx, samples_per_sec), 4);
+        assert_eq!(offset_of!(WaveFormatEx, avg_bytes_per_sec), 8);
+        assert_eq!(offset_of!(WaveFormatEx, block_align), 12);
+        assert_eq!(offset_of!(WaveFormatEx, bits_per_sample), 14);
+        assert_eq!(offset_of!(WaveFormatEx, cb_size), 16);
+    }
+
+    #[test]
+    fn header_flags_volatile_read_observes_flag_updates() {
+        let mut hdr = WaveHdr {
+            data: ptr::null_mut(),
+            buffer_length: 0,
+            bytes_recorded: 0,
+            user: 0,
+            flags: WHDR_INQUEUE,
+            loops: 0,
+            next: ptr::null_mut(),
+            reserved: 0,
+        };
+        assert_eq!(header_flags(&hdr), WHDR_INQUEUE);
+        hdr.flags |= WHDR_DONE;
+        assert_eq!(header_flags(&hdr), WHDR_INQUEUE | WHDR_DONE);
+        assert_eq!(WAVE_FORMAT_PCM, 1);
+        assert_eq!(WAVE_MAPPER, 0xFFFF_FFFF);
+        assert_eq!(SAMPLE_RATE, 44_100);
     }
 }

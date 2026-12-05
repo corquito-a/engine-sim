@@ -1,0 +1,8 @@
+import "engine_sim.mr"
+import "../../../../assets/engines/chevrolet/chev_truck_454.mr" as eng
+
+public node start {
+    set_engine(eng::chev_truck_454())
+}
+
+start()

@@ -95,7 +95,18 @@ jobs:
       # nothing more. Running it still requires a device, which no runner has.
       - name: Check the sound card path compiles (never run here)
         if: matrix.os == 'ubuntu-latest'
-        run: cargo check --locked -p engine-sim-play --features alsa
+        run: cargo check --locked -p engine-sim-play --features alsa --tests
+
+      - name: Check Windows shell code and tests typecheck
+        if: matrix.os == 'ubuntu-latest'
+        run: bash tools/check-windows-code.sh --tests
+
+      - name: Core stdlib math audit
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: ${{ github.workspace }}
+        run: |
+          bash rust/tools/check-core-stdlib-math.sh --self-test
+          bash rust/tools/check-core-stdlib-math.sh
 
       # The memory file is read *instead of* the tree, so a stale command in it is
       # not a stale sentence: it is an afternoon. This is a second of work, needs no
@@ -183,7 +194,8 @@ jobs:
           WORK: ${{ runner.temp }}/parity
         run: |
           set -o pipefail
-          bash tools/parity/run_script_parity.sh 2>&1 | tee script-parity.log
+          bash tools/parity/run_script_parity.sh --keep 2>&1 | tee script-parity.log
+          python3 tools/parity/run_conformance.py --summary 2>&1 | tee conformance.log
 
       # Two front ends, one runner. The player's null device and the CLI have to
       # write the same wave file -- and a paced run has to write it too, because
@@ -199,15 +211,17 @@ jobs:
           # there. See rust/tools/parity/run_keys_pty.sh.
           bash tools/parity/run_keys_pty.sh 2>&1 | tee keys-parity.log
 
-      # `f32` `powf` is the one function in the port that is not musl's, and the
-      # reason is a measurement rather than a preference: musl's `powf` differed
-      # from the `powf` the original C++ was built with on 23 of the 256 inputs
-      # of the sRGB conversion (`crates/engine-sim-app/tests/powf_gap.rs`). The
-      # gate is cheap -- 3.9 M arguments, seconds on each side -- and this is the
-      # only place with a compiler, so it runs here rather than by hand.
-      - name: powf parity gate
+      # Portable maths & oracle verification: ensure `oracle_maths_check` catches
+      # platform libm leaks, and verify bit-identity across all f64/f32 maths and
+      # ARM optimized-routines `pow` / `powf`.
+      - name: Maths and pow/powf parity gates
+        env:
+          WORK: ${{ runner.temp }}/maths-parity
         run: |
           set -o pipefail
+          bash tools/parity/oracle_maths_selftest.sh 2>&1 | tee oracle-selftest.log
+          bash tools/parity/run_maths_parity.sh 2>&1 | tee maths-parity.log
+          bash tools/parity/run_pow_parity.sh 2>&1 | tee pow-parity.log
           bash tools/parity/run_powf_parity.sh 2>&1 | tee powf-parity.log
 
       - name: DSP, core and drivetrain traces
@@ -243,7 +257,7 @@ jobs:
           {
             echo "### \`parity gates (ubuntu)\` failed"
             echo ""
-            for log in plan script-parity play-parity powf-parity audio-parity performance dsp-parity core-parity; do
+            for log in plan script-parity conformance play-parity keys-parity oracle-selftest maths-parity pow-parity powf-parity dsp-parity core-parity drivetrain-parity audio-parity performance; do
               if [ -f "rust/$log.log" ]; then
                 echo "<details><summary>$log.log</summary>"
                 echo ""
