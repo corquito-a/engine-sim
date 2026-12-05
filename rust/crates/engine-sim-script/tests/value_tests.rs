@@ -99,6 +99,34 @@ fn the_string_to_float_conversion_reads_a_prefix() {
     assert_eq!(cxx_parse_float("3.5e2 and then some"), 350.0);
     assert_eq!(cxx_parse_float("not a number"), 0.0);
     assert_eq!(cxx_parse_float("   -7"), -7.0);
-    assert_eq!(cxx_parse_float("1e"), 1.0);
     assert_eq!(cxx_parse_float(""), 0.0);
+
+    // A malformed exponent fails the *whole* conversion rather than leaving
+    // the mantissa behind: `num_get` stages `e[+-]?digits` before any value
+    // is committed, so `1e` reads as no number, not as `1`.
+    assert_eq!(cxx_parse_float("1e"), 0.0);
+    assert_eq!(cxx_parse_float("1e+"), 0.0);
+    assert_eq!(cxx_parse_float("5.5e"), 0.0);
+    assert_eq!(cxx_parse_float("5.5e-"), 0.0);
+    assert_eq!(cxx_parse_float("1E"), 0.0);
+    assert_eq!(cxx_parse_float("1e++5"), 0.0);
+    assert_eq!(cxx_parse_float("1e-+5"), 0.0);
+    // The failure discards the sign as well: `-1e` fails as a conversion, so
+    // the value is +0 rather than -0 or -1.
+    assert!(cxx_parse_float("-1e").is_sign_positive());
+    assert_eq!(cxx_parse_float("-1e"), 0.0);
+
+    // Overflow saturates at the largest finite value the stream would give,
+    // instead of running to infinity the way Rust's own parser does.
+    assert_eq!(cxx_parse_float("1e999"), f64::MAX);
+    assert_eq!(cxx_parse_float("-1e999"), -f64::MAX);
+    assert_eq!(cxx_parse_float("1e309"), f64::MAX);
+    assert_eq!(cxx_parse_float("1.7976931348623159e308"), f64::MAX);
+    // A zero mantissa stays zero however large the exponent, sign included.
+    assert_eq!(cxx_parse_float("0e999"), 0.0);
+    assert!(cxx_parse_float("-0e999").is_sign_negative());
+    // Well-formed exponents on ordinary numbers are untouched.
+    assert_eq!(cxx_parse_float("1e308"), 1e308);
+    assert_eq!(cxx_parse_float("1e-400"), 0.0);
+    assert_eq!(cxx_parse_float("1e5x"), 100000.0);
 }

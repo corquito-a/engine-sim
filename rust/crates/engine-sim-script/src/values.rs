@@ -108,7 +108,10 @@ impl Value {
 /// `std::stringstream >> double`: the longest parseable prefix, and `0.0` when
 /// there is none. `num_get` takes leading whitespace, a sign, digits with at
 /// most one point and a well-formed exponent; whatever follows the number is
-/// left unread.
+/// left unread. Two edges of `num_get` are not what Rust's parser does: a
+/// malformed exponent fails the *whole* conversion (`"1e"` reads as no number,
+/// not as `1`), and an overflow saturates to the largest finite value instead
+/// of running to infinity.
 pub fn cxx_parse_float(text: &str) -> f64 {
     let bytes = text.as_bytes();
     let mut index = 0;
@@ -140,9 +143,9 @@ pub fn cxx_parse_float(text: &str) -> f64 {
         return 0.0;
     }
 
-    // An exponent only counts when it is well formed; otherwise the number
-    // ends where the mantissa's digits do.
-    let mantissa_end = index;
+    // `num_get` stages an exponent as `e`, an optional sign and then at least
+    // one digit; a missing exponent, a second sign or anything else there
+    // fails the whole conversion rather than falling back to the mantissa.
     if index < bytes.len() && (bytes[index] == b'e' || bytes[index] == b'E') {
         let mut exponent = index + 1;
         if exponent < bytes.len() && (bytes[exponent] == b'+' || bytes[exponent] == b'-') {
@@ -154,10 +157,22 @@ pub fn cxx_parse_float(text: &str) -> f64 {
             exponent += 1;
         }
 
-        index = if exponent > digits_start { exponent } else { mantissa_end };
+        if exponent == digits_start {
+            return 0.0;
+        }
+        index = exponent;
     }
 
-    text[start..index].parse().unwrap_or(0.0)
+    let value: f64 = text[start..index].parse().unwrap_or(0.0);
+    if value.is_infinite() {
+        if value.is_sign_negative() {
+            -f64::MAX
+        } else {
+            f64::MAX
+        }
+    } else {
+        value
+    }
 }
 
 /// `std::stringstream >> int`: leading ASCII whitespace, optional sign, then

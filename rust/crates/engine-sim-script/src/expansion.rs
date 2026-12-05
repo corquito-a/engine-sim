@@ -736,6 +736,13 @@ fn literal_text(literal: &Literal) -> String {
 pub(crate) fn cxx_float_text(value: f64) -> String {
     const PRECISION: i32 = 6;
 
+    // `ostream` writes NaN with its sign -- `nan` or `-nan` -- while Rust's
+    // float formatting is sign-blind (`NaN` either way), so the sign has to be
+    // read off the value itself.
+    if value.is_nan() {
+        return if value.is_sign_negative() { "-nan" } else { "nan" }.to_string();
+    }
+
     if value == 0.0 {
         return if value.is_sign_negative() { "-0".to_string() } else { "0".to_string() };
     }
@@ -801,5 +808,18 @@ mod float_text_tests {
         assert_eq!(cxx_float_text(0.0), "0");
         assert_eq!(cxx_float_text(1.0e7), "1e+07");
         assert_eq!(cxx_float_text(1.23456789e-7), "1.23457e-07");
+    }
+
+    /// `ostream` spells NaN with its sign (`nan`/`-nan`), not Rust's `NaN`,
+    /// and the sign comes from the value: the default invalid-operation NaN
+    /// of an x86 `divsd` (what `0.0 / 0.0` produces) has its sign bit set.
+    #[test]
+    fn spells_nan_the_way_ostream_does() {
+        assert_eq!(cxx_float_text(f64::NAN), "nan");
+        assert_eq!(cxx_float_text(-f64::NAN), "-nan");
+        assert_eq!(cxx_float_text(f64::from_bits(0xfff8_0000_0000_0000)), "-nan");
+        assert_eq!(cxx_float_text(f64::from_bits(0x7ff8_0000_0000_0000)), "nan");
+        assert_eq!(cxx_float_text(f64::INFINITY), "inf");
+        assert_eq!(cxx_float_text(f64::NEG_INFINITY), "-inf");
     }
 }
