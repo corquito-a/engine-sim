@@ -96,5 +96,5 @@ fn every_execute_fixture_writes_what_the_reference_writes() {
         checked += 1;
     }
 
-    assert_eq!(checked, 4, "every execute fixture is checked");
+    assert_eq!(checked, 5, "every execute fixture is checked");
 }

@@ -1,0 +1,56 @@
+// What the string <-> number conversions must do, pinned against the original's
+// `std::stringstream` (`>>`) and `std::ostream` (`<<`), the two functions
+// piranha's conversion nodes are written with:
+//
+//  * an exponent marker commits the parse -- `1e` and `5.5e` are *no number*,
+//    so the whole extraction fails and reads `0`, not the mantissa; and
+//  * overflow saturates to the largest finite value the stream would give
+//    (`1e999` is `1.79769e+308`, never `inf`);
+//  * `float_to_string` spells NaN `nan`, the way `ostream` writes it, not
+//    Rust's `NaN`; and the ordinary values (`0.1`, `.5`, `1e-5`, `0x10`
+//    reading as `0`) are what every fixture already assumes.
+//
+// Every line is one `console_out` because strings carry no escapes: the record
+// is a single line with ` | ` between the cases.
+node string_channel => __piranha__string {}
+node float_channel => __piranha__float {}
+node string_literal => __piranha__literal_string {
+    alias output __out [string_channel];
+}
+node float_literal => __piranha__literal_float {
+    alias output __out [float_channel];
+}
+node string_add => __piranha__string_add {
+    input __in0 [string_channel];
+    input __in1 [string_channel];
+    alias output __out [string_channel];
+}
+node string_to_float => __piranha__string_to_float {
+    input __in [string_channel];
+    alias output __out [float_channel];
+}
+node float_to_string => __piranha__float_to_string {
+    input __in [float_channel];
+    alias output __out [string_channel];
+}
+node float_divide => __piranha__float_divide {
+    input __in0 [float_channel];
+    input __in1 [float_channel];
+    alias output __out [float_channel];
+}
+node console_out => __piranha__console_out {
+    input data [string_channel];
+}
+
+console_out c0(data: "1e=" + float_to_string(string_to_float("1e")) + " | ")
+console_out c1(data: "5.5e=" + float_to_string(string_to_float("5.5e")) + " | ")
+console_out c2(data: "1e+=" + float_to_string(string_to_float("1e+")) + " | ")
+console_out c3(data: "1e999=" + float_to_string(string_to_float("1e999")) + " | ")
+console_out c4(data: "-1e999=" + float_to_string(string_to_float("-1e999")) + " | ")
+console_out c5(data: "0x10=" + float_to_string(string_to_float("0x10")) + " | ")
+console_out c6(data: ".5=" + float_to_string(string_to_float(".5")) + " | ")
+console_out c7(data: "1.2.3=" + float_to_string(string_to_float("1.2.3")) + " | ")
+console_out c8(data: "1e-5=" + float_to_string(string_to_float("1e-5")) + " | ")
+console_out c9(data: "0.1=" + float_to_string(string_to_float("0.1")) + " | ")
+console_out c10(data: "nan=" + float_to_string(float_divide(0.0, 0.0)) + " | ")
+console_out c11(data: "inf=" + float_to_string(float_divide(1.0, 0.0)))
