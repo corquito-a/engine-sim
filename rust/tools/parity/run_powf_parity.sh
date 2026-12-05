@@ -10,6 +10,9 @@
 #   -ffp-contract=off is not optional: the Rust port emits no fused multiply-add,
 #   and if the C contracted an expression into one the two would disagree on
 #   arguments where the fusing matters, which would look like a porting bug.
+#   -DHAVE_FAST_FMA=0 -DHAVE_FAST_ROUND=0 pins the same non-FMA / non-intrinsic
+#   branches the Rust port implements, even if the host <math.h> defines
+#   FP_FAST_FMA or the build runs on aarch64.
 #
 # `math_errf.c` is the f32 half of the error handling; `exp2f_data.c` carries the
 # tables that `powf.c` shares with `exp2f`.
@@ -26,7 +29,7 @@ trap 'rm -rf "$work"' EXIT
 cc=${CC:-gcc}
 
 echo "building the C original ($cc)"
-"$cc" -O2 -ffp-contract=off -fno-builtin \
+"$cc" -O2 -ffp-contract=off -fno-builtin -DHAVE_FAST_FMA=0 -DHAVE_FAST_ROUND=0 \
     -I "$arm" -I "$root/rust/tools/parity/arm-pow" \
     "$arm/ref_powf.c" "$arm/powf.c" "$arm/powf_log2_data.c" "$arm/exp2f_data.c" \
     "$arm/math_errf.c" -lm -o "$work/ref_powf"

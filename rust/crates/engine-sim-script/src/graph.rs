@@ -537,6 +537,12 @@ const CONVERSION_TO_STRING: ClassSpec = spec(
     &["__in"],
 );
 
+const CONVERSION_TO_INT: ClassSpec = spec(
+    NodeClass::Builtin,
+    &[("__out", "IntNodeType")],
+    &["__in"],
+);
+
 /// `ChannelNode`: no ports of its own, whatever its channel type.
 const CHANNEL: ClassSpec = spec(NodeClass::Channel, &[], &[]);
 
@@ -830,7 +836,28 @@ fn class_spec(builtin: &str) -> Option<ClassSpec> {
 
     Some(match name {
         // `registerBuiltinType<ChannelNode>`
-        "int" | "float" | "string" => CHANNEL,
+        "int"
+        | "float"
+        | "string"
+        | "engine_channel"
+        | "crankshaft_channel"
+        | "rod_journal_channel"
+        | "connecting_rod_channel"
+        | "piston_channel"
+        | "cylinder_bank_channel"
+        | "function_channel"
+        | "cylinder_head_channel"
+        | "camshaft_channel"
+        | "intake_channel"
+        | "exhaust_system_channel"
+        | "ignition_module_channel"
+        | "ignition_wire_channel"
+        | "fuel_channel"
+        | "impulse_response_channel"
+        | "valvetrain_channel"
+        | "vehicle_channel"
+        | "transmission_channel"
+        | "throttle_channel" => CHANNEL,
 
         // `registerBuiltinType<VectorSplitNode>`
         "vector" | "bool" => VECTOR_SPLIT,
@@ -878,7 +905,8 @@ fn class_spec(builtin: &str) -> Option<ClassSpec> {
 
         // `*ConversionNode`
         "int_to_float" | "string_to_float" => CONVERSION_TO_FLOAT,
-        "float_to_string" => CONVERSION_TO_STRING,
+        "float_to_string" | "int_to_string" => CONVERSION_TO_STRING,
+        "string_to_int" => CONVERSION_TO_INT,
 
         // `es_script`
         "impulse_response" => IMPULSE_RESPONSE,
@@ -1962,6 +1990,26 @@ fn dump_container(
 
     for child in &data.children {
         dump_container(graph, *child, Some(id as i64), containers, nodes, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::builtin_types::BUILTIN_NODE_TYPES;
+
+    #[test]
+    fn every_engine_sim_builtin_has_a_class_spec() {
+        let missing: Vec<&str> = BUILTIN_NODE_TYPES
+            .iter()
+            .copied()
+            .filter(|name| class_spec(name).is_none())
+            .collect();
+
+        assert!(
+            missing.is_empty(),
+            "builtins missing from graph::class_spec: {missing:?}"
+        );
     }
 }
 

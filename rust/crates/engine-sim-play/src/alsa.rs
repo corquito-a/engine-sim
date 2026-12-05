@@ -298,3 +298,28 @@ impl Drop for AlsaSink {
         self.close();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alsa_constants_and_opaque_handles_match_headers() {
+        assert_eq!(SND_PCM_STREAM_PLAYBACK, 0);
+        assert_eq!(SND_PCM_ACCESS_RW_INTERLEAVED, 3);
+        assert_eq!(SND_PCM_FORMAT_S16_LE, 2);
+        assert_eq!(SAMPLE_RATE, 44_100);
+        assert_eq!(CHANNELS, 1);
+        assert_eq!(std::mem::size_of::<snd_pcm_t>(), 0);
+        assert_eq!(std::mem::size_of::<snd_pcm_hw_params_t>(), 0);
+    }
+
+    #[test]
+    fn open_rejects_embedded_nul_without_calling_alsa() {
+        let err = match AlsaSink::open("bad\0device") {
+            Ok(_) => panic!("embedded NUL device name should fail"),
+            Err(err) => err,
+        };
+        assert!(err.contains("not a device name"));
+    }
+}

@@ -124,3 +124,51 @@ impl IgnitionModule {
         &mut self.plugs[index as usize]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flat_timing(advance: f64) -> Arc<Function> {
+        let mut f = Function::new(0, 2000.0);
+        f.add_sample(-1000.0, advance);
+        f.add_sample(1000.0, advance);
+        Arc::new(f)
+    }
+
+    #[test]
+    fn ignition_module_fires_ccw_and_cw_with_wrap_and_rev_limiter() {
+        let mut ig = IgnitionModule::new(2, flat_timing(0.2), 100.0, 0.05);
+        // adjusted_angle = mod(angle - 0.2, 4*pi):
+        //   plug 0 -> 0.02 (just after 0 wrap),
+        //   plug 1 -> 4*pi - 0.1 (just before 4*pi wrap).
+        ig.set_firing_order(0, 0.22);
+        ig.set_firing_order(1, 4.0 * constants::PI + 0.1);
+        ig.enabled = true;
+
+        // Forward (CW, v_theta < 0) crossing 4*pi -> 0 wrap boundary triggers plug 0.
+        ig.reset(4.0 * constants::PI - 0.2);
+        ig.update(0.001, 0.05, -50.0);
+        assert!(ig.get_ignition_event(0), "plug 0 should fire across 4*pi -> 0 wrap");
+        assert!(!ig.get_ignition_event(1));
+
+        // Reset clears events; CCW (v_theta > 0) crossing 0 -> 4*pi wrap triggers plug 1.
+        ig.reset(0.05);
+        assert!(!ig.get_ignition_event(0));
+        ig.update(0.001, 4.0 * constants::PI - 0.2, 50.0);
+        assert!(ig.get_ignition_event(1), "plug 1 should fire CCW across 0 -> 4*pi wrap");
+
+        // Trigger rev limiter when |v_theta| > rev_limit.
+        ig.reset_ignition_events();
+        ig.update(0.01, 4.0 * constants::PI - 0.3, -150.0);
+        assert!(ig.rev_limit_timer > 0.0);
+
+        // Next firing crossing while limiter active is suppressed.
+        ig.reset(4.0 * constants::PI - 0.2);
+        ig.update(0.01, 0.05, -50.0);
+        assert!(!ig.get_ignition_event(0), "rev limiter must suppress spark");
+
+        // Negative modulo indexing in get_plug.
+        assert!((ig.get_plug(-1).angle - (4.0 * constants::PI + 0.1)).abs() < 1e-12);
+    }
+}

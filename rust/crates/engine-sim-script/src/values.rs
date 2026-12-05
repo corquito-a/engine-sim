@@ -160,6 +160,50 @@ pub fn cxx_parse_float(text: &str) -> f64 {
     text[start..index].parse().unwrap_or(0.0)
 }
 
+/// `std::stringstream >> int`: leading ASCII whitespace, optional sign, then
+/// decimal digits clamped to `i32::MIN..=i32::MAX` (matching C++ `std::num_get`
+/// overflow saturation), returning `0` when no digits match.
+pub fn cxx_parse_int(text: &str) -> i32 {
+    let bytes = text.as_bytes();
+    let mut index = 0;
+
+    while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+        index += 1;
+    }
+
+    let negative = if index < bytes.len() && (bytes[index] == b'+' || bytes[index] == b'-') {
+        let neg = bytes[index] == b'-';
+        index += 1;
+        neg
+    } else {
+        false
+    };
+
+    let start = index;
+    let mut acc: i64 = 0;
+    let limit: i64 = if negative {
+        -(i32::MIN as i64)
+    } else {
+        i32::MAX as i64
+    };
+
+    while index < bytes.len() && bytes[index].is_ascii_digit() {
+        let digit = (bytes[index] - b'0') as i64;
+        acc = (acc * 10 + digit).min(limit);
+        index += 1;
+    }
+
+    if index == start {
+        return 0;
+    }
+
+    if negative {
+        (-acc) as i32
+    } else {
+        acc as i32
+    }
+}
+
 impl Graph {
     /// `NodeOutput::fullCompute` on one port.
     pub fn value_of(&self, port: PortId) -> Option<Value> {
@@ -297,7 +341,7 @@ impl Graph {
                     )),
 
                     "string_to_int" => match self.input_value(node, "__in", depth)? {
-                        Value::Text(text) => Some(Value::Int(cxx_parse_float(&text) as i32)),
+                        Value::Text(text) => Some(Value::Int(cxx_parse_int(&text))),
                         _ => None,
                     },
 
@@ -375,5 +419,83 @@ fn emit(graph: &Graph, id: usize, name: &str, port: Option<PortId>, out: &mut Ve
             _ => out.push(format!("V,{id},{name},{},-", kind.label())),
         },
         None => out.push(format!("V,{id},{name},{channel},-")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::lower::Arena;
+    use crate::program::Program;
+    use crate::resolve::load_graph;
+    use crate::Rules;
+    use std::path::Path;
+
+    #[test]
+    fn cxx_parse_int_matches_cpp_stringstream_behavior() {
+        assert_eq!(super::cxx_parse_int(""), 0);
+        assert_eq!(super::cxx_parse_int("abc"), 0);
+        assert_eq!(super::cxx_parse_int("17"), 17);
+        assert_eq!(super::cxx_parse_int("  -42abc"), -42);
+        assert_eq!(super::cxx_parse_int("+99"), 99);
+        assert_eq!(super::cxx_parse_int("17.9"), 17);
+        assert_eq!(super::cxx_parse_int("1e3"), 1);
+        assert_eq!(super::cxx_parse_int("0x10"), 0);
+        assert_eq!(super::cxx_parse_int("2147483647"), i32::MAX);
+        assert_eq!(super::cxx_parse_int("2147483648"), i32::MAX);
+        assert_eq!(super::cxx_parse_int("-2147483648"), i32::MIN);
+        assert_eq!(super::cxx_parse_int("-2147483649"), i32::MIN);
+        assert_eq!(super::cxx_parse_int("99999999999999999999"), i32::MAX);
+    }
+
+    #[test]
+    fn int_to_string_and_string_to_int_and_governor_ports_evaluate() {
+        let dir = std::env::temp_dir().join(format!("engine-sim-values-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("values_test.mr");
+        std::fs::write(
+            &path,
+            r#"
+import "engine_sim.mr"
+private node probe {
+    input i: 42;
+    input s: "17";
+    input s_sci: "1e3";
+    input s_neg: "  -42abc";
+    output out_s: int_to_string(i);
+    output out_n: string_to_int(s);
+    output out_sci: string_to_int(s_sci);
+    output out_neg: string_to_int(s_neg);
+    output out_g: governor(min_speed: 100.0, max_speed: 300.0);
+}
+probe()
+"#,
+        )
+        .expect("write temp script");
+
+        let es = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../es");
+        let es = es.to_string_lossy().to_string();
+        let graph = load_graph(&path.to_string_lossy(), &[es.as_str()]).expect("script loads");
+
+        let mut arena = Arena::lower(&graph.units);
+        arena.set_rules(Rules::EngineSim);
+        arena.link_imports(&graph.imports);
+        arena.resolve_all_definitions();
+        arena.check_circular_definitions_all();
+        arena.expand_all();
+
+        let program = Program::new(arena.build_graph());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(
+            program.graph.missing_builtins.is_empty(),
+            "missing builtins: {:?}",
+            program.graph.missing_builtins
+        );
+        let dumped = super::dump(&program.graph).join("\n");
+        assert!(dumped.contains("out_s,string,42"), "dumped:\n{dumped}");
+        assert!(dumped.contains("out_n,int,17"), "dumped:\n{dumped}");
+        assert!(dumped.contains("out_sci,int,1"), "dumped:\n{dumped}");
+        assert!(dumped.contains("out_neg,int,-42"), "dumped:\n{dumped}");
+        assert!(dumped.contains("ThrottleChannel"), "dumped:\n{dumped}");
     }
 }

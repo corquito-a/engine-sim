@@ -32,7 +32,7 @@ fn the_engine_main_mr_configures_matches_the_recorded_header() {
     // `calculateDisplacement` before dumping, because `EngineSimApplication` does
     // once the objects exist. Building the simulator is what computes it on this
     // side.
-    let mut simulator = build::simulator(&mut program).expect("the engine builds");
+    let simulator = build::simulator(&mut program).expect("the engine builds");
 
     let actual: String = engine_dump::dump_with_displacement(&mut program, simulator.engine.displacement)
         .iter()
@@ -174,4 +174,39 @@ fn every_engine_input_reaches_the_field_it_names() {
 
     assert_eq!(&lines[..expected.len()], &expected[..]);
     assert_eq!(lines.len(), expected.len());
+}
+
+#[test]
+fn kohler_ch750_builds_with_a_working_governor() {
+    let script = parity_dir().join("engines/engines_atg-video-1_02_kohler_ch750.mr");
+    let mut program = build_program(&script);
+    program.execute().expect("kohler_ch750 runs");
+
+    let mut simulator = build::simulator(&mut program).expect("kohler_ch750 builds");
+    simulator.engine.ignition.enabled = true;
+    simulator.set_starter_enabled(true);
+
+    // The Kohler script attaches a `governor(...)` throttle: `set_speed_control`
+    // moves the governor's target speed and `update()` drives the throttle
+    // plate continuously instead of applying `1 - s^gamma`.
+    simulator.engine.set_speed_control(1.0);
+    for _ in 0..120 {
+        simulator.start_frame(1.0 / 60.0);
+        while simulator.simulate_step() {}
+        simulator.end_frame();
+    }
+    let throttle_at_full_speed_control = simulator.engine.get_throttle();
+
+    simulator.engine.set_speed_control(0.0);
+    for _ in 0..60 {
+        simulator.start_frame(1.0 / 60.0);
+        while simulator.simulate_step() {}
+        simulator.end_frame();
+    }
+    let throttle_at_idle_control = simulator.engine.get_throttle();
+
+    assert!(
+        (throttle_at_full_speed_control - throttle_at_idle_control).abs() > 1e-3,
+        "expected governor speed control to change throttle ({throttle_at_full_speed_control} vs {throttle_at_idle_control})"
+    );
 }

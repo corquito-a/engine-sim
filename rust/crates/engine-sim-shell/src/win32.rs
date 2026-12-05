@@ -499,3 +499,58 @@ impl Drop for Window {
 /// `CW_USEDEFAULT`, exported for the shell's own use when a window is placed by
 /// Windows rather than centred here.
 pub const PLACE_BY_WINDOWS: i32 = CW_USEDEFAULT;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::{offset_of, size_of};
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn win32_repr_c_layouts_match_windows_x64_abi() {
+        assert_eq!(size_of::<Point>(), 8);
+        assert_eq!(size_of::<Rect>(), 16);
+        assert_eq!(offset_of!(Rect, left), 0);
+        assert_eq!(offset_of!(Rect, top), 4);
+        assert_eq!(offset_of!(Rect, right), 8);
+        assert_eq!(offset_of!(Rect, bottom), 12);
+
+        assert_eq!(size_of::<Msg>(), 48);
+        assert_eq!(offset_of!(Msg, hwnd), 0);
+        assert_eq!(offset_of!(Msg, message), 8);
+        assert_eq!(offset_of!(Msg, w_param), 16);
+        assert_eq!(offset_of!(Msg, l_param), 24);
+        assert_eq!(offset_of!(Msg, time), 32);
+        assert_eq!(offset_of!(Msg, pt), 36);
+
+        assert_eq!(size_of::<WndClassW>(), 72);
+        assert_eq!(offset_of!(WndClassW, style), 0);
+        assert_eq!(offset_of!(WndClassW, lpfn_wnd_proc), 8);
+        assert_eq!(offset_of!(WndClassW, cb_cls_extra), 16);
+        assert_eq!(offset_of!(WndClassW, cb_wnd_extra), 20);
+        assert_eq!(offset_of!(WndClassW, h_instance), 24);
+        assert_eq!(offset_of!(WndClassW, lpsz_class_name), 64);
+
+        assert_eq!(size_of::<BitmapInfoHeader>(), 40);
+        assert_eq!(offset_of!(BitmapInfoHeader, size), 0);
+        assert_eq!(offset_of!(BitmapInfoHeader, bit_count), 14);
+        assert_eq!(offset_of!(BitmapInfoHeader, compression), 16);
+        assert_eq!(offset_of!(BitmapInfoHeader, clr_important), 36);
+
+        assert_eq!(size_of::<BitmapInfo>(), 44);
+        assert_eq!(offset_of!(BitmapInfo, colours), 40);
+    }
+
+    #[test]
+    fn win32_window_and_gdi_constants_match_sdk() {
+        assert_eq!(WS_OVERLAPPEDWINDOW, 0x00CA_0000);
+        assert_eq!(WS_VISIBLE, 0x1000_0000);
+        assert_eq!(WM_DESTROY, 0x0002);
+        assert_eq!(WM_PAINT, 0x000F);
+        assert_eq!(WM_CLOSE, 0x0010);
+        assert_eq!(WM_QUIT, 0x0012);
+        assert_eq!(SRCCOPY, 0x00CC_0020);
+        assert_eq!(IDC_ARROW, 32512);
+        assert_eq!(PLACE_BY_WINDOWS, -2147483648);
+    }
+}

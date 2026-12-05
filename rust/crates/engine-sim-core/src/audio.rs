@@ -167,3 +167,78 @@ impl Drop for AudioPipeline {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fuel::Rng;
+    use crate::synth::{draw_block_noise, AudioParameters, SynthesizerParameters};
+
+    fn make_synth() -> Synthesizer {
+        let mut s = Synthesizer::new();
+        s.initialize(&SynthesizerParameters {
+            input_channel_count: 1,
+            input_buffer_size: 4096,
+            audio_buffer_size: 44100,
+            input_sample_rate: 10000.0,
+            audio_sample_rate: 44100.0,
+            initial_audio_parameters: AudioParameters::default(),
+        });
+        let mut ir = vec![0i16; 16];
+        ir[0] = i16::MAX;
+        ir[4] = i16::MAX / 4;
+        s.initialize_impulse_response(&ir, 1.0, 0);
+        s
+    }
+
+    #[test]
+    fn audio_pipeline_matches_synchronous_render_across_multiple_blocks() {
+        let mut inline_synth = make_synth();
+        let mut pipe_synth = make_synth();
+        let mut pipeline = AudioPipeline::new();
+        assert!(!pipeline.is_rendering());
+        assert!(pipeline.pending().is_empty());
+
+        let mut rng_inline = Rng::new(42);
+        let mut rng_pipe = Rng::new(42);
+        let mut inline_samples = Vec::new();
+        let mut async_samples = Vec::new();
+
+        for block in 0..4 {
+            let sig = ((block + 1) as f64) * 0.25;
+            for _ in 0..40 {
+                inline_synth.write_input(&[sig]);
+                pipe_synth.write_input(&[sig]);
+            }
+            inline_synth.end_input_block();
+            pipe_synth.end_input_block();
+
+            let n_inline = inline_synth.render_block(&mut rng_inline);
+            let mut tmp = vec![0i16; n_inline];
+            let read_inline = inline_synth.read_audio_output(&mut tmp);
+            inline_samples.extend_from_slice(&tmp[..read_inline]);
+
+            let block_len = pipe_synth.pending_block_length();
+            let noise = draw_block_noise(&mut rng_pipe, 1, block_len);
+            let threads = pipe_synth.channel_threads();
+            pipeline.dispatch(&mut pipe_synth, noise, block_len, 8, threads);
+            assert!(pipeline.is_rendering());
+
+            pipeline.collect(&mut pipe_synth);
+            assert!(!pipeline.is_rendering());
+            assert_eq!(pipeline.pending().len(), read_inline);
+
+            // Collect on idle pipeline is a no-op.
+            pipeline.collect(&mut pipe_synth);
+
+            let mut drain = vec![0i16; 64];
+            while !pipeline.pending().is_empty() {
+                let got = pipeline.read(&mut drain);
+                async_samples.extend_from_slice(&drain[..got]);
+            }
+        }
+
+        assert!(!inline_samples.is_empty());
+        assert_eq!(async_samples, inline_samples);
+    }
+}

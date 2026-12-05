@@ -72,6 +72,7 @@ engine drives it: `--dyno 3000` reports the engine's output as -torque.
 ";
 
 /// What the command line asked for.
+#[derive(Debug)]
 pub struct Options {
     pub script: String,
     pub seconds: f64,
@@ -742,4 +743,59 @@ pub fn print(text: &str) {
 fn number(text: &str, flag: &str) -> Result<f64, String> {
     text.parse()
         .map_err(|_| format!("{} wants a number, not `{}`", flag, text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Options, String> {
+        Options::parse(args.iter().map(|s| s.to_string()).collect())
+    }
+
+    #[test]
+    fn options_parse_accepts_inline_values_and_replaces_default_search() {
+        let opts = parse(&[
+            "assets/main.mr",
+            "--seconds=1.5",
+            "--fps=30",
+            "--throttle=0.25",
+            "--clutch=0.5",
+            "--shift=0.2",
+            "--starter=0.4",
+            "--dyno=2500",
+            "--gear=2",
+            "--lift=1.0",
+            "--search=custom_es",
+            "--no-async-audio",
+        ])
+        .unwrap();
+
+        assert_eq!(opts.script, "assets/main.mr");
+        assert_eq!(opts.seconds, 1.5);
+        assert_eq!(opts.fps, 30.0);
+        assert_eq!(opts.throttle, 0.25);
+        assert_eq!(opts.clutch, 0.5);
+        assert_eq!(opts.shift_seconds, 0.2);
+        assert_eq!(opts.starter_seconds, 0.4);
+        assert_eq!(opts.dyno, Some(2500.0));
+        assert_eq!(opts.gear, Some(2));
+        assert_eq!(opts.lift_seconds, Some(1.0));
+        assert_eq!(opts.search, vec!["custom_es"]);
+        assert!(!opts.async_audio);
+    }
+
+    #[test]
+    fn options_parse_rejects_out_of_range_and_malformed_inputs() {
+        assert!(parse(&["a.mr", "--seconds", "0"]).unwrap_err().contains("--seconds"));
+        assert!(parse(&["a.mr", "--fps", "0.5"]).unwrap_err().contains("--fps"));
+        assert!(parse(&["a.mr", "--clutch", "-0.1"]).unwrap_err().contains("--clutch"));
+        assert!(parse(&["a.mr", "--shift", "-0.5"]).unwrap_err().contains("--shift"));
+        assert!(parse(&["a.mr", "--starter", "-1"]).unwrap_err().contains("--starter"));
+        assert!(parse(&["a.mr", "--dyno", "0"]).unwrap_err().contains("--dyno"));
+        assert!(parse(&["a.mr", "--gear", "1.5"]).unwrap_err().contains("--gear"));
+        assert!(parse(&["a.mr", "--seconds"]).unwrap_err().contains("needs a value"));
+        assert!(parse(&["a.mr", "--fps", "abc"]).unwrap_err().contains("wants a number"));
+        assert!(parse(&["a.mr", "b.mr"]).unwrap_err().contains("two scripts"));
+    }
 }

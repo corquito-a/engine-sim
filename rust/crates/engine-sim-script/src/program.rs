@@ -955,10 +955,12 @@ impl Program {
 
             // `ObjectReferenceNode::_evaluate` sets its output to itself and
             // reads its inputs into its parameter fields; the object is generated
-            // on demand. Nothing to do at run time.
+            // on demand. Pure value/channel/conversion/arithmetic nodes compute
+            // on demand in `values.rs`, `function`/`fuel` materialize lazily,
+            // and `ignition_wire`/`engine` are populated by actions (`set_engine`,
+            // `add_cylinder`).
+            c if is_pure_or_on_demand_builtin(c) => Ok(()),
 
-            // `IntProbeNode` computes its input into a local and drops it, and
-            // every other class computes on demand.
             _ => Ok(()),
         }
     }
@@ -1114,5 +1116,135 @@ impl Program {
             .connection?;
 
         self.graph.value_of(port)
+    }
+}
+
+/// Pure type/literal/arithmetic/conversion nodes evaluated on demand by `values`,
+/// plus handle/lazy-materialized nodes (`engine`, `function`, `fuel`,
+/// `ignition_wire`) whose parameters are consumed by `set_engine` or `build`.
+fn is_pure_or_on_demand_builtin(class: &str) -> bool {
+    matches!(
+        class,
+        "float"
+            | "int"
+            | "bool"
+            | "string"
+            | "vector"
+            | "engine_channel"
+            | "crankshaft_channel"
+            | "rod_journal_channel"
+            | "connecting_rod_channel"
+            | "piston_channel"
+            | "cylinder_bank_channel"
+            | "function_channel"
+            | "cylinder_head_channel"
+            | "camshaft_channel"
+            | "intake_channel"
+            | "exhaust_system_channel"
+            | "ignition_module_channel"
+            | "ignition_wire_channel"
+            | "fuel_channel"
+            | "impulse_response_channel"
+            | "valvetrain_channel"
+            | "vehicle_channel"
+            | "transmission_channel"
+            | "throttle_channel"
+            | "literal_float"
+            | "literal_string"
+            | "literal_int"
+            | "literal_bool"
+            | "int_to_float"
+            | "int_to_string"
+            | "string_to_int"
+            | "float_to_string"
+            | "string_to_float"
+            | "float_negate"
+            | "float_divide"
+            | "float_multiply"
+            | "float_add"
+            | "float_subtract"
+            | "float_positive"
+            | "int_multiply"
+            | "int_add"
+            | "int_subtract"
+            | "int_divide"
+            | "int_negate"
+            | "int_positive"
+            | "bool_negate"
+            | "string_add"
+            | "vector_constructor"
+            | "vector_add"
+            | "vector_subtract"
+            | "vector_multiply"
+            | "vector_divide"
+            | "vector_negate"
+            | "vector_positive"
+            | "int_probe"
+            | "k_28inH2O"
+            | "k_carb"
+            | "engine"
+            | "function"
+            | "fuel"
+            | "ignition_wire"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::builtin_types::{BUILTIN_NODE_TYPES, PIRANHA_BUILTIN_NODE_TYPES};
+    use crate::graph::class_name;
+
+    const EXECUTED_BUILTINS: &[&str] = &[
+        "console_out",
+        "console_in",
+        "throw_runtime_error",
+        "add_sample",
+        "generate_harmonic_cam_lobe",
+        "piston",
+        "connecting_rod",
+        "crankshaft",
+        "vehicle",
+        "transmission",
+        "add_gear",
+        "set_vehicle",
+        "set_transmission",
+        "rod_journal",
+        "add_rod_journal",
+        "add_cylinder",
+        "cylinder_bank",
+        "set_cylinder_head",
+        "set_application_settings",
+        "intake",
+        "exhaust_system",
+        "impulse_response",
+        "cylinder_head",
+        "ignition_module",
+        "connect_ignition_wire",
+        "camshaft",
+        "add_lobe",
+        "standard_valvetrain",
+        "vtec_valvetrain",
+        "direct_throttle_linkage",
+        "governor",
+        "add_slave_journal",
+        "add_cylinder_bank",
+        "add_crankshaft",
+        "add_ignition_module",
+        "set_engine",
+    ];
+
+    #[test]
+    fn every_builtin_node_type_is_accounted_for_in_program_run() {
+        for builtin in BUILTIN_NODE_TYPES
+            .iter()
+            .chain(PIRANHA_BUILTIN_NODE_TYPES.iter())
+        {
+            let name = class_name(builtin).expect("builtin prefix");
+            assert!(
+                EXECUTED_BUILTINS.contains(&name) || is_pure_or_on_demand_builtin(name),
+                "builtin `{builtin}` (`{name}`) is neither executed nor listed as pure/on-demand in program.rs"
+            );
+        }
     }
 }

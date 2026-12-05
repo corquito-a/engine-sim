@@ -102,6 +102,7 @@ DECAY_LIFT_SECONDS=1.5   # 1.5 s wide open, 0.5 s coasting
 LADDER_FRAMES=30         # 0.5 s at each speed: long enough for the filters and
                          # the impulse response to be at rest at that speed
 LADDER_POINTS=8
+TOPOLOGY_PULL_FRAMES=60  # 1.0 s pull for topologies omitted from the 3-mode sweep
 
 ENGINES=(
     atg-video-1_01_honda_trx520
@@ -119,27 +120,30 @@ ENGINES=(
     atg-video-2_11_merlin_v12
 )
 
+# Distinct layouts (I6, odd-fire V6, cross-plane V8, V10, 65-degree V12)
+# verified with a 1 s wide-open pull so audio parity spans every topology.
+TOPOLOGY_PULL_ENGINES=(
+    atg-video-2_03_2jz
+    atg-video-2_05_odd_fire_v6
+    atg-video-2_07_gm_ls
+    atg-video-2_10_lfa_v10
+    atg-video-2_12_ferrari_412_t2
+)
+
 # The repository root, not `rust/`: the impulse-response paths the scripts name
 # are resolved through the search paths these harnesses share, and from the root
 # both sides print them the same way. CI starts in `rust/`, a gate that only
 # passes from one directory is not a gate.
 cd "$REPO_ROOT"
 
-# Engines whose samples the *reference* does not reproduce yet. They are still
-# rendered, still hashed and still gated against the baseline -- a step 4 change
-# that moves their sound is caught like any other -- but the comparison against
-# the reference is reported rather than required, because the difference is
-# older than this gate and is being tracked separately (docs/plan-item4.md 2.3).
-# An entry that starts matching fails the gate, so the list cannot rot.
-# Empty as of the governor port: the Kohler was the one entry, the gap was the
-# port missing `__engine_sim__governor` rather than anything the reference did,
-# and the port now matches it in all three drives (docs/plan-item4.md 2.3).
+# Engines whose samples the *reference* does not reproduce yet.
+# `atg-video-1_02_kohler_ch750` closed when `governor` wired into `engine-sim-script`.
 KNOWN_PARITY_GAPS=()
 
 is_known_gap() {
     local engine="$1" gap
 
-    for gap in "${KNOWN_PARITY_GAPS[@]}"; do
+    for gap in ${KNOWN_PARITY_GAPS[@]+"${KNOWN_PARITY_GAPS[@]}"}; do
         [ "$gap" = "$engine" ] && return 0
     done
 
@@ -150,9 +154,10 @@ RESULTS="$WORK/results.txt"
 : > "$RESULTS"
 
 # `PARITY_ENGINES` narrows the matrix while debugging; the gate always runs all
-# thirteen, and the baseline covers all thirteen.
+# thirteen plus the 1 s topology pull engines, and the baseline covers them all.
 if [ -n "${PARITY_ENGINES:-}" ]; then
     read -ra ENGINES <<< "$PARITY_ENGINES"
+    TOPOLOGY_PULL_ENGINES=()
 fi
 
 FAILURES=0
@@ -288,7 +293,32 @@ for engine in "${ENGINES[@]}"; do
     [ "$KEEP" -eq 1 ] || rm -f "$WORK/$engine".pull.* "$WORK/$engine".decay.* "$WORK/$engine".ladder.*
 done
 
-echo "== $RUNS runs (${#ENGINES[@]} engines x {pull, decay, 8-point ladder}) =="
+for engine in ${TOPOLOGY_PULL_ENGINES[@]+"${TOPOLOGY_PULL_ENGINES[@]}"}; do
+    "$IR_DUMP" "$HERE/engines/engines_$engine.mr" > "$WORK/$engine.ir" 2>/dev/null \
+        || { echo "FAIL: the port could not dump the IR of $engine"; FAILURES=$((FAILURES + 1)); continue; }
+
+    ENGINE_DIVERGED=0
+    if render "$engine" pull pull "$TOPOLOGY_PULL_FRAMES"; then
+        trace="$WORK/$engine.pull.pull.port"
+        hashes=$(python3 "$HERE/audio_hash.py" "$trace")
+        printf '%s\t%s\t%s\n' "$engine" pull "$hashes" >> "$RESULTS"
+        SAMPLES=$((SAMPLES + $(echo "$hashes" | cut -d' ' -f1)))
+    else
+        [ "$KEEP" -eq 1 ] || rm -f "$WORK/$engine".pull.*
+        continue
+    fi
+
+    if [ "$ENGINE_DIVERGED" -ne 0 ]; then
+        echo "FAIL: $engine differs from the reference on 1 s pull"
+        FAILURES=$((FAILURES + 1))
+    else
+        echo "-- $engine: 1 s pull in step"
+    fi
+
+    [ "$KEEP" -eq 1 ] || rm -f "$WORK/$engine".pull.*
+done
+
+echo "== $RUNS runs (${#ENGINES[@]} engines x {pull, decay, 8-point ladder} + ${#TOPOLOGY_PULL_ENGINES[@]} x 1s pull) =="
 echo "== ${#KNOWN_PARITY_GAPS[@]} known reference gap(s): ${KNOWN_PARITY_GAPS[*]:-none} =="
 echo "== $SAMPLES samples across the matrix =="
 

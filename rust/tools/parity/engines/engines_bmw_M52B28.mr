@@ -1,0 +1,8 @@
+import "engine_sim.mr"
+import "../../../../assets/engines/bmw/M52B28.mr" as eng
+
+public node start {
+    set_engine(eng::M52B28())
+}
+
+start()

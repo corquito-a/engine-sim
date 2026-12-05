@@ -270,7 +270,7 @@ impl Function {
 
             let w = self
                 .gaussian_filter
-                .evaluate((self.x[iu] - x) / filter_radius);
+                .evaluate((self.x[iu] - x) / self.filter_radius);
             sum += w * self.y[iu];
             total_weight += w;
             i -= 1;
@@ -285,7 +285,7 @@ impl Function {
 
             let w = self
                 .gaussian_filter
-                .evaluate((self.x[iu] - x) / filter_radius);
+                .evaluate((self.x[iu] - x) / self.filter_radius);
             sum += w * self.y[iu];
             total_weight += w;
             i += 1;

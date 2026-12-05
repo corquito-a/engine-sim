@@ -1,0 +1,8 @@
+import "engine_sim.mr"
+import "../../../../assets/engines/audi/i5.mr" as eng
+
+public node start {
+    set_engine(eng::audi_i5_2_2L())
+}
+
+start()
