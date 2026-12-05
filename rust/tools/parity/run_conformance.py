@@ -78,6 +78,17 @@ def main():
     if not REFERENCE.exists():
         sys.exit(f"missing {REFERENCE}; run tools/parity/run_script_parity.sh first")
 
+    build = run(
+        [
+            "bash",
+            "-c",
+            "source tools/parity/toolchain.sh && cargo build --release --locked --offline --example ir_dump --example error_dump",
+        ],
+        cwd=str(RUST),
+    )
+    if build.returncode != 0:
+        sys.exit(build.stderr or build.stdout or "failed to build ir_dump and error_dump")
+
     fixtures = sorted(FIXTURES.rglob("*.mr"))
     if args.fixtures:
         wanted = set(args.fixtures)

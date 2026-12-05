@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Test runs stand in the repository root, which is where the default import
 /// search paths (`../../es/`, `../es/`, `es/`) and `assets/main.mr` make sense.
@@ -35,9 +36,12 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-/// A scratch path under the system temporary directory, unique per test.
+/// A scratch path under the system temporary directory, unique per call.
 fn scratch(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("engine-sim-cli-{}-{}", std::process::id(), name))
+    static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    std::env::temp_dir().join(format!("engine-sim-cli-{pid}-{id}-{name}"))
 }
 
 /// The summary's `rpm <min> to <max> (final <final>)` line, as a number.
@@ -297,7 +301,7 @@ fn the_engine_runs_once_the_starter_is_released() {
 fn async_and_inline_audio_produce_identical_wav_and_csv_matches_frame_count() {
     let wav_async = scratch("async.wav");
     let wav_inline = scratch("inline.wav");
-    let csv = scratch("run.csv");
+    let csv = scratch("async-inline.csv");
 
     let a = run(&[
         "assets/main.mr",
