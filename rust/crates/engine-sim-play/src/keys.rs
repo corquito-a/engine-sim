@@ -201,12 +201,7 @@ impl Keyboard {
 }
 
 /// Apply one decoded key action without requiring terminal raw mode.
-fn apply_action(
-    action: Action,
-    starter: &mut bool,
-    throttle: &mut f64,
-    simulator: &mut Simulator,
-) {
+fn apply_action(action: Action, starter: &mut bool, throttle: &mut f64, simulator: &mut Simulator) {
     match action {
         Action::ToggleIgnition => {
             simulator.engine.ignition.enabled = !simulator.engine.ignition.enabled;
@@ -264,23 +259,49 @@ mod tests {
             root.join("es").to_string_lossy().into_owned(),
             root.join("assets").to_string_lossy().into_owned(),
         ];
-        let mut program = engine_sim_cli::load(&opts, &engine_sim_cli::search_paths(&opts)).unwrap();
+        let mut program =
+            engine_sim_cli::load(&opts, &engine_sim_cli::search_paths(&opts)).unwrap();
         let mut simulator = engine_sim_cli::build(&mut program, &opts).unwrap();
         let mut starter = false;
         let mut throttle = 0.0;
 
         let initial_ignition = simulator.engine.ignition.enabled;
-        apply_action(Action::ToggleIgnition, &mut starter, &mut throttle, &mut simulator);
+        apply_action(
+            Action::ToggleIgnition,
+            &mut starter,
+            &mut throttle,
+            &mut simulator,
+        );
         assert_eq!(simulator.engine.ignition.enabled, !initial_ignition);
-        apply_action(Action::ToggleIgnition, &mut starter, &mut throttle, &mut simulator);
+        apply_action(
+            Action::ToggleIgnition,
+            &mut starter,
+            &mut throttle,
+            &mut simulator,
+        );
         assert_eq!(simulator.engine.ignition.enabled, initial_ignition);
 
-        apply_action(Action::ToggleStarter, &mut starter, &mut throttle, &mut simulator);
+        apply_action(
+            Action::ToggleStarter,
+            &mut starter,
+            &mut throttle,
+            &mut simulator,
+        );
         assert!(starter);
-        apply_action(Action::ToggleStarter, &mut starter, &mut throttle, &mut simulator);
+        apply_action(
+            Action::ToggleStarter,
+            &mut starter,
+            &mut throttle,
+            &mut simulator,
+        );
         assert!(!starter);
 
-        apply_action(Action::Throttle(0.2), &mut starter, &mut throttle, &mut simulator);
+        apply_action(
+            Action::Throttle(0.2),
+            &mut starter,
+            &mut throttle,
+            &mut simulator,
+        );
         assert_eq!(throttle, 0.2);
         assert_eq!(simulator.engine.get_speed_control(), 0.2);
     }

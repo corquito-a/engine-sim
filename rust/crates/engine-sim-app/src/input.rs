@@ -430,11 +430,7 @@ mod tests {
                     Trigger::Idle => "Idle",
                 };
 
-                (
-                    binding.line,
-                    binding.key.source_name().to_string(),
-                    trigger,
-                )
+                (binding.line, binding.key.source_name().to_string(), trigger)
             })
             .collect();
 
@@ -568,12 +564,7 @@ mod tests {
 
         assert_eq!(
             settings,
-            vec![
-                (Key::Q, 0.01),
-                (Key::W, 0.1),
-                (Key::E, 0.2),
-                (Key::R, 1.0),
-            ]
+            vec![(Key::Q, 0.01), (Key::W, 0.1), (Key::E, 0.2), (Key::R, 1.0),]
         );
     }
 }

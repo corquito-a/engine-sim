@@ -141,7 +141,11 @@ fn timing_is_one_line_on_stderr() {
     assert!(fields[3].parse::<f64>().is_ok(), "{line}");
 
     // And the report is still on stdout, because the line went to stderr.
-    assert!(stdout(&output).contains("engine    "), "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains("engine    "),
+        "{}",
+        stdout(&output)
+    );
 }
 
 /// `--app-state` is a question about the script, not a run: it prints the
@@ -340,11 +344,25 @@ fn async_and_inline_audio_produce_identical_wav_and_csv_matches_frame_count() {
     let csv_text = std::fs::read_to_string(&csv).unwrap();
     let lines: Vec<&str> = csv_text.lines().collect();
     assert!(lines[0].starts_with("frame,time_s,rpm,vehicle_kmh,crank_rad_s,throttle,"));
-    assert_eq!(lines.len(), 12, "header + 11 frames covering 0.2s at 60 fps");
+    assert_eq!(
+        lines.len(),
+        12,
+        "header + 11 frames covering 0.2s at 60 fps"
+    );
     // `--throttle 1.0` opens the linkage (`throttle = 0.0`), then `--lift 0.1` closes it (`1.0`).
     let early_throttle: f64 = lines[2].split(',').nth(5).unwrap().parse().unwrap();
-    let late_throttle: f64 = lines.last().unwrap().split(',').nth(5).unwrap().parse().unwrap();
-    assert!(early_throttle < 0.1 && late_throttle > 0.9, "{early_throttle} -> {late_throttle}");
+    let late_throttle: f64 = lines
+        .last()
+        .unwrap()
+        .split(',')
+        .nth(5)
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        early_throttle < 0.1 && late_throttle > 0.9,
+        "{early_throttle} -> {late_throttle}"
+    );
 
     let _ = std::fs::remove_file(&wav_async);
     let _ = std::fs::remove_file(&wav_inline);

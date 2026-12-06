@@ -178,7 +178,10 @@ impl Configuration {
     pub fn app_state_lines(&self) -> Vec<String> {
         let mut lines = Vec::with_capacity(17);
 
-        lines.push(format!("start_fullscreen\t{}", self.start_fullscreen as i32));
+        lines.push(format!(
+            "start_fullscreen\t{}",
+            self.start_fullscreen as i32
+        ));
         lines.push(format!("power_units\t{}", self.power_units));
         lines.push(format!("torque_units\t{}", self.torque_units));
         lines.push(format!("speed_units\t{}", self.speed_units));
@@ -199,7 +202,10 @@ impl Configuration {
             ("green", self.green),
         ] {
             let [r, g, b, a] = color.bits();
-            lines.push(format!("color_{}\t{:08x} {:08x} {:08x} {:08x}", name, r, g, b, a));
+            lines.push(format!(
+                "color_{}\t{:08x} {:08x} {:08x} {:08x}",
+                name, r, g, b, a
+            ));
         }
 
         lines
@@ -395,6 +401,9 @@ mod tests {
             "color_background\t3b8fe616 3ba9c9b7 3bc63549 3f800000"
         );
         assert_eq!(lines[11], "color_pink\t3f6571e9 3e979f71 3f03d1a7 3f800000");
-        assert_eq!(lines[16], "color_green\t3f02460e 3f2fca9e 3e10a754 3f800000");
+        assert_eq!(
+            lines[16],
+            "color_green\t3f02460e 3f2fca9e 3e10a754 3f800000"
+        );
     }
 }

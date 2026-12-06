@@ -12,7 +12,8 @@ use std::io::{BufWriter, Write};
 
 /// Writes `samples` as a mono 16-bit PCM wave file at `sample_rate`.
 pub fn write(path: &str, samples: &[i16], sample_rate: u32) -> Result<(), String> {
-    let file = File::create(path).map_err(|error| format!("could not write {}: {}", path, error))?;
+    let file =
+        File::create(path).map_err(|error| format!("could not write {}: {}", path, error))?;
     let mut file = BufWriter::new(file);
 
     let data_size = (samples.len() * 2) as u32;
@@ -79,7 +80,13 @@ mod tests {
         assert_eq!(bytes.len(), 44 + 10);
 
         assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 36 + 10);
-        assert_eq!(i16::from_le_bytes(bytes[50..52].try_into().unwrap()), i16::MIN);
-        assert_eq!(i16::from_le_bytes(bytes[52..54].try_into().unwrap()), i16::MAX);
+        assert_eq!(
+            i16::from_le_bytes(bytes[50..52].try_into().unwrap()),
+            i16::MIN
+        );
+        assert_eq!(
+            i16::from_le_bytes(bytes[52..54].try_into().unwrap()),
+            i16::MAX
+        );
     }
 }

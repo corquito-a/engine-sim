@@ -249,8 +249,26 @@ fn null_device_csv_matches_cli_csv() {
     let cli_csv = scratch("cli.csv");
     let play_csv = scratch("play.csv");
 
-    let a = run(&cli, &[SCRIPT, "--quiet", "--seconds", SECONDS, "--csv", cli_csv.to_str().unwrap()]);
-    let b = play(&["--null-device", SCRIPT, "--quiet", "--seconds", SECONDS, "--csv", play_csv.to_str().unwrap()]);
+    let a = run(
+        &cli,
+        &[
+            SCRIPT,
+            "--quiet",
+            "--seconds",
+            SECONDS,
+            "--csv",
+            cli_csv.to_str().unwrap(),
+        ],
+    );
+    let b = play(&[
+        "--null-device",
+        SCRIPT,
+        "--quiet",
+        "--seconds",
+        SECONDS,
+        "--csv",
+        play_csv.to_str().unwrap(),
+    ]);
     assert!(a.status.success(), "{}", stderr(&a));
     assert!(b.status.success(), "{}", stderr(&b));
 
