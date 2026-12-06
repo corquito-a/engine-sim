@@ -68,7 +68,11 @@ pub struct Framebuffer {
 impl Framebuffer {
     pub fn new(width: usize, height: usize) -> Self {
         assert!(width > 0 && height > 0);
-        Self { width, height, pixels: vec![0; width * height * 4] }
+        Self {
+            width,
+            height,
+            pixels: vec![0; width * height * 4],
+        }
     }
 
     pub fn width(&self) -> usize {
@@ -218,10 +222,9 @@ impl Framebuffer {
                         let pixel = &self.pixels[at..at + 3];
                         // Perceived luminance, integer arithmetic: no reason for
                         // the text view of a frame to involve a float.
-                        let luma = (299 * pixel[0] as u32
-                            + 587 * pixel[1] as u32
-                            + 113 * pixel[2] as u32)
-                            / 1000;
+                        let luma =
+                            (299 * pixel[0] as u32 + 587 * pixel[1] as u32 + 113 * pixel[2] as u32)
+                                / 1000;
                         if luma > 48 {
                             lit += 1;
                         }
@@ -290,7 +293,11 @@ mod tests {
         let mut frame = Framebuffer::new(64, 32);
         frame.clear(Rgba8::rgb(14, 16, 18));
         let empty = frame.to_ascii(32);
-        assert_eq!(empty.lines().count(), 8, "32 columns of 2x4 cells is 8 rows");
+        assert_eq!(
+            empty.lines().count(),
+            8,
+            "32 columns of 2x4 cells is 8 rows"
+        );
         assert!(
             empty.chars().filter(|c| *c != '\n').all(|c| c == ' '),
             "a blank frame is blank text"
@@ -299,7 +306,10 @@ mod tests {
         frame.fill_rect(0, 0, 64, 16, Rgba8::WHITE);
         let half = frame.to_ascii(32);
         let rows: Vec<&str> = half.lines().collect();
-        assert!(rows[0].chars().all(|c| c == '@'), "the white half is the top of the ramp");
+        assert!(
+            rows[0].chars().all(|c| c == '@'),
+            "the white half is the top of the ramp"
+        );
         assert!(rows[7].chars().all(|c| c == ' '), "the dark half is blank");
     }
 
@@ -310,7 +320,13 @@ mod tests {
     fn linear_colours_come_back_as_the_bytes_they_started_as() {
         use engine_sim_app::settings::srgbi_to_linear;
 
-        for rgb in [0x00_00_00u32, 0xFF_FF_FF, 0x80_40_20, 0x10_20_30, 0xEA_33_2C] {
+        for rgb in [
+            0x00_00_00u32,
+            0xFF_FF_FF,
+            0x80_40_20,
+            0x10_20_30,
+            0xEA_33_2C,
+        ] {
             let linear = srgbi_to_linear(rgb, 1.0);
             let back = Rgba8::linear(linear.r, linear.g, linear.b);
             let expected = [

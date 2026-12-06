@@ -31,9 +31,13 @@ fn main() {
     let mut args = Vec::with_capacity(N);
     let mut state = 0x2545_f491_4f6c_dd1du64;
     for _ in 0..N {
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         let base = 1e-6 + ((state >> 11) as f64 / 9_007_199_254_740_992.0) * 2.0e6;
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         let exponent = ((state >> 11) as f64 / 9_007_199_254_740_992.0) * 8.0 - 4.0;
         args.push((base, exponent));
     }
@@ -53,7 +57,12 @@ fn main() {
         values.push(black_box(engine_sim_maths::pow(black_box(x), black_box(y))));
     }
     let ours_ns = start.elapsed().as_nanos() as f64 / N as f64;
-    let worst = values.iter().zip(&reference).map(|(&a, &b)| ulp(b, a)).max().unwrap_or(0);
+    let worst = values
+        .iter()
+        .zip(&reference)
+        .map(|(&a, &b)| ulp(b, a))
+        .max()
+        .unwrap_or(0);
 
     // `exp2(y * log2 x)`, written against the platform's log2/exp2 so the number
     // is about the algorithm, not about who wrote the polynomial.
@@ -81,9 +90,20 @@ fn main() {
     let floor_ns = start.elapsed().as_nanos() as f64 / N as f64;
 
     println!("{:<10} {:>7.1} ns/call", "musl", musl_ns);
-    println!("{:<10} {:>7.1} ns/call   ({:.2}x faster, {worst} ULP from musl at worst)",
-             "ours", ours_ns, musl_ns / ours_ns);
-    println!("{:<10} {:>7.1} ns/call   ({shortcut_worst} ULP worst, {:.0}% of calls over 2 ULP)",
-             "exp2*log2", shortcut_ns, 100.0 * over_two as f64 / N as f64);
-    println!("{:<10} {:>7.1} ns/call   (wrong on purpose: the floor)", "multiply", floor_ns);
+    println!(
+        "{:<10} {:>7.1} ns/call   ({:.2}x faster, {worst} ULP from musl at worst)",
+        "ours",
+        ours_ns,
+        musl_ns / ours_ns
+    );
+    println!(
+        "{:<10} {:>7.1} ns/call   ({shortcut_worst} ULP worst, {:.0}% of calls over 2 ULP)",
+        "exp2*log2",
+        shortcut_ns,
+        100.0 * over_two as f64 / N as f64
+    );
+    println!(
+        "{:<10} {:>7.1} ns/call   (wrong on purpose: the floor)",
+        "multiply", floor_ns
+    );
 }

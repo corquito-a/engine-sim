@@ -441,7 +441,17 @@ impl Window {
             }
 
             let dc = GetDC(self.hwnd);
-            BitBlt(dc, 0, 0, copy_width, copy_height, self.memory_dc, 0, 0, SRCCOPY);
+            BitBlt(
+                dc,
+                0,
+                0,
+                copy_width,
+                copy_height,
+                self.memory_dc,
+                0,
+                0,
+                SRCCOPY,
+            );
             ReleaseDC(self.hwnd, dc);
         }
     }

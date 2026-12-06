@@ -9,7 +9,9 @@ fn main() {
     for line in stdin.lock().lines() {
         let line = line.unwrap();
         let mut parts = line.split_whitespace();
-        let (Some(x), Some(y)) = (parts.next(), parts.next()) else { continue };
+        let (Some(x), Some(y)) = (parts.next(), parts.next()) else {
+            continue;
+        };
         let (Ok(x), Ok(y)) = (u64::from_str_radix(x, 16), u64::from_str_radix(y, 16)) else {
             continue;
         };

@@ -75,7 +75,8 @@ fn checkint(iy: u64) -> i32 {
 /// True if the bits are 0, infinity or a NaN.
 #[inline]
 fn zeroinfnan(i: u64) -> bool {
-    2u64.wrapping_mul(i).wrapping_sub(1) >= 2u64.wrapping_mul(f64::INFINITY.to_bits()).wrapping_sub(1)
+    2u64.wrapping_mul(i).wrapping_sub(1)
+        >= 2u64.wrapping_mul(f64::INFINITY.to_bits()).wrapping_sub(1)
 }
 
 #[inline]
@@ -99,14 +100,22 @@ fn opt_barrier_double(x: f64) -> f64 {
 /// zero under round-to-nearest.
 #[inline]
 fn math_uflow(sign_bias: u32) -> f64 {
-    let y = if sign_bias != 0 { -asdouble(P767) } else { asdouble(P767) };
+    let y = if sign_bias != 0 {
+        -asdouble(P767)
+    } else {
+        asdouble(P767)
+    };
     y * asdouble(P767)
 }
 
 /// Overflow: `(sign ? -2^769 : 2^769) * 2^769`, i.e. a signed infinity.
 #[inline]
 fn math_oflow(sign_bias: u32) -> f64 {
-    let y = if sign_bias != 0 { -asdouble(P769) } else { asdouble(P769) };
+    let y = if sign_bias != 0 {
+        -asdouble(P769)
+    } else {
+        asdouble(P769)
+    };
     y * asdouble(P769)
 }
 
@@ -223,7 +232,11 @@ fn exp_inline(x: f64, xtail: f64, sign_bias: u32) -> f64 {
         }
         if abstop >= top12(1024.0) {
             // inf and nan are already handled.
-            return if (x.to_bits() >> 63) != 0 { math_uflow(sign_bias) } else { math_oflow(sign_bias) };
+            return if (x.to_bits() >> 63) != 0 {
+                math_uflow(sign_bias)
+            } else {
+                math_oflow(sign_bias)
+            };
         }
         // Large x is special cased below.
         abstop = 0;
@@ -330,7 +343,11 @@ pub fn pow(x: f64, y: f64) -> f64 {
                 // |y| < 2^-65, x^y ~= 1 + y*log(x).
                 return if ix > one_bits { 1.0 + y } else { 1.0 - y };
             }
-            return if (ix > one_bits) == (topy < 0x800) { math_oflow(0) } else { math_uflow(0) };
+            return if (ix > one_bits) == (topy < 0x800) {
+                math_oflow(0)
+            } else {
+                math_uflow(0)
+            };
         }
         if topx == 0 {
             // Normalize subnormal x so the exponent becomes negative.

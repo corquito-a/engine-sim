@@ -205,9 +205,8 @@ pub struct Colours {
 
 impl Colours {
     pub fn from_configuration(configuration: &Configuration) -> Self {
-        let c = |colour: engine_sim_app::settings::Rgba| {
-            Rgba8::linear(colour.r, colour.g, colour.b)
-        };
+        let c =
+            |colour: engine_sim_app::settings::Rgba| Rgba8::linear(colour.r, colour.g, colour.b);
 
         Self {
             background: c(configuration.background),
@@ -226,14 +225,20 @@ impl Colours {
 
     /// The original's defaults, for a shell with no settings file.
     pub fn default_palette() -> Self {
-        Self::from_configuration(&Configuration::from_settings(&ApplicationSettings::default()))
+        Self::from_configuration(&Configuration::from_settings(
+            &ApplicationSettings::default(),
+        ))
     }
 }
 
 /// The bar's upper bound: at least 8 000 rpm, otherwise the engine's own redline
 /// rounded up to the next thousand, so every asset's scale is its own.
 pub fn rev_scale(redline: f64) -> f64 {
-    let redline = if redline.is_finite() { redline.max(0.0) } else { 0.0 };
+    let redline = if redline.is_finite() {
+        redline.max(0.0)
+    } else {
+        0.0
+    };
     (redline / 1000.0).ceil().mul_add(1000.0, 0.0).max(8000.0)
 }
 
@@ -278,7 +283,11 @@ pub struct Dashboard {
 
 impl Dashboard {
     pub fn new(width: usize, height: usize, colours: Colours) -> Self {
-        Self { width, height, colours }
+        Self {
+            width,
+            height,
+            colours,
+        }
     }
 
     pub fn colours(&self) -> &Colours {
@@ -307,7 +316,13 @@ impl Dashboard {
         frame.stroke_rect(0, 0, w, h, c.shadow);
 
         // Title on the left, the three on/off states on the right.
-        frame.text(margin, 3 * small, small as usize, "ENGINE SIMULATOR", c.highlight1);
+        frame.text(
+            margin,
+            3 * small,
+            small as usize,
+            "ENGINE SIMULATOR",
+            c.highlight1,
+        );
         let state = format!(
             "IGNITION {}  STARTER {}  DYNO {}",
             on_off(readout.ignition),
@@ -339,7 +354,13 @@ impl Dashboard {
             frame.fill_rect(redline_x, bar_y, bar_x + bar_w - redline_x, bar_h, c.red);
         }
         let filled = (fraction(readout.rpm, max_revs) * bar_w as f64) as i32;
-        frame.fill_rect(bar_x, bar_y + small / 2, filled, bar_h - small, c.highlight2);
+        frame.fill_rect(
+            bar_x,
+            bar_y + small / 2,
+            filled,
+            bar_h - small,
+            c.highlight2,
+        );
         frame.stroke_rect(bar_x, bar_y, bar_w, bar_h, c.foreground);
 
         // A tick and a label every two thousand revs, under the bar.
@@ -364,17 +385,39 @@ impl Dashboard {
 
         // Revs, large, with the unit under it: the number a driver looks at.
         let top = bar_y + bar_h + 3 * small + small_h;
-        frame.text(margin, top, large as usize, &format!("{:.0}", readout.rpm), c.foreground);
-        frame.text(margin, top + large_h + small, small as usize, "RPM", c.foreground.dim(0.65));
+        frame.text(
+            margin,
+            top,
+            large as usize,
+            &format!("{:.0}", readout.rpm),
+            c.foreground,
+        );
+        frame.text(
+            margin,
+            top + large_h + small,
+            small as usize,
+            "RPM",
+            c.foreground.dim(0.65),
+        );
 
         // The gear, the other number a driver looks at, at the same size and in a
         // column of its own: at a quarter of the width, because a column that moved
         // with the width of the rev counter would jitter once a second.
         let gear_text = gear_label(readout.gear);
         let gear_x = w / 4;
-        let gear_colour = if readout.gear < 0 { c.foreground } else { c.yellow };
+        let gear_colour = if readout.gear < 0 {
+            c.foreground
+        } else {
+            c.yellow
+        };
         frame.text(gear_x, top, large as usize, &gear_text, gear_colour);
-        frame.text(gear_x, top + large_h + small, small as usize, "GEAR", c.foreground.dim(0.65));
+        frame.text(
+            gear_x,
+            top + large_h + small,
+            small as usize,
+            "GEAR",
+            c.foreground.dim(0.65),
+        );
 
         // The three gauges, stacked: a caption and its number, spaced by the size
         // of the tallest thing in the row rather than by a guess.
@@ -394,7 +437,13 @@ impl Dashboard {
         for (index, (caption, value, unit)) in stats.iter().take(rows).enumerate() {
             let y = top + index as i32 * row_step;
             frame.text(column, y, small as usize, caption, c.foreground.dim(0.65));
-            frame.text(column, y + small_h + small, large as usize, value, c.foreground);
+            frame.text(
+                column,
+                y + small_h + small,
+                large as usize,
+                value,
+                c.foreground,
+            );
             let value_width = font::text_width(value, large as usize) as i32;
             frame.text(
                 column + value_width + small,
@@ -652,10 +701,17 @@ mod tests {
     fn the_history_is_a_ring_and_holds_the_trend() {
         let mut history = History::new(4);
         for rpm in [1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0] {
-            history.push(&Readout { rpm, exhaust_flow: rpm / 1000.0, ..steady() });
+            history.push(&Readout {
+                rpm,
+                exhaust_flow: rpm / 1000.0,
+                ..steady()
+            });
         }
         assert_eq!(history.len(), 4);
-        assert_eq!(history.rpm().collect::<Vec<_>>(), vec![3000.0, 4000.0, 5000.0, 6000.0]);
+        assert_eq!(
+            history.rpm().collect::<Vec<_>>(),
+            vec![3000.0, 4000.0, 5000.0, 6000.0]
+        );
         assert_eq!(history.flow().last(), Some(6.0));
     }
 
@@ -672,7 +728,14 @@ mod tests {
 
         let lit = |ignition: bool| {
             let mut frame = Framebuffer::new(960, 540);
-            dashboard.draw(&mut frame, &Readout { ignition, ..steady() }, &history);
+            dashboard.draw(
+                &mut frame,
+                &Readout {
+                    ignition,
+                    ..steady()
+                },
+                &history,
+            );
             let background = Colours::default_palette().background.channels();
             let written = frame
                 .pixels()
@@ -684,7 +747,10 @@ mod tests {
 
         let (waiting, waiting_hash) = lit(false);
         let (running, running_hash) = lit(true);
-        assert!(waiting > running, "the hint is two more lines: {waiting} vs {running}");
+        assert!(
+            waiting > running,
+            "the hint is two more lines: {waiting} vs {running}"
+        );
         assert_ne!(waiting_hash, running_hash);
         assert!(
             running > 0,
@@ -693,7 +759,11 @@ mod tests {
 
         // And it is the hint that changed, not the state line: the only other
         // difference between the two frames is `IGNITION OFF` against `ON`.
-        assert!(waiting - running > 100, "two lines of text: {}", waiting - running);
+        assert!(
+            waiting - running > 100,
+            "two lines of text: {}",
+            waiting - running
+        );
     }
 
     /// The transmission counts from zero with `-1` for neutral; a driver counts
@@ -722,7 +792,11 @@ mod tests {
             dashboard.draw(&mut other, &steady(), &history);
             other.xorshift()
         };
-        assert_eq!(frame.xorshift(), again, "the same readout drew two different frames");
+        assert_eq!(
+            frame.xorshift(),
+            again,
+            "the same readout drew two different frames"
+        );
         assert_ne!(frame.xorshift(), 0);
 
         // Not blank: a frame that is one colour is a layout bug, not a dashboard.
@@ -743,14 +817,36 @@ mod tests {
     /// the difference: a held dyno is not drawn like a sweeping one.
     #[test]
     fn the_dyno_says_whether_it_is_held_or_sweeping() {
-        assert_eq!(dyno_state(&Readout { dyno: false, dyno_hold: true, ..steady() }), "OFF");
+        assert_eq!(
+            dyno_state(&Readout {
+                dyno: false,
+                dyno_hold: true,
+                ..steady()
+            }),
+            "OFF"
+        );
         assert_eq!(dyno_state(&steady()), "ON");
-        assert_eq!(dyno_state(&Readout { dyno_hold: true, ..steady() }), "HOLD");
+        assert_eq!(
+            dyno_state(&Readout {
+                dyno_hold: true,
+                ..steady()
+            }),
+            "HOLD"
+        );
 
         let dashboard = Dashboard::new(960, 540, Colours::default_palette());
         let sweeping = drawn(&dashboard, &steady());
-        let held = drawn(&dashboard, &Readout { dyno_hold: true, ..steady() });
-        assert_ne!(sweeping.0, held.0, "the word is in the frame or it is decoration");
+        let held = drawn(
+            &dashboard,
+            &Readout {
+                dyno_hold: true,
+                ..steady()
+            },
+        );
+        assert_ne!(
+            sweeping.0, held.0,
+            "the word is in the frame or it is decoration"
+        );
         assert_ne!(
             sweeping.1, held.1,
             "HOLD is a letter longer than ON, so a different number of pixels"
@@ -762,12 +858,30 @@ mod tests {
     #[test]
     fn the_dyno_row_is_there_only_while_the_dyno_is() {
         let dashboard = Dashboard::new(960, 540, Colours::default_palette());
-        let slow = drawn(&dashboard, &Readout { dyno_rpm: 1000.0, ..steady() });
-        let fast = drawn(&dashboard, &Readout { dyno_rpm: 6000.0, ..steady() });
+        let slow = drawn(
+            &dashboard,
+            &Readout {
+                dyno_rpm: 1000.0,
+                ..steady()
+            },
+        );
+        let fast = drawn(
+            &dashboard,
+            &Readout {
+                dyno_rpm: 6000.0,
+                ..steady()
+            },
+        );
         assert_ne!(slow.0, fast.0, "the dyno's speed is not drawn");
 
         let on = drawn(&dashboard, &steady());
-        let off = drawn(&dashboard, &Readout { dyno: false, ..steady() });
+        let off = drawn(
+            &dashboard,
+            &Readout {
+                dyno: false,
+                ..steady()
+            },
+        );
         assert!(
             on.1 > off.1,
             "an engaged dyno draws a row of its own: {} vs {}",
@@ -777,7 +891,14 @@ mod tests {
 
         // With no dyno there is no dyno speed, so the number must not reach the
         // frame by another route.
-        let other_speed = drawn(&dashboard, &Readout { dyno: false, dyno_rpm: 0.0, ..steady() });
+        let other_speed = drawn(
+            &dashboard,
+            &Readout {
+                dyno: false,
+                dyno_rpm: 0.0,
+                ..steady()
+            },
+        );
         assert_eq!(off.0, other_speed.0, "a speed drawn with the dyno off");
     }
 
@@ -791,12 +912,19 @@ mod tests {
         controls.dyno_speed = units::rpm(3000.0);
         let driven = Driven::from(&controls);
         assert!(driven.dyno && driven.dyno_hold && !driven.starter);
-        assert!((driven.dyno_rpm - 3000.0).abs() < 1e-9, "{}", driven.dyno_rpm);
+        assert!(
+            (driven.dyno_rpm - 3000.0).abs() < 1e-9,
+            "{}",
+            driven.dyno_rpm
+        );
 
-        let folded = Readout { rpm: 4200.0, ..steady() }.driven(driven);
+        let folded = Readout {
+            rpm: 4200.0,
+            ..steady()
+        }
+        .driven(driven);
         assert!(folded.dyno && folded.dyno_hold && !folded.starter);
         assert_eq!(folded.dyno_rpm, 3000.0, "to the last place the units allow");
         assert_eq!(folded.rpm, 4200.0, "and nothing else moved");
     }
 }
-

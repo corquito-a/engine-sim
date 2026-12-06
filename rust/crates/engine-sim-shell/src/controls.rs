@@ -76,7 +76,11 @@ impl KeyTracker {
     pub fn state(&self, key: Key) -> InputState {
         let now = self.held.contains(&key);
         let before = self.previous.contains(&key);
-        InputState { pressed: now && !before, held: now, released: !now && before }
+        InputState {
+            pressed: now && !before,
+            held: now,
+            released: !now && before,
+        }
     }
 }
 
@@ -205,7 +209,12 @@ pub fn apply(
     let mut quit = None;
     for (binding, _) in &bindings {
         match binding.action {
-            Action::Quit => quit = Some(Ignored { key: binding.key, action: Action::Quit }),
+            Action::Quit => {
+                quit = Some(Ignored {
+                    key: binding.key,
+                    action: Action::Quit,
+                })
+            }
             Action::Starter => starter = true,
             // `:874-883`: `ProcessKeyDown(A)` flips the ignition.
             Action::ToggleIgnition => {
@@ -250,9 +259,10 @@ pub fn apply(
             | Action::NextRenderLayer
             | Action::PreviousRenderLayer
             | Action::DynoSpeedStep
-            | Action::Wheel { .. } => {
-                ignored.push(Ignored { key: binding.key, action: binding.action })
-            }
+            | Action::Wheel { .. } => ignored.push(Ignored {
+                key: binding.key,
+                action: binding.action,
+            }),
             Action::Throttle(_) => {}
         }
     }
@@ -388,10 +398,15 @@ mod tests {
             .map(|(_, state)| (state.pressed, state.held, state.released))
             .collect();
         assert_eq!(states.len(), 2, "Space is bound twice");
-        assert!(states.iter().all(|(pressed, held, released)| *pressed && *held && !*released));
+        assert!(states
+            .iter()
+            .all(|(pressed, held, released)| *pressed && *held && !*released));
 
         let second = tracker.update(&[Key::Space]);
-        let space = second.iter().filter(|(binding, _)| binding.key == Key::Space).count();
+        let space = second
+            .iter()
+            .filter(|(binding, _)| binding.key == Key::Space)
+            .count();
         assert!(space >= 1, "a held key still runs its held bindings");
         let state = tracker.state(Key::Space);
         assert!(!state.pressed && state.held && !state.released);
@@ -399,7 +414,13 @@ mod tests {
         let third = tracker.update(&[]);
         // Nothing fires for `Space` when it comes up: neither of its bindings is
         // an edge or an idle trigger, so the release is visible only in the state.
-        assert_eq!(third.iter().filter(|(binding, _)| binding.key == Key::Space).count(), 0);
+        assert_eq!(
+            third
+                .iter()
+                .filter(|(binding, _)| binding.key == Key::Space)
+                .count(),
+            0
+        );
         let state = tracker.state(Key::Space);
         assert!(!state.pressed && !state.held && state.released);
     }
@@ -446,7 +467,10 @@ mod tests {
 
         // The default millisecond: a 16 ms frame is nearly all of the target.
         let s = blend(0.016, 0.001);
-        assert!(s > 0.93, "a millisecond lag tracks a 60 Hz frame closely: {s}");
+        assert!(
+            s > 0.93,
+            "a millisecond lag tracks a 60 Hz frame closely: {s}"
+        );
 
         // `Space` holds it: 1.0 s, i.e. a frame moves it by about 1.6 %.
         let s = blend(0.016, 1.0);
@@ -458,7 +482,10 @@ mod tests {
         }
         // One second of frames at 60 Hz takes the pressure most of the way down,
         // which is the audible difference between a clutch and a cliff.
-        assert!(pressure < 0.4 && pressure > 0.2, "after a second: {pressure}");
+        assert!(
+            pressure < 0.4 && pressure > 0.2,
+            "after a second: {pressure}"
+        );
     }
 
     /// A shell reports what it could not do; nothing is silently dropped.
@@ -491,8 +518,16 @@ mod tests {
     fn the_throttle_target_is_recomputed_every_frame() {
         let mut tracker = KeyTracker::new();
 
-        assert_eq!(throttle_target(0.9, false, &tracker.update(&[])), 0.0, "no key, no target");
-        assert_eq!(throttle_target(0.9, true, &tracker.update(&[])), 0.9, "fine control holds it");
+        assert_eq!(
+            throttle_target(0.9, false, &tracker.update(&[])),
+            0.0,
+            "no key, no target"
+        );
+        assert_eq!(
+            throttle_target(0.9, true, &tracker.update(&[])),
+            0.9,
+            "fine control holds it"
+        );
 
         assert_eq!(
             throttle_target(0.0, false, &tracker.update(&[Key::W, Key::R])),
@@ -501,7 +536,11 @@ mod tests {
         );
         assert_eq!(throttle_target(0.0, false, &tracker.update(&[Key::R])), 1.0);
         assert_eq!(throttle_target(0.0, false, &tracker.update(&[Key::W])), 0.1);
-        assert_eq!(throttle_target(0.0, false, &tracker.update(&[])), 0.0, "released");
+        assert_eq!(
+            throttle_target(0.0, false, &tracker.update(&[])),
+            0.0,
+            "released"
+        );
     }
 
     /// The dyno sweeps, decays, lets go at the redline, holds when held, and is
@@ -515,8 +554,20 @@ mod tests {
 
         // Pulling: 500 rpm per second, so a sixtieth of a second is 8.33 rpm.
         let (mut enabled, mut speed) = (true, rpm(2000.0));
-        dyno_frame(&mut enabled, false, &mut speed, torque, redline, min, max, dt);
-        assert!((speed - rpm(2000.0 + 500.0 / 60.0)).abs() < 1e-9, "climbing: {speed}");
+        dyno_frame(
+            &mut enabled,
+            false,
+            &mut speed,
+            torque,
+            redline,
+            min,
+            max,
+            dt,
+        );
+        assert!(
+            (speed - rpm(2000.0 + 500.0 / 60.0)).abs() < 1e-9,
+            "climbing: {speed}"
+        );
         assert!(enabled);
 
         // Not pulling: it decays towards zero, and the engine's floor catches it.
@@ -527,20 +578,47 @@ mod tests {
         // At the redline it lets go and drops to nothing.
         let mut enabled_after = true;
         let mut speed = redline;
-        dyno_frame(&mut enabled_after, false, &mut speed, torque, redline, min, max, dt);
+        dyno_frame(
+            &mut enabled_after,
+            false,
+            &mut speed,
+            torque,
+            redline,
+            min,
+            max,
+            dt,
+        );
         assert!(!enabled_after, "the dyno lets go at the redline");
         assert_eq!(speed, min, "and falls back to the floor, not above it");
 
         // Held, it stays where it is, which is how a torque curve is read.
         let mut speed = rpm(4200.0);
-        dyno_frame(&mut enabled, true, &mut speed, torque, redline, min, max, dt);
+        dyno_frame(
+            &mut enabled,
+            true,
+            &mut speed,
+            torque,
+            redline,
+            min,
+            max,
+            dt,
+        );
         assert_eq!(speed, rpm(4200.0), "hold holds");
 
         // Disengaged and not held: back to zero -- then clamped up to the floor,
         // because the clamp is the application's and it applies to every path.
         let mut enabled_off = false;
         let mut speed = rpm(4200.0);
-        dyno_frame(&mut enabled_off, false, &mut speed, torque, redline, min, max, dt);
+        dyno_frame(
+            &mut enabled_off,
+            false,
+            &mut speed,
+            torque,
+            redline,
+            min,
+            max,
+            dt,
+        );
         assert_eq!(speed, min);
     }
 
@@ -557,7 +635,11 @@ mod tests {
             0.1,
             "the first key in source order wins, as the C++ if/else chain does"
         );
-        assert_eq!(simulation_speed(&tracker.update(&[])), 1.0, "real time again");
+        assert_eq!(
+            simulation_speed(&tracker.update(&[])),
+            1.0,
+            "real time again"
+        );
     }
 
     /// The throttle keys are the table's, in the table's order: `Q` before `W`
@@ -574,12 +656,7 @@ mod tests {
             .collect();
         assert_eq!(
             throttle,
-            vec![
-                (Key::Q, 0.01),
-                (Key::W, 0.1),
-                (Key::E, 0.2),
-                (Key::R, 1.0),
-            ]
+            vec![(Key::Q, 0.01), (Key::W, 0.1), (Key::E, 0.2), (Key::R, 1.0),]
         );
     }
 }

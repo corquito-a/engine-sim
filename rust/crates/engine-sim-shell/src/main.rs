@@ -133,7 +133,11 @@ struct ShellOptions {
 
 impl ShellOptions {
     fn parse(arguments: &[String]) -> Result<(Self, Vec<String>), String> {
-        let mut shell = Self { width: 960, height: 540, ..Self::default() };
+        let mut shell = Self {
+            width: 960,
+            height: 540,
+            ..Self::default()
+        };
         let mut rest = Vec::new();
         let mut arguments = arguments.iter();
 
@@ -238,7 +242,10 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         let mut frame = Framebuffer::new(shell.width, shell.height);
         dashboard.draw(&mut frame, &readout, &history);
         std::fs::write(path, frame.to_ppm()).map_err(|e| format!("{path}: {e}"))?;
-        print(&format!("wrote {path} ({}x{})\n", shell.width, shell.height));
+        print(&format!(
+            "wrote {path} ({}x{})\n",
+            shell.width, shell.height
+        ));
         if let Some(columns) = shell.text {
             print(&frame.to_ascii(columns));
         }
@@ -317,7 +324,11 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
 
     if !options.quiet {
         let mut text = engine_sim_cli::summary_of(&simulator, &options, &run, dyno);
-        text.push_str(&engine_sim_cli::wrote_lines(&options, &run, sink.samples.len()));
+        text.push_str(&engine_sim_cli::wrote_lines(
+            &options,
+            &run,
+            sink.samples.len(),
+        ));
         text.push_str(&format!(
             "rendered {} frame(s) of {}x{}\n",
             renderer.written, shell.width, shell.height
@@ -381,7 +392,8 @@ impl Controller for HeadlessRenderer {
         let readout =
             Readout::from_simulator(simulator, engine_time).driven(Driven::from(&self.controls));
         self.history.push(&readout);
-        self.dashboard.draw(&mut self.frame, &readout, &self.history);
+        self.dashboard
+            .draw(&mut self.frame, &readout, &self.history);
 
         let path = if self.every {
             let stem = self.out.strip_suffix(".ppm").unwrap_or(&self.out);
@@ -403,9 +415,11 @@ impl Controller for HeadlessRenderer {
 /// function in this file that cannot pretend.
 #[cfg(not(windows))]
 fn windows_app(_rest: &[String], _width: usize, _height: usize) -> Result<(), String> {
-    Err("the window is Windows x64 only; use --headless --frames <n> --out <file.ppm>, \
+    Err(
+        "the window is Windows x64 only; use --headless --frames <n> --out <file.ppm>, \
          which renders the same frames through the same dashboard"
-        .to_string())
+            .to_string(),
+    )
 }
 
 /// The frame loop, with a window in front of it and a sound card behind it.
@@ -766,7 +780,11 @@ impl HeldKey {
 /// `S@0:1.5,A@0.4,R@1.5:` -- a key, optionally `@<start>:<end>` in seconds.
 fn parse_hold(list: &str) -> Result<Vec<HeldKey>, String> {
     let mut schedule = Vec::new();
-    for entry in list.split(',').map(str::trim).filter(|entry| !entry.is_empty()) {
+    for entry in list
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+    {
         let (name, window) = match entry.split_once('@') {
             Some((name, window)) => (name.trim(), Some(window.trim())),
             None => (entry, None),
@@ -780,8 +798,16 @@ fn parse_hold(list: &str) -> Result<Vec<HeldKey>, String> {
                     Some((start, end)) => (start.trim(), end.trim()),
                     None => (window, ""),
                 };
-                let start = if start.is_empty() { 0.0 } else { seconds(start, entry)? };
-                let end = if end.is_empty() { f64::INFINITY } else { seconds(end, entry)? };
+                let start = if start.is_empty() {
+                    0.0
+                } else {
+                    seconds(start, entry)?
+                };
+                let end = if end.is_empty() {
+                    f64::INFINITY
+                } else {
+                    seconds(end, entry)?
+                };
                 if !(start < end) {
                     return Err(format!("--hold: {entry}: the window ends before it starts"));
                 }
@@ -866,14 +892,22 @@ mod tests {
         assert_eq!(beside(&folder), None, "no assets folder, nothing to open");
 
         std::fs::create_dir_all(folder.join("assets")).unwrap();
-        assert_eq!(beside(&folder), None, "an empty assets folder is not a script");
+        assert_eq!(
+            beside(&folder),
+            None,
+            "an empty assets folder is not a script"
+        );
 
         std::fs::write(folder.join("assets").join("main.mr"), "").unwrap();
         let arguments = beside(&folder).expect("the script is there");
         assert!(arguments[0].ends_with("main.mr"));
         assert_eq!(arguments[1], "--search");
         assert!(arguments[2].ends_with("assets"));
-        assert_eq!(arguments.len(), 3, "no `es` folder means no second search path");
+        assert_eq!(
+            arguments.len(),
+            3,
+            "no `es` folder means no second search path"
+        );
 
         std::fs::create_dir_all(folder.join("es")).unwrap();
         std::fs::write(folder.join("es").join("engine_sim.mr"), "").unwrap();
@@ -950,7 +984,10 @@ mod tests {
         assert!(parse_hold("S@1:1").is_err(), "an empty window");
         assert!(parse_hold("S@none").is_err(), "not a number");
         assert!(parse_hold("").is_err(), "no keys");
-        assert!(parse_hold("S,,").unwrap().len() == 1, "empty entries are skipped");
+        assert!(
+            parse_hold("S,,").unwrap().len() == 1,
+            "empty entries are skipped"
+        );
         assert!(parse_hold("NOTAKEY").is_err(), "no such key");
     }
 }

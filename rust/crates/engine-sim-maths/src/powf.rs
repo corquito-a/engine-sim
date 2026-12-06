@@ -16,9 +16,7 @@
 //!
 //! SPDX-License-Identifier: MIT OR Apache-2.0 WITH LLVM-exception
 
-use crate::powf_data::{
-    EXP2F_POLY, EXP2F_SHIFT_SCALED, EXP2F_TAB, POWF_LOG2_TAB, POWF_POLY,
-};
+use crate::powf_data::{EXP2F_POLY, EXP2F_SHIFT_SCALED, EXP2F_TAB, POWF_LOG2_TAB, POWF_POLY};
 
 /// `POWF_LOG2_TABLE_BITS`.
 const POWF_LOG2_TABLE_BITS: u32 = 4;
@@ -204,8 +202,7 @@ pub fn powf(x: f32, y: f32) -> f32 {
             if 2u32.wrapping_mul(ix) == 2u32.wrapping_mul(0x3f80_0000) {
                 return 1.0;
             }
-            if (2u32.wrapping_mul(ix) < 2u32.wrapping_mul(0x3f80_0000))
-                == ((iy & 0x8000_0000) == 0)
+            if (2u32.wrapping_mul(ix) < 2u32.wrapping_mul(0x3f80_0000)) == ((iy & 0x8000_0000) == 0)
             {
                 // |x|<1 && y==inf or |x|>1 && y==-inf.
                 return 0.0;

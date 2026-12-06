@@ -117,9 +117,7 @@ impl WaveOutSink {
         };
 
         let mut device: Hwaveout = 0;
-        let code = unsafe {
-            waveOutOpen(&mut device, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL)
-        };
+        let code = unsafe { waveOutOpen(&mut device, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL) };
         if code != MMSYSERR_NOERROR {
             return Err(format!("waveOutOpen failed with {code} (no audio device?)"));
         }
@@ -199,7 +197,11 @@ impl AudioSink for WaveOutSink {
             header.flags &= !WHDR_DONE;
 
             let code = unsafe {
-                waveOutWrite(self.device, &mut **header, std::mem::size_of::<WaveHdr>() as u32)
+                waveOutWrite(
+                    self.device,
+                    &mut **header,
+                    std::mem::size_of::<WaveHdr>() as u32,
+                )
             };
             if code == MMSYSERR_NOERROR {
                 self.in_flight.queue(index, count);
