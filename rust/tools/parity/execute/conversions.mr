@@ -53,4 +53,63 @@ console_out c7(data: "1.2.3=" + float_to_string(string_to_float("1.2.3")) + " | 
 console_out c8(data: "1e-5=" + float_to_string(string_to_float("1e-5")) + " | ")
 console_out c9(data: "0.1=" + float_to_string(string_to_float("0.1")) + " | ")
 console_out c10(data: "nan=" + float_to_string(float_divide(0.0, 0.0)) + " | ")
-console_out c11(data: "inf=" + float_to_string(float_divide(1.0, 0.0)))
+console_out c11(data: "inf=" + float_to_string(float_divide(1.0, 0.0)) + " | ")
+
+// Arithmetic edges on the same values: what a run must produce once the
+// conversions hand out infinities -- the IEEE result, with the sign x86 gives
+// an invalid operation (`inf * 0` and `inf - inf` are the default *negative*
+// NaN, not Rust's positive one), the flush of an underflowing product, half
+// the smallest normal (a subnormal), and an addition that overflows to
+// infinity. Neither scanner spells an exponent (`1.0e-300` lexes as `1.0`
+// followed by the identifier `e` on both sides), so the three magnitudes
+// arrive through `string_to_float`, the path c8 already pins.
+node int_channel => __piranha__int {}
+node int_literal => __piranha__literal_int {
+    alias output __out [int_channel];
+}
+node int_to_float => __piranha__int_to_float {
+    input __in [int_channel];
+    alias output __out [float_channel];
+}
+node float_add => __piranha__float_add {
+    input __in0 [float_channel];
+    input __in1 [float_channel];
+    alias output __out [float_channel];
+}
+node float_subtract => __piranha__float_subtract {
+    input __in0 [float_channel];
+    input __in1 [float_channel];
+    alias output __out [float_channel];
+}
+node float_multiply => __piranha__float_multiply {
+    input __in0 [float_channel];
+    input __in1 [float_channel];
+    alias output __out [float_channel];
+}
+node float_negate => __piranha__float_negate {
+    input __in [float_channel];
+    alias output __out [float_channel];
+}
+
+console_out c12(data: "inf*0=" + float_to_string(float_multiply(float_divide(1.0, 0.0), 0.0)) + " | ")
+console_out c13(data: "inf-inf=" + float_to_string(float_subtract(float_divide(1.0, 0.0), float_divide(1.0, 0.0))) + " | ")
+console_out c14(data: "inf+inf=" + float_to_string(float_add(float_divide(1.0, 0.0), float_divide(1.0, 0.0))) + " | ")
+console_out c15(data: "-0=" + float_to_string(float_negate(0.0)) + " | ")
+console_out c16(data: "underflow=" + float_to_string(float_multiply(string_to_float("1e-300"), string_to_float("1e-300"))) + " | ")
+console_out c17(data: "halfmin=" + float_to_string(float_divide(string_to_float("2.2250738585072014e-308"), 2.0)) + " | ")
+console_out c18(data: "big+big=" + float_to_string(float_add(string_to_float("1.7976931348623157e308"), string_to_float("1.7976931348623157e308"))) + " | ")
+console_out c19(data: "3/2f=" + float_to_string(float_divide(int_to_float(3), int_to_float(2))) + " | ")
+
+// `%g` picks its notation from the exponent the value has *after* rounding
+// to six significant digits: `999999.9` rounds up to `1000000`, whose
+// exponent (6) sends it to `1e+06`, and `0.00009999999` rounds to `0.0001`,
+// whose exponent (-4) keeps it fixed. The raw round-trip exponent picks the
+// other notation for both, so these cases pin the decision -- and the
+// trailing-zero trim on either side of it.
+console_out c20(data: "g-round=" + float_to_string(string_to_float("999999.9")) + " | ")
+console_out c21(data: "g-tie=" + float_to_string(string_to_float("999999.5")) + " | ")
+console_out c22(data: "g-fixed=" + float_to_string(string_to_float("999999.4")) + " | ")
+console_out c23(data: "g-small=" + float_to_string(string_to_float("0.00009999999")) + " | ")
+console_out c24(data: "g-small2=" + float_to_string(string_to_float("0.0000999999499")) + " | ")
+console_out c25(data: "g-round2=" + float_to_string(string_to_float("999.9999")) + " | ")
+console_out c26(data: "g-edge=" + float_to_string(string_to_float("0.0001")))
