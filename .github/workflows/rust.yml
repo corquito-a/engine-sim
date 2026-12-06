@@ -74,7 +74,7 @@ jobs:
         shell: bash
         working-directory: rust
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # `builtin_types::tests::the_piranha_table_matches_test_rules_cpp` reads
           # `dependencies/submodules/piranha/test/test_rules.cpp` and panics if it
@@ -153,7 +153,7 @@ jobs:
     steps:
       # Full history: `check_plan.py` proves that a `done` row cites a commit
       # that is actually on the branch, and a shallow clone cannot answer that.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           submodules: recursive
