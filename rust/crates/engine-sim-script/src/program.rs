@@ -88,8 +88,10 @@ impl Program {
     }
 
     /// `std::cin >> std::string`: skip whitespace, then take the run of
-    /// non-whitespace that follows. At end of input it yields an empty string,
-    /// which is what libstdc++ leaves in the target when the extraction fails.
+    /// non-whitespace that follows. At end of input it yields an empty string:
+    /// each ConsoleInputNode's target starts empty and is evaluated once, so
+    /// failed extraction leaves that node's empty target unchanged. This does
+    /// not model repeated extraction into a previously populated C++ string.
     fn next_console_word(&mut self) -> String {
         let text = self.console_input.as_bytes();
         let mut at = self.console_position;

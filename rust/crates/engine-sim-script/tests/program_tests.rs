@@ -53,6 +53,10 @@ fn fixture_stdin(script: &Path) -> String {
 }
 
 fn run(script: &Path) -> (String, String) {
+    run_with_input(script, &fixture_stdin(script))
+}
+
+fn run_with_input(script: &Path, input: &str) -> (String, String) {
     let graph = load_graph(&script.to_string_lossy(), &[]).expect("loads");
 
     let mut arena = Arena::lower(&graph.units);
@@ -63,7 +67,7 @@ fn run(script: &Path) -> (String, String) {
     arena.expand_all();
 
     let mut program = Program::new(arena.build_graph());
-    program.set_console_input(fixture_stdin(script));
+    program.set_console_input(input);
 
     let result = program.execute();
 
@@ -97,4 +101,26 @@ fn every_execute_fixture_writes_what_the_reference_writes() {
     }
 
     assert_eq!(checked, 5, "every execute fixture is checked");
+}
+
+/// Probed end-to-end against script_reference --execute with the same reads.mr
+/// and stdin bytes. Each console_in instance starts empty; exhausted input
+/// succeeds with an empty output, not a runtime error or a repeated prior word.
+#[test]
+fn console_input_eof_matches_reference() {
+    let script = execute_dir().join("reads.mr");
+    for (input, expected) in [
+        ("", "name: > !?  and "),
+        (" \t\n\r", "name: > !?  and "),
+        ("Alice", "name: > Alice!?  and "),
+        ("Alice\n", "name: > Alice!?  and "),
+        ("Alice Bob", "name: > Alice!?  and Bob"),
+        ("Alice Bob\n", "name: > Alice!?  and Bob"),
+    ] {
+        assert_eq!(
+            run_with_input(&script, input),
+            ("status: ok".to_string(), expected.to_string()),
+            "stdin {input:?}"
+        );
+    }
 }
