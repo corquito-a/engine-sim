@@ -733,6 +733,13 @@ fn literal_text(literal: &Literal) -> String {
 /// Rust's `Display` for `f64` is the shortest round-trip instead, so
 /// `0.45359237_f64 * 1.0` names a node `"0.45359237"` where the original names
 /// it `"0.453592"`; the graph gate sees that as a different node.
+///
+/// The notation decision reads the exponent *after* rounding to those six
+/// significant digits: `999999.9` rounds up to `1000000`, whose exponent (6)
+/// sends it to `1e+06` even though its round-trip exponent is 5, and
+/// `0.00009999999` rounds to `0.0001`, whose exponent (-4) keeps it fixed
+/// even though the round-trip exponent is -5. The rounded spelling is
+/// computed first and drives both the branch and its decimal count.
 pub(crate) fn cxx_float_text(value: f64) -> String {
     const PRECISION: i32 = 6;
 
@@ -747,27 +754,28 @@ pub(crate) fn cxx_float_text(value: f64) -> String {
         return if value.is_sign_negative() { "-0".to_string() } else { "0".to_string() };
     }
 
-    let scientific = format!("{value:e}");
-    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let negative = value.is_sign_negative();
+    let magnitude = value.abs();
+
+    // `%e` at `PRECISION - 1` fraction digits: the six significant digits
+    // `%g` rounds to, and the exponent X that decides the notation. Rust
+    // prints `inf` with no `e`, which falls through to exponent 0 and formats
+    // as `inf` in either branch, the way the stream writes it.
+    let rounded = format!("{:.*e}", (PRECISION - 1) as usize, magnitude);
+    let (mantissa, exponent) = rounded.split_once('e').unwrap_or((&rounded, "0"));
     let exponent: i32 = exponent.parse().unwrap_or(0);
-    let negative = mantissa.starts_with('-');
 
     let body = if exponent < -4 || exponent >= PRECISION {
         // `%e` with one fewer fraction digit than the precision, exponent
         // rebuilt the way the C++ stream spells it.
-        let decimals = (PRECISION - 1) as usize;
-        let formatted = format!("{:.*e}", decimals, value.abs());
-        let (mantissa, exponent) = formatted.split_once('e').unwrap_or((&formatted, "0"));
         let mantissa = trim_fraction(mantissa);
-        let exponent: i32 = exponent.parse().unwrap_or(0);
         let sign = if exponent < 0 { '-' } else { '+' };
-
         format!("{mantissa}e{sign}{:02}", exponent.abs())
     }
     else {
         // Fixed with `PRECISION - 1 - exponent` fraction digits, then trimmed.
         let decimals = (PRECISION - 1 - exponent).max(0) as usize;
-        trim_fraction(&format!("{:.*}", decimals, value.abs()))
+        trim_fraction(&format!("{:.*}", decimals, magnitude))
     };
 
     if negative {
@@ -808,6 +816,24 @@ mod float_text_tests {
         assert_eq!(cxx_float_text(0.0), "0");
         assert_eq!(cxx_float_text(1.0e7), "1e+07");
         assert_eq!(cxx_float_text(1.23456789e-7), "1.23457e-07");
+    }
+
+    /// `%g` chooses its notation from the exponent the value has *after*
+    /// rounding to the six significant digits, not from the round-trip
+    /// exponent: `999999.9` rounds up to `1000000` and is written `1e+06`,
+    /// and `0.00009999999` rounds to `0.0001`, which stays fixed. The raw
+    /// exponent picks the other branch for both.
+    #[test]
+    fn decides_the_notation_from_the_rounded_exponent() {
+        assert_eq!(cxx_float_text(999999.9), "1e+06");
+        assert_eq!(cxx_float_text(999999.5), "1e+06");
+        assert_eq!(cxx_float_text(999999.4), "999999");
+        assert_eq!(cxx_float_text(0.00009999999), "0.0001");
+        assert_eq!(cxx_float_text(0.0000999999499), "9.99999e-05");
+        assert_eq!(cxx_float_text(999.9999), "1000");
+        assert_eq!(cxx_float_text(0.0001), "0.0001");
+        assert_eq!(cxx_float_text(-999999.9), "-1e+06");
+        assert_eq!(cxx_float_text(-0.00009999999), "-0.0001");
     }
 
     /// `ostream` spells NaN with its sign (`nan`/`-nan`), not Rust's `NaN`,
