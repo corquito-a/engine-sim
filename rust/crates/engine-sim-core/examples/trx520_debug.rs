@@ -17,8 +17,19 @@ fn main() {
 
     println!(
         "{:>6} {:>8} {:>9} {:>9} {:>9} {:>9} {:>9} {:>9} {:>7} {:>9} {:>9} {:>9} {:>9}",
-        "step", "rpm", "vol(L)", "p(atm)", "T(K)", "fuel%", "o2%", "intake", "lit",
-        "plen", "runner", "liftI", "cycAng"
+        "step",
+        "rpm",
+        "vol(L)",
+        "p(atm)",
+        "T(K)",
+        "fuel%",
+        "o2%",
+        "intake",
+        "lit",
+        "plen",
+        "runner",
+        "liftI",
+        "cycAng"
     );
 
     for i in 0..steps {

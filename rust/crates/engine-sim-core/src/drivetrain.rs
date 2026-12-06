@@ -6,9 +6,7 @@ use std::sync::Arc;
 
 use crate::constants;
 use crate::parts::Throttle;
-use crate::scs::{
-    Constraint, ConstraintForces, Output, RigidBody, SystemState, MAX_BODY_COUNT,
-};
+use crate::scs::{Constraint, ConstraintForces, Output, RigidBody, SystemState, MAX_BODY_COUNT};
 use crate::units;
 use crate::utilities::clamp;
 use engine_sim_maths::Maths;
@@ -415,7 +413,12 @@ impl Transmission {
     }
 
     /// `Transmission::addToSystem`
-    pub fn add_to_system(&mut self, crank_body: usize, rotating_mass: usize, vehicle: Arc<Vehicle>) {
+    pub fn add_to_system(
+        &mut self,
+        crank_body: usize,
+        rotating_mass: usize,
+        vehicle: Arc<Vehicle>,
+    ) {
         self.rotating_mass = rotating_mass;
         self.vehicle = Some(vehicle);
 

@@ -136,7 +136,8 @@ impl GasSystem {
     /// `GasSystem::reset(P, T, mix)`
     pub fn reset(&mut self, p: f64, t: f64, mix: Mix) {
         self.state.n_mol = p * self.volume() / (constants::R * t);
-        self.state.e_k = t * (0.5 * self.degrees_of_freedom as f64 * self.state.n_mol * constants::R);
+        self.state.e_k =
+            t * (0.5 * self.degrees_of_freedom as f64 * self.state.n_mol * constants::R);
         self.state.mix = mix;
         self.state.momentum[0] = 0.0;
         self.state.momentum[1] = 0.0;
@@ -382,8 +383,7 @@ impl GasSystem {
         self.state.n_mol = next_n;
 
         if next_n != 0.0 {
-            self.state.mix.p_fuel =
-                (self.state.mix.p_fuel * current_n + dn * mix.p_fuel) / next_n;
+            self.state.mix.p_fuel = (self.state.mix.p_fuel * current_n + dn * mix.p_fuel) / next_n;
             self.state.mix.p_inert =
                 (self.state.mix.p_inert * current_n + dn * mix.p_inert) / next_n;
             self.state.mix.p_o2 = (self.state.mix.p_o2 * current_n + dn * mix.p_o2) / next_n;
@@ -546,7 +546,8 @@ impl GasSystem {
 
         let new_velocity_x = self.state.momentum[0] * inv_mass;
         let new_velocity_y = self.state.momentum[1] * inv_mass;
-        let new_velocity_squared = new_velocity_x * new_velocity_x + new_velocity_y * new_velocity_y;
+        let new_velocity_squared =
+            new_velocity_x * new_velocity_x + new_velocity_y * new_velocity_y;
 
         let d_e_k = 0.5 * self.mass() * (velocity_squared - new_velocity_squared);
         self.state.e_k += d_e_k;
@@ -561,8 +562,8 @@ impl GasSystem {
         system_1: &mut GasSystem,
         params: &FlowParameters,
     ) -> f64 {
-        let p_0 = system_0.pressure()
-            + system_0.dynamic_pressure(params.direction_x, params.direction_y);
+        let p_0 =
+            system_0.pressure() + system_0.dynamic_pressure(params.direction_x, params.direction_y);
         let p_1 = system_1.pressure()
             + system_1.dynamic_pressure(-params.direction_x, -params.direction_y);
 
@@ -651,8 +652,7 @@ impl GasSystem {
             let e_k_bulk_src1 = source.bulk_kinetic_energy();
             let e_k_bulk_sink1 = sink.bulk_kinetic_energy();
 
-            sink.state.e_k -=
-                (e_k_bulk_src1 + e_k_bulk_sink1) - (e_k_bulk_src0 + e_k_bulk_sink0);
+            sink.state.e_k -= (e_k_bulk_src1 + e_k_bulk_sink1) - (e_k_bulk_src0 + e_k_bulk_sink0);
         }
 
         let source_mass = source.mass();
@@ -792,12 +792,14 @@ impl GasSystem {
     /// `GasSystem::pressureEquilibriumMaxFlow(const GasSystem *b)`
     pub fn pressure_equilibrium_max_flow(&self, b: &GasSystem) -> f64 {
         if self.pressure() > b.pressure() {
-            let max_flow = (b.volume() * self.kinetic_energy() - self.volume() * b.kinetic_energy())
+            let max_flow = (b.volume() * self.kinetic_energy()
+                - self.volume() * b.kinetic_energy())
                 / (b.volume() * self.kinetic_energy_per_mol()
                     + self.volume() * self.kinetic_energy_per_mol());
             max_flow.max(0.0).min(self.n())
         } else {
-            let max_flow = (b.volume() * self.kinetic_energy() - self.volume() * b.kinetic_energy())
+            let max_flow = (b.volume() * self.kinetic_energy()
+                - self.volume() * b.kinetic_energy())
                 / (b.volume() * b.kinetic_energy_per_mol()
                     + self.volume() * b.kinetic_energy_per_mol());
             max_flow.min(0.0).max(-b.n())
@@ -1040,7 +1042,6 @@ impl GasSystem {
     pub fn state(&self) -> &State {
         &self.state
     }
-
 }
 
 #[cfg(test)]
@@ -1076,7 +1077,6 @@ impl GasSystem {
 mod tests {
     use super::*;
 
-
     /// `GasSystem::flow` as it was before the shut-valve guard: the reference
     /// body, extracted verbatim, still reached through `flow_rate`'s own
     /// `k_flow == 0` short circuit.
@@ -1085,8 +1085,8 @@ mod tests {
         system_1: &mut GasSystem,
         params: &FlowParameters,
     ) -> f64 {
-        let p_0 = system_0.pressure()
-            + system_0.dynamic_pressure(params.direction_x, params.direction_y);
+        let p_0 =
+            system_0.pressure() + system_0.dynamic_pressure(params.direction_x, params.direction_y);
         let p_1 = system_1.pressure()
             + system_1.dynamic_pressure(-params.direction_x, -params.direction_y);
 
@@ -1162,8 +1162,7 @@ mod tests {
             let e_k_bulk_src1 = source.bulk_kinetic_energy();
             let e_k_bulk_sink1 = sink.bulk_kinetic_energy();
 
-            sink.state.e_k -=
-                (e_k_bulk_src1 + e_k_bulk_sink1) - (e_k_bulk_src0 + e_k_bulk_sink0);
+            sink.state.e_k -= (e_k_bulk_src1 + e_k_bulk_sink1) - (e_k_bulk_src0 + e_k_bulk_sink0);
         }
 
         let source_mass = source.mass();
@@ -1182,8 +1181,11 @@ mod tests {
 
         // Momentum in the transferred fraction.
         if sink_cross_section != 0.0 {
-            let sink_fraction_velocity =
-                clamp((fraction_volume / sink_cross_section) / params.dt, 0.0, c_sink);
+            let sink_fraction_velocity = clamp(
+                (fraction_volume / sink_cross_section) / params.dt,
+                0.0,
+                c_sink,
+            );
             let sink_fraction_velocity_x = sink_fraction_velocity * dx;
             let sink_fraction_velocity_y = sink_fraction_velocity * dy;
             let sink_fraction_momentum_x = sink_fraction_velocity_x * fraction_mass;
@@ -1255,9 +1257,17 @@ mod tests {
     }
 
     fn states_are_identical(a: &GasSystem, b: &GasSystem, what: &str) {
-        assert_eq!(a.state.n_mol.to_bits(), b.state.n_mol.to_bits(), "{what}: n_mol");
+        assert_eq!(
+            a.state.n_mol.to_bits(),
+            b.state.n_mol.to_bits(),
+            "{what}: n_mol"
+        );
         assert_eq!(a.state.e_k.to_bits(), b.state.e_k.to_bits(), "{what}: e_k");
-        assert_eq!(a.state.volume.to_bits(), b.state.volume.to_bits(), "{what}: volume");
+        assert_eq!(
+            a.state.volume.to_bits(),
+            b.state.volume.to_bits(),
+            "{what}: volume"
+        );
         assert_eq!(
             a.state.momentum[0].to_bits(),
             b.state.momentum[0].to_bits(),
@@ -1295,10 +1305,30 @@ mod tests {
     fn a_shut_valve_is_a_no_op() {
         let cases = [
             // (p of system 0, p of system 1, temperature, momentum of system 0)
-            (units::pressure(1.0, units::ATM), units::pressure(1.0, units::ATM), units::celcius(300.0), [0.0, 0.0]),
-            (units::pressure(2.0, units::ATM), units::pressure(1.0, units::ATM), units::celcius(900.0), [0.0, 0.0]),
-            (units::pressure(1.0, units::ATM), units::pressure(3.0, units::ATM), units::celcius(400.0), [1.0e-4, -2.0e-4]),
-            (units::pressure(0.2, units::ATM), units::pressure(0.2, units::ATM), units::celcius(120.0), [0.0, 0.0]),
+            (
+                units::pressure(1.0, units::ATM),
+                units::pressure(1.0, units::ATM),
+                units::celcius(300.0),
+                [0.0, 0.0],
+            ),
+            (
+                units::pressure(2.0, units::ATM),
+                units::pressure(1.0, units::ATM),
+                units::celcius(900.0),
+                [0.0, 0.0],
+            ),
+            (
+                units::pressure(1.0, units::ATM),
+                units::pressure(3.0, units::ATM),
+                units::celcius(400.0),
+                [1.0e-4, -2.0e-4],
+            ),
+            (
+                units::pressure(0.2, units::ATM),
+                units::pressure(0.2, units::ATM),
+                units::celcius(120.0),
+                [0.0, 0.0],
+            ),
         ];
 
         let mut compared = 0;
@@ -1315,12 +1345,22 @@ mod tests {
 
                 let mut left = GasSystem::default();
                 left.initialize(p0, units::volume(40.0, units::CC), t, Mix::DEFAULT, dof);
-                left.set_geometry(units::distance(4.0, units::CM), units::distance(4.0, units::CM), 1.0, 0.0);
+                left.set_geometry(
+                    units::distance(4.0, units::CM),
+                    units::distance(4.0, units::CM),
+                    1.0,
+                    0.0,
+                );
                 left.state.momentum = momentum;
 
                 let mut right = GasSystem::default();
                 right.initialize(p1, units::volume(60.0, units::CC), t, Mix::DEFAULT, dof);
-                right.set_geometry(units::distance(5.0, units::CM), units::distance(5.0, units::CM), -1.0, 0.0);
+                right.set_geometry(
+                    units::distance(5.0, units::CM),
+                    units::distance(5.0, units::CM),
+                    -1.0,
+                    0.0,
+                );
 
                 let mut guard_left = left.clone();
                 let mut guard_right = right.clone();
@@ -1350,7 +1390,11 @@ mod tests {
                 let mut b2 = right.clone();
                 let guarded = GasSystem::flow(&mut a, &mut b, &params);
                 let reference = reference_flow(&mut a2, &mut b2, &params);
-                assert_eq!(guarded.to_bits(), reference.to_bits(), "open valve: flow differs");
+                assert_eq!(
+                    guarded.to_bits(),
+                    reference.to_bits(),
+                    "open valve: flow differs"
+                );
                 states_are_identical(&a, &a2, "open valve: system 0");
                 states_are_identical(&b, &b2, "open valve: system 1");
             }
@@ -1389,7 +1433,11 @@ mod tests {
             // share of the cases sit near M = 1.
             let c = base.c();
             let mass = base.mass();
-            let mach = if i % 2 == 0 { 0.0 + 1.4 * next() } else { 1.0 - 0.02 * next() };
+            let mach = if i % 2 == 0 {
+                0.0 + 1.4 * next()
+            } else {
+                1.0 - 0.02 * next()
+            };
             let angle = 2.0 * constants::PI * next();
             base.state.momentum[0] = mach * c * mass * angle.cos();
             base.state.momentum[1] = mach * c * mass * angle.sin();
@@ -1406,8 +1454,11 @@ mod tests {
 
             let m_x = base.state.momentum[0];
             let m_y = base.state.momentum[1];
-            let lhs = 2.0 * base.state.e_k * base.heat_capacity_ratio()
-                * units::AIR_MOLECULAR_MASS * base.n();
+            let lhs = 2.0
+                * base.state.e_k
+                * base.heat_capacity_ratio()
+                * units::AIR_MOLECULAR_MASS
+                * base.n();
             let rhs = dof as f64 * (m_x * m_x + m_y * m_y) * (1.0 + 1e-9);
             if lhs >= rhs {
                 claimed += 1;
@@ -1418,8 +1469,9 @@ mod tests {
             states_are_identical(&fast, &reference, "fast path changed the result");
         }
 
-        assert!(claimed > 100_000, "only {claimed} of 200 000 took the fast path");
+        assert!(
+            claimed > 100_000,
+            "only {claimed} of 200 000 took the fast path"
+        );
     }
-
 }
-

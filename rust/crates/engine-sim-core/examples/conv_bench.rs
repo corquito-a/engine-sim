@@ -12,8 +12,14 @@ use engine_sim_core::dsp::ConvolutionFilter;
 use std::time::Instant;
 
 fn main() {
-    let taps: usize = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(5636);
-    let samples: usize = std::env::args().nth(2).and_then(|a| a.parse().ok()).unwrap_or(88200);
+    let taps: usize = std::env::args()
+        .nth(1)
+        .and_then(|a| a.parse().ok())
+        .unwrap_or(5636);
+    let samples: usize = std::env::args()
+        .nth(2)
+        .and_then(|a| a.parse().ok())
+        .unwrap_or(88200);
 
     let mut a = ConvolutionFilter::new();
     let mut b = ConvolutionFilter::new();
@@ -54,7 +60,15 @@ fn main() {
 
     let macs = (taps * samples) as f64;
     println!("taps {taps} samples {samples}");
-    println!("one chain:  {:?}  ({:.2} G mac/s)", single, macs / single.as_secs_f64() / 1e9);
-    println!("two chains: {:?}  ({:.2} G mac/s)", paired, 2.0 * macs / paired.as_secs_f64() / 1e9);
+    println!(
+        "one chain:  {:?}  ({:.2} G mac/s)",
+        single,
+        macs / single.as_secs_f64() / 1e9
+    );
+    println!(
+        "two chains: {:?}  ({:.2} G mac/s)",
+        paired,
+        2.0 * macs / paired.as_secs_f64() / 1e9
+    );
     println!("[{acc}]");
 }

@@ -147,7 +147,11 @@ fn main() {
 
     bench!("powf(p_ratio, 1/hcr)", 9, count, |i| {
         let t = tuples[i];
-        let (p_0, p_t) = if t[1] > t[2] { (t[1], t[2]) } else { (t[2], t[1]) };
+        let (p_0, p_t) = if t[1] > t[2] {
+            (t[1], t[2])
+        } else {
+            (t[2], t[1])
+        };
         (t[7]).min(f64::powf(p_t / p_0, 1.0 / t[5]))
     });
 
@@ -200,9 +204,13 @@ fn main() {
 
     println!("# state kernels, on a system holding real momentum");
     bench!("pressure", 9, 400_000, |i| { a.pressure() });
-    bench!("dynamic_pressure", 9, 400_000, |i| { a.dynamic_pressure(1.0, 0.0) });
+    bench!("dynamic_pressure", 9, 400_000, |i| {
+        a.dynamic_pressure(1.0, 0.0)
+    });
     bench!("temperature", 9, 400_000, |i| { a.temperature() });
-    bench!("bulk_kinetic_energy", 9, 400_000, |i| { a.bulk_kinetic_energy() });
+    bench!("bulk_kinetic_energy", 9, 400_000, |i| {
+        a.bulk_kinetic_energy()
+    });
     bench!("speed of sound c()", 9, 400_000, |i| { a.c() });
 
     // The exchange itself, alternating direction so the momentum keeps moving,

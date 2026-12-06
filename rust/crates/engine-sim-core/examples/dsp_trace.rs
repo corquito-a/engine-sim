@@ -4,12 +4,12 @@
 //! `<case>,<16 hex digits of the f64>` so the two outputs can be diffed
 //! bit-for-bit (`rust/tools/parity/run_dsp_parity.sh`).
 
-use engine_sim_core::fuel::Rng;
-use engine_sim_core::synth::{AudioParameters, Synthesizer, SynthesizerParameters};
 use engine_sim_core::dsp::{
     ButterworthLowPassFilterF32, ButterworthLowPassFilterF64, ConvolutionFilter, DelayFilter,
     DerivativeFilter, JitterFilter, LevelingFilter, LowPassFilter, MinStdRand0,
 };
+use engine_sim_core::fuel::Rng;
+use engine_sim_core::synth::{AudioParameters, Synthesizer, SynthesizerParameters};
 
 fn emit(name: &str, value: f64) {
     println!("{name},{:016x}", value.to_bits());

@@ -196,9 +196,10 @@ impl Synthesizer {
 
         self.filters = vec![ProcessingFilters::default(); p.input_channel_count];
         for filters in self.filters.iter_mut() {
-            filters
-                .air_noise_low_pass
-                .set_cutoff_frequency(self.audio_parameters.air_noise_frequency_cutoff, self.audio_sample_rate);
+            filters.air_noise_low_pass.set_cutoff_frequency(
+                self.audio_parameters.air_noise_frequency_cutoff,
+                self.audio_sample_rate,
+            );
 
             filters.derivative.dt = (1.0 / self.audio_sample_rate) as f32;
 
@@ -296,8 +297,7 @@ impl Synthesizer {
 
     /// `Synthesizer::writeInput`
     pub fn write_input(&mut self, data: &[f64]) {
-        self.input_write_offset +=
-            self.audio_sample_rate as f64 / self.input_sample_rate as f64;
+        self.input_write_offset += self.audio_sample_rate as f64 / self.input_sample_rate as f64;
         if self.input_write_offset >= self.input_buffer_size as f64 {
             self.input_write_offset -= self.input_buffer_size as f64;
         }
@@ -545,7 +545,12 @@ impl Synthesizer {
                     convolve_channel(left_filter, &input_first[..n], &mut conv_first[..n], width)
                 });
                 scope.spawn(move || {
-                    convolve_channel(right_filter, &input_second[..n], &mut conv_second[..n], width)
+                    convolve_channel(
+                        right_filter,
+                        &input_second[..n],
+                        &mut conv_second[..n],
+                        width,
+                    )
                 });
             });
             return;
@@ -676,7 +681,12 @@ impl Synthesizer {
 /// `f` calls it replaces -- one lane is one sum in `f`'s order -- so the width is
 /// a speed decision and nothing else, and this function is what makes the choice
 /// per channel rather than per block.
-fn convolve_channel(filter: &mut ProcessingFilters, input: &[f32], output: &mut [f32], width: usize) {
+fn convolve_channel(
+    filter: &mut ProcessingFilters,
+    input: &[f32],
+    output: &mut [f32],
+    width: usize,
+) {
     let taps = filter.convolution.sample_count();
     let n = input.len();
     let mut i = 0;
@@ -845,7 +855,12 @@ mod tests {
 
     /// The same run, with the block's randomness drawn in advance when
     /// `prepared` -- the shape the asynchronous renderer uses.
-    fn render_blocks_with(channels: usize, width: usize, threads: usize, prepared: bool) -> Vec<i16> {
+    fn render_blocks_with(
+        channels: usize,
+        width: usize,
+        threads: usize,
+        prepared: bool,
+    ) -> Vec<i16> {
         let mut synth = block_test_synth(channels);
         let mut rng = Rng::new(7);
         let mut out = Vec::new();
@@ -925,7 +940,11 @@ mod tests {
             let inline = render_blocks_with(channels, 8, 1, false);
             let prepared = render_blocks_with(channels, 8, 1, true);
 
-            assert_ne!(inline.iter().filter(|s| **s != 0).count(), 0, "{channels} channels");
+            assert_ne!(
+                inline.iter().filter(|s| **s != 0).count(),
+                0,
+                "{channels} channels"
+            );
             assert_eq!(inline.len(), prepared.len(), "{channels} channels");
 
             if let Some(index) = inline.iter().zip(prepared.iter()).position(|(a, b)| a != b) {
@@ -948,11 +967,19 @@ mod tests {
     fn every_thread_count_renders_the_same_audio() {
         for channels in [1usize, 2] {
             let one = render_blocks(channels, 8, 1);
-            assert_ne!(one.iter().filter(|s| **s != 0).count(), 0, "{channels} channels");
+            assert_ne!(
+                one.iter().filter(|s| **s != 0).count(),
+                0,
+                "{channels} channels"
+            );
 
             for threads in [2usize, 4] {
                 let other = render_blocks(channels, 8, threads);
-                assert_eq!(one.len(), other.len(), "{channels} channels, {threads} threads");
+                assert_eq!(
+                    one.len(),
+                    other.len(),
+                    "{channels} channels, {threads} threads"
+                );
 
                 if let Some(index) = one.iter().zip(other.iter()).position(|(a, b)| a != b) {
                     panic!(

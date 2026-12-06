@@ -340,8 +340,7 @@ impl SparseMatrix {
                         i,
                         j,
                         k,
-                        scale.get(0, index as usize * STRIDE + k)
-                            * self.get(i, j, k),
+                        scale.get(0, index as usize * STRIDE + k) * self.get(i, j, k),
                     );
                 }
             }
@@ -514,7 +513,10 @@ impl SystemState {
         let cos_theta = Maths::cos(theta);
         let sin_theta = Maths::sin(theta);
 
-        (cos_theta * x - sin_theta * y + x0, sin_theta * x + cos_theta * y + y0)
+        (
+            cos_theta * x - sin_theta * y + x0,
+            sin_theta * x + cos_theta * y + y0,
+        )
     }
 
     pub fn velocity_at_point(&self, x: f64, y: f64, body: usize) -> (f64, f64) {
@@ -716,7 +718,11 @@ impl GaussSeidelSleSolver {
 
             let min_k = 1e-3_f64.max(k_data[i].abs());
             let delta = (x - k_data[i]).abs() / min_k;
-            max_difference = if delta > max_difference { delta } else { max_difference };
+            max_difference = if delta > max_difference {
+                delta
+            } else {
+                max_difference
+            };
 
             k_data[i] = x;
         }
@@ -863,7 +869,12 @@ impl RigidBodySystem {
     /// `apply_forces` plays the role of the C++ `ForceGenerator` list: the
     /// engine's combustion chambers live inside [`crate::engine::Engine`], so
     /// the caller applies them rather than the system owning them.
-    pub fn process(&mut self, dt: f64, steps: usize, apply_forces: &mut dyn FnMut(&mut SystemState)) {
+    pub fn process(
+        &mut self,
+        dt: f64,
+        steps: usize,
+        apply_forces: &mut dyn FnMut(&mut SystemState),
+    ) {
         self.populate_system_state();
         self.populate_mass_matrices();
 
@@ -1410,23 +1421,19 @@ impl Constraint for LinkConstraint {
 
         output.j_dot[0][0] = 0.0;
         output.j_dot[0][1] = 0.0;
-        output.j_dot[0][2] =
-            -cos_q3 * q3_dot * self.local_x_1 + sin_q3 * q3_dot * self.local_y_1;
+        output.j_dot[0][2] = -cos_q3 * q3_dot * self.local_x_1 + sin_q3 * q3_dot * self.local_y_1;
 
         output.j_dot[1][0] = 0.0;
         output.j_dot[1][1] = 0.0;
-        output.j_dot[1][2] =
-            -sin_q3 * q3_dot * self.local_x_1 - cos_q3 * q3_dot * self.local_y_1;
+        output.j_dot[1][2] = -sin_q3 * q3_dot * self.local_x_1 - cos_q3 * q3_dot * self.local_y_1;
 
         output.j_dot[0][3] = 0.0;
         output.j_dot[0][4] = 0.0;
-        output.j_dot[0][5] =
-            cos_q6 * q6_dot * self.local_x_2 - sin_q6 * q6_dot * self.local_y_2;
+        output.j_dot[0][5] = cos_q6 * q6_dot * self.local_x_2 - sin_q6 * q6_dot * self.local_y_2;
 
         output.j_dot[1][3] = 0.0;
         output.j_dot[1][4] = 0.0;
-        output.j_dot[1][5] =
-            sin_q6 * q6_dot * self.local_x_2 + cos_q6 * q6_dot * self.local_y_2;
+        output.j_dot[1][5] = sin_q6 * q6_dot * self.local_x_2 + cos_q6 * q6_dot * self.local_y_2;
 
         output.kd[0] = self.kd;
         output.kd[1] = self.kd;

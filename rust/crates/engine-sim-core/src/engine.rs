@@ -14,8 +14,8 @@ use crate::fuel::Fuel;
 use crate::function::Function;
 use crate::ignition::IgnitionModule;
 use crate::parts::{
-    ConnectingRod, Crankshaft, CylinderBank, CylinderHead, ExhaustSystem, Intake, Piston,
-    Throttle, ThrottleConditions, VtecConditions,
+    ConnectingRod, Crankshaft, CylinderBank, CylinderHead, ExhaustSystem, Intake, Piston, Throttle,
+    ThrottleConditions, VtecConditions,
 };
 use crate::scs::RigidBody;
 use crate::units;
@@ -48,8 +48,7 @@ pub fn place_rod(
         p_y_0 = py;
         theta_0 = theta;
 
-        let (lx, ly) =
-            master.rod_journal_position_local(rod.piston_cylinder_index.max(0) as usize);
+        let (lx, ly) = master.rod_journal_position_local(rod.piston_cylinder_index.max(0) as usize);
         l_x = lx;
         l_y = ly;
     } else {
@@ -483,9 +482,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parts::{
-        ConnectingRodParameters, CrankshaftParameters, CylinderBankParameters,
-    };
+    use crate::parts::{ConnectingRodParameters, CrankshaftParameters, CylinderBankParameters};
 
     fn simple_geometry() -> (Arc<Crankshaft>, Arc<ConnectingRod>, Arc<CylinderBank>) {
         let crank = Arc::new(Crankshaft::new(CrankshaftParameters {
@@ -535,7 +532,8 @@ mod tests {
         // The bank axis is +y (`angle = 0` gives dx = cos(pi/2) = 0, dy = 1),
         // so `s` is the distance from the crank centre to the wrist pin.
         let (_, _, _, s_mid) = place_rod(&rod, &bank, 0.0).expect("rod placeable");
-        let (_, _, _, s_min) = place_rod(&rod, &bank, 3.0 * constants::PI / 2.0).expect("rod placeable");
+        let (_, _, _, s_min) =
+            place_rod(&rod, &bank, 3.0 * constants::PI / 2.0).expect("rod placeable");
         let (_, _, _, s_max) = place_rod(&rod, &bank, constants::PI / 2.0).expect("rod placeable");
 
         // Journal at +-x: s = sqrt(L^2 - throw^2).
@@ -627,7 +625,9 @@ mod tests {
         }));
         crank.body.set(0);
         engine.crankshafts.push(crank);
-        engine.intakes.push(Intake::new(&IntakeParameters::default()));
+        engine
+            .intakes
+            .push(Intake::new(&IntakeParameters::default()));
         engine.set_governor(Governor::new(GovernorParameters {
             min_speed: 100.0,
             max_speed: 300.0,

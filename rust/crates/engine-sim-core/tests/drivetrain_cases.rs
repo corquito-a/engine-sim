@@ -32,7 +32,13 @@ const MAX_CLUTCH_TORQUE: f64 = 1356.0;
 const DT: f64 = 1.0 / 128.0;
 
 fn emit(out: &mut Vec<String>, group: &str, k: usize, field: &str, value: f64) {
-    out.push(format!("{},{:04},{},{:016x}", group, k, field, value.to_bits()));
+    out.push(format!(
+        "{},{:04},{},{:016x}",
+        group,
+        k,
+        field,
+        value.to_bits()
+    ));
 }
 
 fn rotating(inertia: f64, v_theta: f64) -> RigidBody {
@@ -109,7 +115,13 @@ pub fn lines() -> Vec<String> {
         for _ in 0..3 {
             vehicle.update(DT, &bodies);
         }
-        emit(&mut out, "distance", k, "value", vehicle.get_travelled_distance());
+        emit(
+            &mut out,
+            "distance",
+            k,
+            "value",
+            vehicle.get_travelled_distance(),
+        );
     }
 
     // 4. `Transmission::changeGear` -- the energy-conserving inertia rescale. The
@@ -147,7 +159,12 @@ pub fn lines() -> Vec<String> {
         transmission.update(DT);
 
         let mut output = Output::default();
-        Constraint::calculate(&mut transmission, &mut output, &SystemState::default(), &bodies);
+        Constraint::calculate(
+            &mut transmission,
+            &mut output,
+            &SystemState::default(),
+            &bodies,
+        );
 
         emit(&mut out, "clutch", k, "min", output.limits[0][0]);
         emit(&mut out, "clutch", k, "max", output.limits[0][1]);
@@ -187,7 +204,13 @@ pub fn lines() -> Vec<String> {
         dyno.forces.f_t[0][0] = ((k % 5) as f64 - 2.0) * 10.0;
 
         let bodies = [rotating(inertia(k), ((k % 3) as f64 - 1.0) * 50.0)];
-        emit(&mut out, "dyno_torque", k, "value", dyno.get_torque(&bodies));
+        emit(
+            &mut out,
+            "dyno_torque",
+            k,
+            "value",
+            dyno.get_torque(&bodies),
+        );
     }
 
     // 8. `StarterMotor::calculate` -- one second of cranking on both sides of

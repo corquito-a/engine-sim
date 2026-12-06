@@ -108,13 +108,21 @@ fn main() {
         emit(step, "chamber_n", chamber.system.n());
         emit(step, "chamber_mix_fuel", chamber.system.mix().p_fuel);
         emit(step, "chamber_mix_o2", chamber.system.mix().p_o2);
-        emit(step, "intake_pressure", sim.engine.intakes[0].system.pressure());
+        emit(
+            step,
+            "intake_pressure",
+            sim.engine.intakes[0].system.pressure(),
+        );
         emit(
             step,
             "runner_pressure",
             chamber.intake_runner_and_manifold.pressure(),
         );
-        emit(step, "exhaust_pressure", sim.engine.exhausts[0].system.pressure());
+        emit(
+            step,
+            "exhaust_pressure",
+            sim.engine.exhausts[0].system.pressure(),
+        );
         emit(
             step,
             "crank_cycle_angle",
@@ -123,12 +131,16 @@ fn main() {
         emit(
             step,
             "ignition_advance",
-            sim.engine
-                .ignition
-                .get_timing_advance(sim.solver.bodies[sim.engine.crankshafts[0].body.get()].v_theta),
+            sim.engine.ignition.get_timing_advance(
+                sim.solver.bodies[sim.engine.crankshafts[0].body.get()].v_theta,
+            ),
         );
         emit(step, "chamber_mix_inert", chamber.system.mix().p_inert);
-        emit(step, "chamber_volume", chamber.get_volume(&sim.solver.bodies));
+        emit(
+            step,
+            "chamber_volume",
+            chamber.get_volume(&sim.solver.bodies),
+        );
         emit(step, "chamber_lit", if chamber.lit { 1.0 } else { 0.0 });
         emit(step, "chamber_afr", chamber.last_event_afr());
         emit(
@@ -139,7 +151,11 @@ fn main() {
         {
             let attenuation = sim.filtered_engine_speed.abs().min(40.0) / 40.0;
             emit(step, "filtered_speed", sim.filtered_engine_speed);
-            emit(step, "attenuation_3", attenuation * attenuation * attenuation);
+            emit(
+                step,
+                "attenuation_3",
+                attenuation * attenuation * attenuation,
+            );
             emit(
                 step,
                 "exhaust_dp",
@@ -148,12 +164,16 @@ fn main() {
             emit(
                 step,
                 "exhaust_dyn_p",
-                chamber.exhaust_runner_and_primary.dynamic_pressure(1.0, 0.0),
+                chamber
+                    .exhaust_runner_and_primary
+                    .dynamic_pressure(1.0, 0.0),
             );
             emit(
                 step,
                 "exhaust_dyn_n",
-                chamber.exhaust_runner_and_primary.dynamic_pressure(-1.0, 0.0),
+                chamber
+                    .exhaust_runner_and_primary
+                    .dynamic_pressure(-1.0, 0.0),
             );
         }
         emit(step, "exhaust_signal", sim.exhaust_flow_staging_buffer[0]);
@@ -168,7 +188,11 @@ fn main() {
             "synth_input_size",
             sim.synthesizer.input_channels[0].data.size() as f64,
         );
-        emit(step, "synth_write_offset", sim.synthesizer.input_write_offset);
+        emit(
+            step,
+            "synth_write_offset",
+            sim.synthesizer.input_write_offset,
+        );
         emit(step, "frame_steps", sim.steps as f64);
         emit(step, "dyno_torque", sim.dyno_torque());
     }

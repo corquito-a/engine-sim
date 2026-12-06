@@ -18,7 +18,9 @@ struct Filter {
 impl Filter {
     fn new(n: usize, seed: usize) -> Self {
         Filter {
-            h: (0..n).map(|i| (((i * 31 + seed) % 97) as f32 - 48.0) / 1000.0).collect(),
+            h: (0..n)
+                .map(|i| (((i * 31 + seed) % 97) as f32 - 48.0) / 1000.0)
+                .collect(),
             r: (0..n).map(|i| ((i % 61) as f32 - 30.0) / 400.0).collect(),
             o: 0,
         }
@@ -205,7 +207,10 @@ fn main() {
                         && fr.to_bits() == b0.to_bits()
                         && fu.to_bits() == b1.to_bits();
                     if !same {
-                        println!("FAST MISMATCH n={n} phase={phase} step={s}: got {:?}", (fp, fq, fr, fu));
+                        println!(
+                            "FAST MISMATCH n={n} phase={phase} step={s}: got {:?}",
+                            (fp, fq, fr, fu)
+                        );
                         std::process::exit(1);
                     }
                 }
@@ -214,7 +219,11 @@ fn main() {
                     && r.to_bits() == b0.to_bits()
                     && u.to_bits() == b1.to_bits();
                 if !ok {
-                    println!("MISMATCH n={n} phase={phase} step={s}: got {:?} want {:?}", (p, q, r, u), (a0, a1, b0, b1));
+                    println!(
+                        "MISMATCH n={n} phase={phase} step={s}: got {:?} want {:?}",
+                        (p, q, r, u),
+                        (a0, a1, b0, b1)
+                    );
                     std::process::exit(1);
                 }
                 checked += 1;
@@ -223,8 +232,14 @@ fn main() {
     }
     println!("bit check: {checked} two-sample groups identical (every wrap phase of n = 2..39, plus 5 636)\n");
 
-    let taps: usize = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(5636);
-    let samples: usize = std::env::args().nth(2).and_then(|a| a.parse().ok()).unwrap_or(44100);
+    let taps: usize = std::env::args()
+        .nth(1)
+        .and_then(|a| a.parse().ok())
+        .unwrap_or(5636);
+    let samples: usize = std::env::args()
+        .nth(2)
+        .and_then(|a| a.parse().ok())
+        .unwrap_or(44100);
     println!("taps {taps} samples {samples}");
 
     let mut acc = 0.0f32;
@@ -251,7 +266,9 @@ fn main() {
     let mut b2 = Filter::new(taps, 7);
     let t = Instant::now();
     for _ in 0..samples / 2 {
-        let (p, q, r, s) = pair_two(&a2.h, &mut a2.r, 1.0, -1.0, &b2.h, &mut b2.r, a2.o, -1.0, 1.0);
+        let (p, q, r, s) = pair_two(
+            &a2.h, &mut a2.r, 1.0, -1.0, &b2.h, &mut b2.r, a2.o, -1.0, 1.0,
+        );
         acc += p + q + r + s;
         a2.o = step(a2.o, taps, 2);
         b2.o = a2.o;
@@ -262,7 +279,9 @@ fn main() {
     let mut b4 = Filter::new(taps, 7);
     let t = Instant::now();
     for _ in 0..samples / 2 {
-        let (p, q, r, s) = pair_two_fast(&a4.h, &mut a4.r, 1.0, -1.0, &b4.h, &mut b4.r, a4.o, -1.0, 1.0);
+        let (p, q, r, s) = pair_two_fast(
+            &a4.h, &mut a4.r, 1.0, -1.0, &b4.h, &mut b4.r, a4.o, -1.0, 1.0,
+        );
         acc += p + q + r + s;
         a4.o = step(a4.o, taps, 2);
         b4.o = a4.o;
@@ -270,9 +289,25 @@ fn main() {
     let fast = t.elapsed().as_secs_f64();
 
     let macs = (2 * taps * samples) as f64;
-    println!("f_pair  (1 sample x 2 ch, 2 chains): {:.3} s  {:.2} G mac/s", pair, macs / pair / 1e9);
-    println!("pair_two (2 samples x 2 ch, 4 chains): {:.3} s  {:.2} G mac/s", two, macs / two / 1e9);
-    println!("pair_two_fast (sliced): {:.3} s  {:.2} G mac/s", fast, macs / fast / 1e9);
-    println!("speed-up over f_pair: {:.2}x (plain {:.2}x)", pair / fast, pair / two);
+    println!(
+        "f_pair  (1 sample x 2 ch, 2 chains): {:.3} s  {:.2} G mac/s",
+        pair,
+        macs / pair / 1e9
+    );
+    println!(
+        "pair_two (2 samples x 2 ch, 4 chains): {:.3} s  {:.2} G mac/s",
+        two,
+        macs / two / 1e9
+    );
+    println!(
+        "pair_two_fast (sliced): {:.3} s  {:.2} G mac/s",
+        fast,
+        macs / fast / 1e9
+    );
+    println!(
+        "speed-up over f_pair: {:.2}x (plain {:.2}x)",
+        pair / fast,
+        pair / two
+    );
     println!("[{acc}]");
 }

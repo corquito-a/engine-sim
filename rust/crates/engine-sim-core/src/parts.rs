@@ -264,7 +264,10 @@ impl Crankshaft {
     /// `Crankshaft::getRodJournalPositionLocal`
     pub fn rod_journal_position_local(&self, i: usize) -> (f64, f64) {
         let theta = self.rod_journal_angles[i];
-        (Maths::cos(theta) * self.crank_throw, Maths::sin(theta) * self.crank_throw)
+        (
+            Maths::cos(theta) * self.crank_throw,
+            Maths::sin(theta) * self.crank_throw,
+        )
     }
 
     /// `Crankshaft::getRodJournalPositionGlobal`
@@ -384,7 +387,10 @@ impl CylinderBank {
 
     /// `CylinderBank::getPositionAboveDeck`
     pub fn position_above_deck(&self, h: f64) -> (f64, f64) {
-        (self.dx * (self.deck_height + h) + self.x, self.dy * (self.deck_height + h) + self.y)
+        (
+            self.dx * (self.deck_height + h) + self.x,
+            self.dy * (self.deck_height + h) + self.y,
+        )
     }
 
     /// `CylinderBank::boreSurfaceArea`
@@ -513,9 +519,9 @@ impl Valvetrain {
 
     pub fn intake_valve_lift(&self, cylinder: usize, crank_angle: f64, vtec: bool) -> f64 {
         match self {
-            Valvetrain::Standard { intake_camshaft, .. } => {
-                intake_camshaft.valve_lift(cylinder, crank_angle)
-            }
+            Valvetrain::Standard {
+                intake_camshaft, ..
+            } => intake_camshaft.valve_lift(cylinder, crank_angle),
             Valvetrain::Vtec {
                 intake_camshaft,
                 vtec_intake_camshaft,
@@ -551,7 +557,9 @@ impl Valvetrain {
 
     pub fn active_intake_camshaft(&self, vtec: bool) -> &Camshaft {
         match self {
-            Valvetrain::Standard { intake_camshaft, .. } => intake_camshaft,
+            Valvetrain::Standard {
+                intake_camshaft, ..
+            } => intake_camshaft,
             Valvetrain::Vtec {
                 intake_camshaft,
                 vtec_intake_camshaft,
@@ -854,7 +862,8 @@ impl Intake {
             fuel_mix,
         );
         flow_params.k_flow = self.idle_flow_k;
-        let idle_circuit_flow = GasSystem::flow(&mut self.atmosphere, &mut self.system, &flow_params);
+        let idle_circuit_flow =
+            GasSystem::flow(&mut self.atmosphere, &mut self.system, &flow_params);
 
         self.system.dissipate_excess_velocity();
         self.system.update_velocity(dt, self.velocity_decay);
@@ -1175,10 +1184,19 @@ mod tests {
         assert!((vtec.intake_valve_lift(0, 1.0, false) - 0.008).abs() < 1e-12);
         assert!((vtec.intake_valve_lift(0, 1.0, true) - 0.012).abs() < 1e-12);
         assert!((vtec.exhaust_valve_lift(0, 1.0, true) - 0.011).abs() < 1e-12);
-        assert!(std::ptr::eq(vtec.active_intake_camshaft(false), &*lo_in_arc));
+        assert!(std::ptr::eq(
+            vtec.active_intake_camshaft(false),
+            &*lo_in_arc
+        ));
         assert!(std::ptr::eq(vtec.active_intake_camshaft(true), &*hi_in_arc));
-        assert!(std::ptr::eq(vtec.active_exhaust_camshaft(false), &*lo_ex_arc));
-        assert!(std::ptr::eq(vtec.active_exhaust_camshaft(true), &*hi_ex_arc));
+        assert!(std::ptr::eq(
+            vtec.active_exhaust_camshaft(false),
+            &*lo_ex_arc
+        ));
+        assert!(std::ptr::eq(
+            vtec.active_exhaust_camshaft(true),
+            &*hi_ex_arc
+        ));
         assert!((vtec.active_intake_camshaft(false).sample_lobe(0.5) - 0.008).abs() < 1e-12);
         assert!((vtec.active_intake_camshaft(true).sample_lobe(0.5) - 0.012).abs() < 1e-12);
         assert!((vtec.active_exhaust_camshaft(true).sample_lobe(0.5) - 0.011).abs() < 1e-12);
