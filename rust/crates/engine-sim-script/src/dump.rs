@@ -48,8 +48,7 @@ fn write_token(text: &mut String, lines: bool, token: &Token) {
             if token.specified { 1 } else { 0 },
             line
         ));
-    }
-    else {
+    } else {
         text.push_str(&format!(
             "(tok {} {})",
             quote(&token.data),
@@ -63,8 +62,7 @@ fn float(value: f64) -> String {
     // the oracle side parses it back to the identical bit pattern.
     if value.is_finite() {
         format!("{:?}", value)
-    }
-    else {
+    } else {
         // Not reachable from `.mr` (the scanner has no exponent or `inf`
         // syntax) but keeps the writer total.
         quote(&value.to_string())
@@ -89,7 +87,9 @@ fn write_constant(text: &mut String, lines: bool, name: &str, token: &Token, val
 
 fn write_value(text: &mut String, lines: bool, value: &Value) {
     match value {
-        Value::Int { token, value } => write_constant(text, lines, "int", token, &value.to_string()),
+        Value::Int { token, value } => {
+            write_constant(text, lines, "int", token, &value.to_string())
+        }
         Value::Float { token, value: v } => write_constant(text, lines, "float", token, &float(*v)),
         Value::Bool { token, value } => {
             write_constant(text, lines, "bool", token, if *value { "1" } else { "0" })
@@ -105,7 +105,12 @@ fn write_value(text: &mut String, lines: bool, value: &Value) {
             write_node(text, lines, node);
             text.push(')');
         }
-        Value::Binary { token, op, left, right } => {
+        Value::Binary {
+            token,
+            op,
+            left,
+            right,
+        } => {
             let name = match op {
                 BinOp::Dot => "dot",
                 BinOp::Add => "add",
@@ -236,7 +241,10 @@ fn write_definition(text: &mut String, lines: bool, definition: &NodeDefinition,
 }
 
 fn write_import(text: &mut String, lines: bool, import: &ImportStatement) {
-    text.push_str(&format!("(import (vis {}) (lib ", import.visibility.as_str()));
+    text.push_str(&format!(
+        "(import (vis {}) (lib ",
+        import.visibility.as_str()
+    ));
     write_token(text, lines, &import.lib_name);
     text.push(')');
     if let Some(short_name) = &import.short_name {
@@ -293,7 +301,10 @@ pub fn dump_units_with(units: &[Unit], lines: bool) -> String {
         }
 
         for statement in &unit.statements {
-            if matches!(statement, Statement::Definition(_) | Statement::AutoDefinition(_)) {
+            if matches!(
+                statement,
+                Statement::Definition(_) | Statement::AutoDefinition(_)
+            ) {
                 write_statement(&mut text, lines, statement);
             }
         }

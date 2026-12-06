@@ -53,14 +53,24 @@ impl ContextArena {
             return empty;
         }
 
-        let id = self.push(ContextNode { context: None, main: false, parent: None, hash: 0 });
+        let id = self.push(ContextNode {
+            context: None,
+            main: false,
+            parent: None,
+            hash: 0,
+        });
         self.empty = Some(id);
         id
     }
 
     /// `IrContextTree(context, mainContext)`
     pub fn new_root(&mut self, context: Option<StructureId>, main: bool) -> ContextId {
-        self.push(ContextNode { context, main, parent: None, hash: 0 })
+        self.push(ContextNode {
+            context,
+            main,
+            parent: None,
+            hash: 0,
+        })
     }
 
     /// `IrContextTree::newChild`
@@ -87,7 +97,12 @@ impl ContextArena {
         context: Option<StructureId>,
         main: bool,
     ) -> ContextId {
-        self.push(ContextNode { context, main, parent: Some(parent), hash: 0 })
+        self.push(ContextNode {
+            context,
+            main,
+            parent: Some(parent),
+            hash: 0,
+        })
     }
 
     fn push(&mut self, mut node: ContextNode) -> ContextId {
@@ -236,10 +251,13 @@ impl ContextArena {
             return None;
         };
 
-        attributes.iter().copied().find(|attribute| match arena.kind(*attribute) {
-            Kind::Attribute(data) => data.definition == Some(definition),
-            _ => false,
-        })
+        attributes
+            .iter()
+            .copied()
+            .find(|attribute| match arena.kind(*attribute) {
+                Kind::Attribute(data) => data.definition == Some(definition),
+                _ => false,
+            })
     }
 
     /// `IrContextTree::isEqual`
@@ -283,7 +301,9 @@ impl ContextArena {
                     reference = reference_parent;
                 }
                 // One chain is longer: only equal if both ran out at once.
-                (left_parent, right_parent) => return left_parent.is_none() && right_parent.is_none(),
+                (left_parent, right_parent) => {
+                    return left_parent.is_none() && right_parent.is_none()
+                }
             }
         }
 
@@ -308,8 +328,7 @@ impl ContextArena {
         while let Some(candidate) = current {
             if self.is_equal(reference, candidate) {
                 return false;
-            }
-            else if self.has_parent(reference, candidate) {
+            } else if self.has_parent(reference, candidate) {
                 return true;
             }
 
@@ -319,7 +338,6 @@ impl ContextArena {
         false
     }
 }
-
 
 /// The context chain below `context`, oldest frame first -- the shape
 /// `es_script::Compiler::printError` prints as `While instantiating:`.
@@ -402,7 +420,10 @@ mod tests {
         assert!(contexts.is_equal(a, b), "same context, same depth");
 
         let a_child = contexts.new_child(a, Some(other), false);
-        assert!(!contexts.is_equal(a_child, b), "a deeper chain is not equal");
+        assert!(
+            !contexts.is_equal(a_child, b),
+            "a deeper chain is not equal"
+        );
 
         let b_child = contexts.new_child(b, Some(other), false);
         assert!(contexts.is_equal(a_child, b_child));

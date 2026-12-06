@@ -44,16 +44,24 @@ pub struct ReferenceQuery {
 impl ReferenceQuery {
     /// A query that resolves silently, in `input_context`.
     pub fn at(input_context: Option<ContextId>) -> Self {
-        ReferenceQuery { input_context, ..Default::default() }
+        ReferenceQuery {
+            input_context,
+            ..Default::default()
+        }
     }
 
     /// A query that reports what it cannot resolve (`recordErrors = true`).
     pub fn recording(input_context: Option<ContextId>) -> Self {
-        ReferenceQuery { input_context, record_errors: true, ..Default::default() }
+        ReferenceQuery {
+            input_context,
+            record_errors: true,
+            ..Default::default()
+        }
     }
 
     fn is_empty(&self, contexts: &ContextArena) -> bool {
-        self.input_context.is_none_or(|context| contexts.is_empty(context))
+        self.input_context
+            .is_none_or(|context| contexts.is_empty(context))
     }
 }
 
@@ -93,7 +101,10 @@ impl Default for ReferenceInfo {
 
 impl ReferenceInfo {
     fn reset(&mut self, query: &ReferenceQuery) {
-        *self = ReferenceInfo { new_context: query.input_context, ..Default::default() };
+        *self = ReferenceInfo {
+            new_context: query.input_context,
+            ..Default::default()
+        };
     }
 
     pub fn is_fixed_type(&self) -> bool {
@@ -105,9 +116,15 @@ impl ReferenceInfo {
     }
 
     /// `IrReferenceInfo::isFixedTypeOutside`
-    pub fn is_fixed_type_outside(&self, contexts: &ContextArena, context: Option<ContextId>) -> bool {
+    pub fn is_fixed_type_outside(
+        &self,
+        contexts: &ContextArena,
+        context: Option<ContextId>,
+    ) -> bool {
         match (self.fixed_type_context, context) {
-            (Some(fixed), Some(context)) => self.is_fixed_type() && contexts.is_outside(fixed, context),
+            (Some(fixed), Some(context)) => {
+                self.is_fixed_type() && contexts.is_outside(fixed, context)
+            }
             _ => false,
         }
     }
@@ -139,9 +156,9 @@ impl ReferenceChain {
         structure: StructureId,
         context: Option<ContextId>,
     ) -> Option<usize> {
-        self.list.iter().position(|link| {
-            link.structure == structure && contexts.same(link.context, context)
-        })
+        self.list
+            .iter()
+            .position(|link| link.structure == structure && contexts.same(link.context, context))
     }
 }
 
@@ -187,7 +204,10 @@ impl ReferenceState {
     /// which is harmless: `same()` distinguishes them, so they simply share a
     /// bucket of at most two entries.
     fn chain_key(&self, structure: StructureId, context: Option<ContextId>) -> (StructureId, u64) {
-        (structure, context.map(|id| self.contexts.hash(id)).unwrap_or(0))
+        (
+            structure,
+            context.map(|id| self.contexts.hash(id)).unwrap_or(0),
+        )
     }
 
     /// `m_expansions.lookup(context)`: `None` when nothing has been written for
@@ -224,24 +244,21 @@ impl ReferenceState {
     }
 
     /// `IrParserStructure::isInfiniteLoop`
-    pub fn is_infinite_loop(
-        &self,
-        structure: StructureId,
-        context: Option<ContextId>,
-    ) -> bool {
-        self.infinite_loops
-            .get(&structure)
-            .is_some_and(|entries| {
-                entries
-                    .iter()
-                    .any(|candidate| self.contexts.same(*candidate, context))
-            })
+    pub fn is_infinite_loop(&self, structure: StructureId, context: Option<ContextId>) -> bool {
+        self.infinite_loops.get(&structure).is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|candidate| self.contexts.same(*candidate, context))
+        })
     }
 
     /// `IrParserStructure::setInfiniteLoop`
     pub fn set_infinite_loop(&mut self, structure: StructureId, context: Option<ContextId>) {
         if !self.is_infinite_loop(structure, context) {
-            self.infinite_loops.entry(structure).or_default().push(context);
+            self.infinite_loops
+                .entry(structure)
+                .or_default()
+                .push(context);
         }
     }
 }
@@ -316,7 +333,9 @@ impl Arena {
             return (Some(structure), info);
         };
 
-        if let Some(index) = chain.search_link(&state.contexts, immediate, immediate_info.new_context) {
+        if let Some(index) =
+            chain.search_link(&state.contexts, immediate, immediate_info.new_context)
+        {
             info.failed = true;
             info.infinite_loop = Some(index);
             info.touched_main_context = immediate_info.touched_main_context;
@@ -333,9 +352,11 @@ impl Arena {
             record_infinite_loops: query.record_errors || query.record_infinite_loops,
         };
 
-        let (full_reference, nested_info) = self.reference_chained(immediate, &nested_query, chain, state);
+        let (full_reference, nested_info) =
+            self.reference_chained(immediate, &nested_query, chain, state);
 
-        info.touched_main_context = nested_info.touched_main_context || immediate_info.touched_main_context;
+        info.touched_main_context =
+            nested_info.touched_main_context || immediate_info.touched_main_context;
         info.static_type = immediate_info.static_type && nested_info.static_type;
 
         if nested_info.failed {
@@ -386,7 +407,9 @@ impl Arena {
                     if let Some(unit) = self.entry(structure).parent_unit {
                         reference = self.resolve_local_name(unit, &token.data);
                     }
-                    info.new_context = query.input_context.map(|context| state.contexts.root(context));
+                    info.new_context = query
+                        .input_context
+                        .map(|context| state.contexts.root(context));
                 }
 
                 match reference {
@@ -406,19 +429,17 @@ impl Arena {
             }
 
             // `IrValueLiteral::getImmediateReference`
-            Kind::Literal { .. } => {
-                match state.expansion(structure, query.input_context) {
-                    None => {
-                        info.reached_dead_end = true;
-                        (None, info)
-                    }
-                    Some(None) => {
-                        info.failed = true;
-                        (None, info)
-                    }
-                    Some(expansion) => (expansion, info),
+            Kind::Literal { .. } => match state.expansion(structure, query.input_context) {
+                None => {
+                    info.reached_dead_end = true;
+                    (None, info)
                 }
-            }
+                Some(None) => {
+                    info.failed = true;
+                    (None, info)
+                }
+                Some(expansion) => (expansion, info),
+            },
 
             // `IrAttribute::getImmediateReference` -- an attribute stands for
             // its value, in the same context.
@@ -464,9 +485,7 @@ impl Arena {
                         }
                     });
 
-                    if query.input_context.is_none()
-                        || query.is_empty(&state.contexts)
-                        || interface
+                    if query.input_context.is_none() || query.is_empty(&state.contexts) || interface
                     {
                         return match state.expansion(structure, query.input_context) {
                             Some(Some(expansion)) => (Some(expansion), info),
@@ -485,8 +504,9 @@ impl Arena {
                     // An unconnected input with no default.
                     info.failed = true;
                     return (None, info);
-                }
-                else if data.default_value.is_none() && data.direction == crate::ir::Direction::Output {
+                } else if data.default_value.is_none()
+                    && data.direction == crate::ir::Direction::Output
+                {
                     if data.type_definition.is_none() {
                         info.failed = true;
                         return (None, info);
@@ -553,7 +573,9 @@ impl Arena {
             },
 
             // `IrBinaryOperator::getImmediateReference`
-            Kind::Binary { op, left, right, .. } if *op == crate::ir::BinOp::Dot => {
+            Kind::Binary {
+                op, left, right, ..
+            } if *op == crate::ir::BinOp::Dot => {
                 let Kind::Label(label) = self.kind(*right) else {
                     // A dot whose right-hand side is not a label cannot occur:
                     // the parser only builds one from `data_access '.' label`.
@@ -566,7 +588,6 @@ impl Arena {
                 // expansions and infinite-loop marks live on the structures
                 // (`m_expansions` / `m_infiniteLoops`), so they are shared.
                 let (resolved_left, basic_info) = self.reference(*left, basic_query, state);
-
 
                 if basic_info.failed {
                     info.failed = true;
@@ -591,7 +612,6 @@ impl Arena {
                         public_attribute = self.resolve_local_name(skeleton, &label.data);
                     }
                 }
-
 
                 let Some(public_attribute) = public_attribute else {
                     info.failed = true;
@@ -929,15 +949,15 @@ public node literal_int => __piranha__literal_int {
         let mut state = ReferenceState::new();
         let main = state.contexts.new_root(None, true);
 
-        let (reference, info) = arena.reference(
-            label,
-            ReferenceQuery::recording(Some(main)),
-            &mut state,
-        );
+        let (reference, info) =
+            arena.reference(label, ReferenceQuery::recording(Some(main)), &mut state);
 
         assert!(reference.is_none());
         assert!(info.failed);
-        assert_eq!(info.err.as_ref().map(|err| err.code), Some(ErrorCode::UnresolvedReference));
+        assert_eq!(
+            info.err.as_ref().map(|err| err.code),
+            Some(ErrorCode::UnresolvedReference)
+        );
     }
 
     #[test]
@@ -956,11 +976,7 @@ public node literal_int => __piranha__literal_int {
         let main = state.contexts.new_root(None, true);
         let inner = state.contexts.child(main, Some(node));
 
-        let (_, info) = arena.reference(
-            label,
-            ReferenceQuery::recording(Some(inner)),
-            &mut state,
-        );
+        let (_, info) = arena.reference(label, ReferenceQuery::recording(Some(inner)), &mut state);
 
         assert!(info.failed);
         assert!(info.err.is_none());
@@ -979,11 +995,8 @@ public node literal_int => __piranha__literal_int {
         let mut state = ReferenceState::new();
         let main = state.contexts.new_root(None, true);
 
-        let (reference, info) = arena.reference(
-            attribute,
-            ReferenceQuery::recording(Some(main)),
-            &mut state,
-        );
+        let (reference, info) =
+            arena.reference(attribute, ReferenceQuery::recording(Some(main)), &mut state);
 
         assert_eq!(reference, Some(target));
         assert!(info.err.is_none());
@@ -1020,9 +1033,7 @@ public node literal_int => __piranha__literal_int {
 
     #[test]
     fn a_node_reference_is_its_alias_output_one_context_deeper() {
-        let (arena, unit_id) = resolved(
-            "node d {\n  alias output o: 5;\n  input x;\n}\nd()\n",
-        );
+        let (arena, unit_id) = resolved("node d {\n  alias output o: 5;\n  input x;\n}\nd()\n");
 
         let instance = match arena.kind(unit_id) {
             Kind::Unit(data) => data.nodes[0],
@@ -1032,22 +1043,24 @@ public node literal_int => __piranha__literal_int {
         let Kind::Node(data) = arena.kind(instance) else {
             panic!("not a node");
         };
-        let definition = data.definition.expect("the instance resolved its definition");
-        let alias = arena.alias_output(definition).expect("d has an alias output");
+        let definition = data
+            .definition
+            .expect("the instance resolved its definition");
+        let alias = arena
+            .alias_output(definition)
+            .expect("d has an alias output");
 
         let mut state = ReferenceState::new();
         let main = state.contexts.new_root(None, true);
 
-        let (reference, info) = arena.immediate_reference(
-            instance,
-            &ReferenceQuery::at(Some(main)),
-            &mut state,
-        );
+        let (reference, info) =
+            arena.immediate_reference(instance, &ReferenceQuery::at(Some(main)), &mut state);
 
         assert_eq!(reference, Some(alias));
         assert_ne!(info.new_context, Some(main));
         assert_eq!(
-            info.new_context.map(|context| state.contexts.context(context)),
+            info.new_context
+                .map(|context| state.contexts.context(context)),
             Some(Some(instance))
         );
     }

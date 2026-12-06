@@ -23,10 +23,8 @@ fn the_engine_main_mr_configures_matches_the_recorded_header() {
     let mut program = build_program(&script);
     program.execute().expect("assets/main.mr runs");
 
-    let expected = std::fs::read_to_string(
-        parity_dir().join("engine/main.engine"),
-    )
-    .expect("the recorded engine header is missing");
+    let expected = std::fs::read_to_string(parity_dir().join("engine/main.engine"))
+        .expect("the recorded engine header is missing");
 
     // The recorded header is the one the *application* sees: `--engine` calls
     // `calculateDisplacement` before dumping, because `EngineSimApplication` does
@@ -34,14 +32,19 @@ fn the_engine_main_mr_configures_matches_the_recorded_header() {
     // side.
     let simulator = build::simulator(&mut program).expect("the engine builds");
 
-    let actual: String = engine_dump::dump_with_displacement(&mut program, simulator.engine.displacement)
-        .iter()
-        .map(|line| format!("{}\n", line))
-        .collect();
+    let actual: String =
+        engine_dump::dump_with_displacement(&mut program, simulator.engine.displacement)
+            .iter()
+            .map(|line| format!("{}\n", line))
+            .collect();
 
     // One line in the header is a *path* -- the impulse response an exhaust
     // names -- so it is compared through `normalise`; see `support`.
-    assert_eq!(normalise(&actual), normalise(&expected), "the engine header differs");
+    assert_eq!(
+        normalise(&actual),
+        normalise(&expected),
+        "the engine header differs"
+    );
 
     // The parts of it that are easy to lose track of. These read the normalised
     // text, because one of them is a path (see `support::normalise`).
@@ -77,7 +80,9 @@ fn the_engine_main_mr_configures_matches_the_recorded_header() {
     // resolved against that node's own unit (`es/sound-library/`), at the volume
     // the node asked for. `main.mr` imports `01_subaru_ej25_eh.mr`, which uses
     // `ir_lib.minimal_muffling_02`.
-    assert!(lines.contains(&"E,exhaust0_impulse_response,es/sound-library/new/minimal_muffling_02.wav"));
+    assert!(
+        lines.contains(&"E,exhaust0_impulse_response,es/sound-library/new/minimal_muffling_02.wav")
+    );
     assert!(lines.contains(&"E,exhaust0_impulse_response_volume,3f847ae147ae147b"));
 }
 
@@ -133,8 +138,7 @@ fn a_script_without_an_engine_has_no_header() {
 /// leaves the dyno speeds and every `initial_*` value at its class default.
 #[test]
 fn every_engine_input_reaches_the_field_it_names() {
-    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/engine_fixtures/minimal.mr");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/engine_fixtures/minimal.mr");
     let mut program = build_program(&script);
     program.execute().expect("the fixture runs");
 

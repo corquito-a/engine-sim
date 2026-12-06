@@ -220,9 +220,7 @@ mod tests {
 
     #[test]
     fn definitions_resolve_their_ports_then_their_body() {
-        let (arena, unit_id) = lower(
-            "public node d => __builtin {\n  input x;\n  int y(1)\n}\n",
-        );
+        let (arena, unit_id) = lower("public node d => __builtin {\n  input x;\n  int y(1)\n}\n");
         let definition = first_definition(&arena, unit_id);
 
         let port = arena.resolve_name(definition, "x").expect("port x");
@@ -237,8 +235,7 @@ mod tests {
     #[test]
     fn definitions_do_not_see_the_enclosing_unit() {
         // `IrNodeDefinition::resolveName` is local-only.
-        let (arena, unit_id) =
-            lower("int outside(1)\npublic node d => __builtin { input x; }\n");
+        let (arena, unit_id) = lower("int outside(1)\npublic node d => __builtin { input x; }\n");
         let definition = first_definition(&arena, unit_id);
 
         assert!(arena.resolve_name(unit_id, "outside").is_some());

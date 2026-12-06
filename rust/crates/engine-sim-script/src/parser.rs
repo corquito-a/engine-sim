@@ -18,7 +18,11 @@ pub struct ParseError {
 
 impl ParseError {
     fn new(token: &LexToken, message: impl Into<String>) -> Self {
-        ParseError { line: token.line, col: token.col, message: message.into() }
+        ParseError {
+            line: token.line,
+            col: token.col,
+            message: message.into(),
+        }
     }
 }
 
@@ -41,7 +45,10 @@ pub fn parse_unit(path: &str, src: &str) -> Result<Unit, ParseError> {
         }
     }
 
-    Ok(Unit { path: path.to_string(), statements })
+    Ok(Unit {
+        path: path.to_string(),
+        statements,
+    })
 }
 
 pub struct Parser {
@@ -63,7 +70,10 @@ fn string_token(token: &LexToken) -> Token {
 
 impl Parser {
     pub fn new(src: &str) -> Self {
-        Parser { tokens: tokenize(src), pos: 0 }
+        Parser {
+            tokens: tokenize(src),
+            pos: 0,
+        }
     }
 
     fn peek(&self) -> &LexToken {
@@ -94,8 +104,7 @@ impl Parser {
     fn expect(&mut self, kind: Kind, what: &str) -> Result<LexToken, ParseError> {
         if self.at(kind) {
             Ok(self.bump())
-        }
-        else {
+        } else {
             Err(ParseError::new(self.peek(), format!("expected {}", what)))
         }
     }
@@ -120,8 +129,7 @@ impl Parser {
             Kind::Public | Kind::Private => {
                 if self.kind_at(1) == Kind::Import {
                     Ok(Some(Statement::Import(self.import_statement()?)))
-                }
-                else {
+                } else {
                     self.node_decorator()
                 }
             }
@@ -142,8 +150,7 @@ impl Parser {
         let is_auto = if self.at(Kind::Auto) {
             self.bump();
             true
-        }
-        else {
+        } else {
             false
         };
 
@@ -157,8 +164,7 @@ impl Parser {
         if let Some(token) = scope {
             definition.visibility = if token.kind == Kind::Public {
                 Visibility::Public
-            }
-            else {
+            } else {
                 Visibility::Private
             };
             definition.scope_token = Some(ir_token(&token));
@@ -166,8 +172,7 @@ impl Parser {
 
         Ok(Some(if is_auto {
             Statement::AutoDefinition(definition)
-        }
-        else {
+        } else {
             Statement::Definition(definition)
         }))
     }
@@ -238,7 +243,11 @@ impl Parser {
             short_name = Some(ir_token(&token));
         }
 
-        Ok(ImportStatement { visibility, lib_name, short_name })
+        Ok(ImportStatement {
+            visibility,
+            lib_name,
+            short_name,
+        })
     }
 
     // ---------------------------------------------------- node definitions
@@ -300,8 +309,7 @@ impl Parser {
         let name = if self.at(Kind::Label) {
             let token = self.bump();
             ir_token(&token)
-        }
-        else {
+        } else {
             // `name.specified = false; name.data = "";`
             Token::unspecified()
         };
@@ -355,8 +363,7 @@ impl Parser {
 
         let name = if self.at(Kind::Label) {
             ir_token(&self.bump())
-        }
-        else {
+        } else {
             Token::unspecified()
         };
 
@@ -406,7 +413,10 @@ impl Parser {
 
         let value = self.value()?;
 
-        Ok(Attribute { name: Token::unspecified(), value })
+        Ok(Attribute {
+            name: Token::unspecified(),
+            value,
+        })
     }
 
     /// `node_definition` (+ the optional `INLINE` / shadowing suffixes).
@@ -414,8 +424,7 @@ impl Parser {
         let is_inline = if self.at(Kind::Inline) {
             self.bump();
             true
-        }
-        else {
+        } else {
             false
         };
 
@@ -454,8 +463,7 @@ impl Parser {
         if self.at(Kind::RBrace) {
             self.bump();
             definition.body = None;
-        }
-        else {
+        } else {
             definition.body = Some(self.node_list()?);
             self.expect(Kind::RBrace, "'}'")?;
         }
@@ -476,7 +484,12 @@ impl Parser {
         let mut ports = Vec::new();
         while matches!(
             self.peek_kind(),
-            Kind::Decorator | Kind::Alias | Kind::Input | Kind::Output | Kind::Modify | Kind::Toggle
+            Kind::Decorator
+                | Kind::Alias
+                | Kind::Input
+                | Kind::Output
+                | Kind::Modify
+                | Kind::Toggle
         ) {
             if self.at(Kind::Decorator) {
                 self.decorator_list()?;
@@ -493,8 +506,7 @@ impl Parser {
     fn port_connection(&mut self) -> Result<AttributeDefinition, ParseError> {
         let alias_token = if self.at(Kind::Alias) {
             Some(self.bump())
-        }
-        else {
+        } else {
             None
         };
 
@@ -575,7 +587,10 @@ impl Parser {
             self.bump();
             let right = self.mul_exp()?;
             value = Value::Binary {
-                token, op, left: Box::new(value), right: Box::new(right),
+                token,
+                op,
+                left: Box::new(value),
+                right: Box::new(right),
             };
         }
 
@@ -595,7 +610,10 @@ impl Parser {
             self.bump();
             let right = self.unary_exp()?;
             value = Value::Binary {
-                token, op, left: Box::new(value), right: Box::new(right),
+                token,
+                op,
+                left: Box::new(value),
+                right: Box::new(right),
             };
         }
 
@@ -617,7 +635,11 @@ impl Parser {
         self.bump();
         let operand = self.data_access()?;
 
-        Ok(Value::Unary { token, op, operand: Box::new(operand) })
+        Ok(Value::Unary {
+            token,
+            op,
+            operand: Box::new(operand),
+        })
     }
 
     /// `data_access : primary_exp ('.' label_value | '.' inline_node)*`
@@ -640,7 +662,9 @@ impl Parser {
                 self.bump(); // '.'
                 let mut node = self.inline_node()?;
                 node.set_this(value);
-                value = Value::NodeRef { node: Box::new(node) };
+                value = Value::NodeRef {
+                    node: Box::new(node),
+                };
                 continue;
             }
 
@@ -652,7 +676,9 @@ impl Parser {
                     token,
                     op: BinOp::Dot,
                     left: Box::new(value),
-                    right: Box::new(Value::Label { token: ir_token(&label) }),
+                    right: Box::new(Value::Label {
+                        token: ir_token(&label),
+                    }),
                 };
                 continue;
             }
@@ -668,7 +694,12 @@ impl Parser {
         let (library, type_name) = self.type_name_namespace()?;
         let attributes = self.connection_block()?;
 
-        Ok(Node::new(type_name, library, Token::unspecified(), attributes))
+        Ok(Node::new(
+            type_name,
+            library,
+            Token::unspecified(),
+            attributes,
+        ))
     }
 
     /// `primary_exp : atomic_value | '(' value ')'`
@@ -689,27 +720,39 @@ impl Parser {
             Kind::Int => {
                 let token = self.bump();
                 match token.literal {
-                    Literal::Int(value) => Ok(Value::Int { token: ir_token(&token), value }),
+                    Literal::Int(value) => Ok(Value::Int {
+                        token: ir_token(&token),
+                        value,
+                    }),
                     _ => unreachable!("INT token without an integer literal"),
                 }
             }
             Kind::Float => {
                 let token = self.bump();
                 match token.literal {
-                    Literal::Float(value) => Ok(Value::Float { token: ir_token(&token), value }),
+                    Literal::Float(value) => Ok(Value::Float {
+                        token: ir_token(&token),
+                        value,
+                    }),
                     _ => unreachable!("FLOAT token without a float literal"),
                 }
             }
             Kind::Bool => {
                 let token = self.bump();
                 match token.literal {
-                    Literal::Bool(value) => Ok(Value::Bool { token: ir_token(&token), value }),
+                    Literal::Bool(value) => Ok(Value::Bool {
+                        token: ir_token(&token),
+                        value,
+                    }),
                     _ => unreachable!("BOOL token without a boolean literal"),
                 }
             }
             Kind::Str => {
                 let token = self.string()?;
-                Ok(Value::Str { value: token.data.clone(), token })
+                Ok(Value::Str {
+                    value: token.data.clone(),
+                    token,
+                })
             }
             Kind::Label | Kind::Operator | Kind::NamespacePointer => {
                 // Rewind point: a bare `LABEL` is a label value, anything that
@@ -735,7 +778,9 @@ impl Parser {
 
                 self.pos = start;
                 let token = self.bump();
-                Ok(Value::Label { token: ir_token(&token) })
+                Ok(Value::Label {
+                    token: ir_token(&token),
+                })
             }
             Kind::Unrecognized => self.error("unrecognized token"),
             _ => self.error("expected a value"),

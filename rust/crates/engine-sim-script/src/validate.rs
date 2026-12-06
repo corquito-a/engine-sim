@@ -19,8 +19,8 @@
 //! of `resolveLocalNodeDefinition`, so only definitions *visible from the same
 //! unit* collide, and an `external` search never enters into it.
 
-use crate::ir::Direction;
 use crate::error::ErrorCode;
+use crate::ir::Direction;
 use crate::lower::{Arena, Kind, StructureId};
 
 impl Arena {
@@ -69,8 +69,10 @@ impl Arena {
 
             if self.count_symbol_incidence(unit, symbol) > 1 {
                 let location = self.node_symbol_token(node);
-                self.errors
-                    .push(crate::error::CompilationError::new(location, ErrorCode::SymbolUsedMultipleTimes));
+                self.errors.push(crate::error::CompilationError::new(
+                    location,
+                    ErrorCode::SymbolUsedMultipleTimes,
+                ));
             }
         }
 
@@ -123,8 +125,7 @@ impl Arena {
                 let location = self.entry(*attribute).summary.clone();
                 let code = if positional {
                     ErrorCode::InputSpecifiedMultipleTimesPositional
-                }
-                else {
+                } else {
                     ErrorCode::InputSpecifiedMultipleTimes
                 };
 
@@ -204,8 +205,7 @@ impl Arena {
                             ErrorCode::BuiltinOutputWithDefinition,
                         ));
                     }
-                }
-                else if !is_builtin {
+                } else if !is_builtin {
                     self.errors.push(crate::error::CompilationError::new(
                         token,
                         ErrorCode::OutputWithNoDefinition,
@@ -229,8 +229,10 @@ impl Arena {
 
             if self.count_definition_symbol_incidence(definition, symbol) > 1 {
                 let token = self.node_symbol_token(node);
-                self.errors
-                    .push(crate::error::CompilationError::new(token, ErrorCode::SymbolUsedMultipleTimes));
+                self.errors.push(crate::error::CompilationError::new(
+                    token,
+                    ErrorCode::SymbolUsedMultipleTimes,
+                ));
             }
         }
 
@@ -251,9 +253,11 @@ impl Arena {
     /// see `record_builtin_ports.sh`.
     fn validate_builtin_mapping(&mut self, definition: StructureId) {
         let (is_builtin, builtin_token, ports) = match self.kind(definition) {
-            Kind::NodeDefinition(data) => {
-                (data.defines_builtin, data.builtin_name.clone(), data.attributes)
-            }
+            Kind::NodeDefinition(data) => (
+                data.defines_builtin,
+                data.builtin_name.clone(),
+                data.attributes,
+            ),
             _ => return,
         };
 
@@ -290,8 +294,7 @@ impl Arena {
             let name = data.name.data.as_str();
 
             if data.direction == Direction::Output {
-                let Some(reference_port) = reference.outputs.iter().find(|p| p.name == name)
-                else {
+                let Some(reference_port) = reference.outputs.iter().find(|p| p.name == name) else {
                     self.errors.push(crate::error::CompilationError::new(
                         data.name,
                         ErrorCode::UndefinedBuiltinOutput,

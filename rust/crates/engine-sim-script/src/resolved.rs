@@ -45,7 +45,12 @@ pub fn resolved_rows(arena: &Arena) -> Vec<String> {
 
         let path = fixture_path(&data.path);
 
-        rows.push(format!("U,{},{},{}", path, data.nodes.len(), data.definitions.len()));
+        rows.push(format!(
+            "U,{},{},{}",
+            path,
+            data.nodes.len(),
+            data.definitions.len()
+        ));
         append_unit(arena, &path, data, &mut rows);
     }
 
@@ -135,9 +140,18 @@ mod tests {
 
     #[test]
     fn fixture_paths_are_spelled_from_the_library_root_on_either_separator() {
-        assert_eq!(fixture_path("/home/x/engine-sim/assets/main.mr"), "assets/main.mr");
-        assert_eq!(fixture_path(r"D:\a\engine-sim\engine-sim\assets\main.mr"), "assets/main.mr");
-        assert_eq!(fixture_path(r"D:\a\engine-sim\es\engine_sim.mr"), "es/engine_sim.mr");
+        assert_eq!(
+            fixture_path("/home/x/engine-sim/assets/main.mr"),
+            "assets/main.mr"
+        );
+        assert_eq!(
+            fixture_path(r"D:\a\engine-sim\engine-sim\assets\main.mr"),
+            "assets/main.mr"
+        );
+        assert_eq!(
+            fixture_path(r"D:\a\engine-sim\es\engine_sim.mr"),
+            "es/engine_sim.mr"
+        );
         // Something outside both roots keeps its name.
         assert_eq!(fixture_path("/tmp/other.mr"), "tmp/other.mr");
     }

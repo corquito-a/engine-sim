@@ -28,8 +28,7 @@ impl Arena {
         let entry = self.entry(structure);
         let effective = if entry.visibility == Visibility::Default {
             entry.default_visibility
-        }
-        else {
+        } else {
             entry.visibility
         };
 
@@ -189,19 +188,20 @@ impl Arena {
         let (definition, _count) = if library.specified {
             if !library.data.is_empty() {
                 self.resolve_node_definition(unit, &type_name, &library.data, false)
-            }
-            else {
+            } else {
                 self.resolve_local_node_definition(unit, &type_name, false)
             }
-        }
-        else {
+        } else {
             self.resolve_node_definition(unit, &type_name, "", false)
         };
 
         if definition.is_none() {
             let mut location = type_token;
             location.specified = true;
-            self.errors.push(CompilationError::new(location, ErrorCode::UndefinedNodeType));
+            self.errors.push(CompilationError::new(
+                location,
+                ErrorCode::UndefinedNodeType,
+            ));
         }
 
         let Kind::Node(data) = &mut self.entries[node].kind else {
@@ -312,8 +312,7 @@ impl Arena {
                             ErrorCode::UsingOutputPortAsInput,
                         ));
                         self.set_attribute_definition(*attribute, None);
-                    }
-                    else {
+                    } else {
                         self.set_attribute_definition(*attribute, Some(port));
                     }
                 }
@@ -321,7 +320,11 @@ impl Arena {
         }
     }
 
-    fn set_attribute_definition(&mut self, attribute: StructureId, definition: Option<StructureId>) {
+    fn set_attribute_definition(
+        &mut self,
+        attribute: StructureId,
+        definition: Option<StructureId>,
+    ) {
         let Kind::Attribute(data) = &mut self.entries[attribute].kind else {
             return;
         };
@@ -393,20 +396,21 @@ impl Arena {
         let (definition, _count) = if library_token.specified {
             if !library_token.data.is_empty() {
                 self.resolve_node_definition(unit, &type_token.data, &library_token.data, false)
-            }
-            else {
+            } else {
                 // An empty library name forces the local scope.
                 self.resolve_local_node_definition(unit, &type_token.data, false)
             }
-        }
-        else {
+        } else {
             self.resolve_node_definition(unit, &type_token.data, "", false)
         };
 
         if definition.is_none() {
             let mut location = type_token.clone();
             location.specified = true;
-            self.errors.push(CompilationError::new(location, ErrorCode::UndefinedNodeType));
+            self.errors.push(CompilationError::new(
+                location,
+                ErrorCode::UndefinedNodeType,
+            ));
         }
 
         let Kind::AttributeDefinition(data) = &mut self.entries[structure].kind else {
@@ -528,7 +532,10 @@ mod tests {
     #[test]
     fn a_local_definition_satisfies_a_port_type() {
         let mut graph = graph(
-            &[("a.mr", "public node ch { input x; }\npublic node holder { input p [ch]; }\n")],
+            &[(
+                "a.mr",
+                "public node ch { input x; }\npublic node holder { input p [ch]; }\n",
+            )],
             &[&[]],
         );
 
@@ -608,7 +615,10 @@ mod tests {
     fn a_private_definition_is_not_visible_through_an_import() {
         let mut graph = graph(
             &[
-                ("root.mr", "import \"a.mr\" as lib\npublic node holder { input p [lib::hidden]; }\n"),
+                (
+                    "root.mr",
+                    "import \"a.mr\" as lib\npublic node holder { input p [lib::hidden]; }\n",
+                ),
                 ("a.mr", "private node hidden { input x; }\n"),
             ],
             &[&["a.mr"], &[]],
@@ -622,7 +632,10 @@ mod tests {
     fn a_public_definition_is_visible_through_a_qualified_name() {
         let mut graph = graph(
             &[
-                ("root.mr", "import \"a.mr\" as lib\npublic node holder { input p [lib::shown]; }\n"),
+                (
+                    "root.mr",
+                    "import \"a.mr\" as lib\npublic node holder { input p [lib::shown]; }\n",
+                ),
                 ("a.mr", "public node shown { input x; }\n"),
             ],
             &[&["a.mr"], &[]],
@@ -671,7 +684,10 @@ mod tests {
         // The local `shown` (definitions[0]), not the imported one.
         assert_eq!(graph.arena.type_definition(ports[0]), Some(definitions[0]));
         assert_eq!(
-            graph.arena.entry(graph.arena.type_definition(ports[0]).unwrap()).parent_unit,
+            graph
+                .arena
+                .entry(graph.arena.type_definition(ports[0]).unwrap())
+                .parent_unit,
             Some(unit)
         );
     }
@@ -680,7 +696,10 @@ mod tests {
     fn an_empty_library_forces_the_local_scope() {
         let mut graph = graph(
             &[
-                ("root.mr", "import \"a.mr\"\npublic node holder { input p [::only_here]; }\n"),
+                (
+                    "root.mr",
+                    "import \"a.mr\"\npublic node holder { input p [::only_here]; }\n",
+                ),
                 ("a.mr", "public node only_here { input x; }\n"),
             ],
             &[&["a.mr"], &[]],
@@ -693,7 +712,10 @@ mod tests {
     #[test]
     fn visibility_defaults_to_private_but_definitions_default_to_public() {
         let graph = graph(
-            &[("a.mr", "node d { input x; }\npublic node e { input x; }\nprivate node f { input x; }\n")],
+            &[(
+                "a.mr",
+                "node d { input x; }\npublic node e { input x; }\nprivate node f { input x; }\n",
+            )],
             &[&[]],
         );
 

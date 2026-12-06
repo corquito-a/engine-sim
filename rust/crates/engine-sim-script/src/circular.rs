@@ -158,18 +158,19 @@ mod tests {
         // Checking `a` reaches `a` through `b`, so that error has a context.
         let error = arena.errors().first().expect("an error");
         assert!(error.is_instantiation_error());
-        assert_eq!(error.instantiation.as_ref().map(|frames| frames.len()), Some(1));
+        assert_eq!(
+            error.instantiation.as_ref().map(|frames| frames.len()),
+            Some(1)
+        );
     }
 
     #[test]
     fn instantiation_frames_run_outermost_first() {
         // a -> b -> c -> a: the report raised while checking root `a` travelled
         // through b then c, so the chain reads outermost first.
-        let arena = run(
-            "public node a { input x; b(1) }\n\
+        let arena = run("public node a { input x; b(1) }\n\
              public node b { input y; c(1) }\n\
-             public node c { input z; a(1) }\n",
-        );
+             public node c { input z; a(1) }\n");
 
         let error = arena
             .errors()

@@ -15,7 +15,10 @@ fn repository_root() -> PathBuf {
 fn collect(path: &Path, out: &mut Vec<PathBuf>) {
     if path.is_dir() {
         let mut entries: Vec<PathBuf> = match std::fs::read_dir(path) {
-            Ok(entries) => entries.filter_map(|entry| entry.ok()).map(|e| e.path()).collect(),
+            Ok(entries) => entries
+                .filter_map(|entry| entry.ok())
+                .map(|e| e.path())
+                .collect(),
             Err(_) => return,
         };
         entries.sort();
@@ -23,8 +26,7 @@ fn collect(path: &Path, out: &mut Vec<PathBuf>) {
         for entry in entries {
             collect(&entry, out);
         }
-    }
-    else if path.extension().and_then(|extension| extension.to_str()) == Some("mr") {
+    } else if path.extension().and_then(|extension| extension.to_str()) == Some("mr") {
         out.push(path.to_path_buf());
     }
 }
@@ -93,7 +95,11 @@ fn the_main_script_resolves_its_imports() {
 
     // `assets/main.mr` pulls in the whole standard library, the default theme
     // and one engine.
-    assert!(units.len() > 15, "expected the full import graph, got {}", units.len());
+    assert!(
+        units.len() > 15,
+        "expected the full import graph, got {}",
+        units.len()
+    );
     // `path` is whatever `canonicalize` returned, which on Windows uses `\\`.
     // The claim is about which unit is in the graph, not which separator the
     // filesystem prefers.
@@ -101,6 +107,10 @@ fn the_main_script_resolves_its_imports() {
         .iter()
         .map(|unit| unit.path.replace('\\', "/"))
         .collect();
-    assert!(normalised.iter().any(|path| path.ends_with("es/engine_sim.mr")));
-    assert!(normalised.iter().any(|path| path.ends_with("themes/default.mr")));
+    assert!(normalised
+        .iter()
+        .any(|path| path.ends_with("es/engine_sim.mr")));
+    assert!(normalised
+        .iter()
+        .any(|path| path.ends_with("themes/default.mr")));
 }

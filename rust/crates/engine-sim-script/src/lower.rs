@@ -134,14 +134,29 @@ pub enum Kind {
     AttributeDefinitionList(Vec<StructureId>),
     NodeList(Vec<StructureId>),
     Import(ImportData),
-    Literal { token: Token, literal: Literal },
+    Literal {
+        token: Token,
+        literal: Literal,
+    },
     Label(Token),
     NodeRef(StructureId),
-    Binary { token: Token, op: BinOp, left: StructureId, right: StructureId },
+    Binary {
+        token: Token,
+        op: BinOp,
+        left: StructureId,
+        right: StructureId,
+    },
     /// `IrInternalReference`: a value an expansion created to point at an
     /// existing structure *in a fixed context*.
-    InternalReference { structure: StructureId, context: Option<crate::context::ContextId> },
-    Unary { token: Token, op: UnOp, operand: StructureId },
+    InternalReference {
+        structure: StructureId,
+        context: Option<crate::context::ContextId>,
+    },
+    Unary {
+        token: Token,
+        op: UnOp,
+        operand: StructureId,
+    },
 }
 
 impl Kind {
@@ -151,12 +166,7 @@ impl Kind {
 }
 
 impl NodeData {
-    pub fn new(
-        type_name: Token,
-        library: Token,
-        name: Token,
-        attributes: StructureId,
-    ) -> Self {
+    pub fn new(type_name: Token, library: Token, name: Token, attributes: StructureId) -> Self {
         NodeData {
             type_name,
             library,
@@ -313,8 +323,7 @@ impl Arena {
 
                     let definition_id = self.lower_definition(unit_id, definition, true);
 
-                    let attributes =
-                        self.lower_attributes(node_id, &[]);
+                    let attributes = self.lower_attributes(node_id, &[]);
                     let Kind::Node(data) = &mut self.entries[node_id].kind else {
                         unreachable!()
                     };
@@ -461,8 +470,7 @@ impl Arena {
                     let parsed = self.to_definition(*statement);
                     statements.push(if definition.is_auto {
                         Statement::AutoDefinition(parsed)
-                    }
-                    else {
+                    } else {
                         Statement::Definition(parsed)
                     });
                 }
@@ -474,7 +482,10 @@ impl Arena {
             }
         }
 
-        Unit { path: data.path.clone(), statements }
+        Unit {
+            path: data.path.clone(),
+            statements,
+        }
     }
 
     // ------------------------------------------------------------- lowering
@@ -529,7 +540,13 @@ impl Arena {
     /// enclosing summary folds it in. An attribute's summary therefore spans
     /// its value, which is what the original reports positions from.
     fn add_literal(&mut self, parent: StructureId, token: Token, literal: Literal) -> StructureId {
-        let child = self.add_child(parent, Kind::Literal { token: token.clone(), literal });
+        let child = self.add_child(
+            parent,
+            Kind::Literal {
+                token: token.clone(),
+                literal,
+            },
+        );
         self.entries[child].summary = token;
         child
     }
@@ -574,7 +591,11 @@ impl Arena {
 
     fn own_tokens(&self, id: StructureId) -> Vec<Token> {
         match &self.entries[id].kind {
-            Kind::Node(data) => vec![data.type_name.clone(), data.name.clone(), data.library.clone()],
+            Kind::Node(data) => vec![
+                data.type_name.clone(),
+                data.name.clone(),
+                data.library.clone(),
+            ],
             Kind::NodeDefinition(data) => {
                 let mut tokens = vec![data.name.clone()];
                 if data.defines_builtin {
@@ -685,7 +706,10 @@ impl Arena {
         // true for every port -- `IrParserStructure`'s own default is private.
         self.entries[id].visibility = Visibility::Public;
 
-        let default_value = port.default_value.as_ref().map(|value| self.lower_value(id, value));
+        let default_value = port
+            .default_value
+            .as_ref()
+            .map(|value| self.lower_value(id, value));
 
         let Kind::AttributeDefinition(data) = &mut self.entries[id].kind else {
             unreachable!()
@@ -800,10 +824,21 @@ impl Arena {
                 self.finish(id);
                 id
             }
-            Value::Binary { token, op, left, right } => {
-                let id = self.begin(Some(parent), Kind::Binary {
-                    token: token.clone(), op: *op, left: usize::MAX, right: usize::MAX,
-                });
+            Value::Binary {
+                token,
+                op,
+                left,
+                right,
+            } => {
+                let id = self.begin(
+                    Some(parent),
+                    Kind::Binary {
+                        token: token.clone(),
+                        op: *op,
+                        left: usize::MAX,
+                        right: usize::MAX,
+                    },
+                );
                 let left = self.lower_value(id, left);
                 let right = self.lower_value(id, right);
 
@@ -815,8 +850,11 @@ impl Arena {
                     self.entries[right].check_references = false;
                 }
 
-                let Kind::Binary { left: left_slot, right: right_slot, .. } =
-                    &mut self.entries[id].kind
+                let Kind::Binary {
+                    left: left_slot,
+                    right: right_slot,
+                    ..
+                } = &mut self.entries[id].kind
                 else {
                     unreachable!()
                 };
@@ -826,9 +864,14 @@ impl Arena {
                 id
             }
             Value::Unary { token, op, operand } => {
-                let id = self.begin(Some(parent), Kind::Unary {
-                    token: token.clone(), op: *op, operand: usize::MAX,
-                });
+                let id = self.begin(
+                    Some(parent),
+                    Kind::Unary {
+                        token: token.clone(),
+                        op: *op,
+                        operand: usize::MAX,
+                    },
+                );
                 let operand = self.lower_value(id, operand);
                 let Kind::Unary { operand: slot, .. } = &mut self.entries[id].kind else {
                     unreachable!()
@@ -911,7 +954,10 @@ impl Arena {
             type_name: data.type_name.clone(),
             library: data.library.clone(),
             name: data.name.clone(),
-            attributes: attributes.iter().map(|attribute| self.to_attribute(*attribute)).collect(),
+            attributes: attributes
+                .iter()
+                .map(|attribute| self.to_attribute(*attribute))
+                .collect(),
         }
     }
 
@@ -920,31 +966,54 @@ impl Arena {
             panic!("not an attribute");
         };
 
-        Attribute { name: data.name.clone(), value: self.to_value(data.value) }
+        Attribute {
+            name: data.name.clone(),
+            value: self.to_value(data.value),
+        }
     }
 
     fn to_value(&self, id: StructureId) -> Value {
         match self.kind(id) {
             Kind::Literal { token, literal } => match literal {
-                Literal::Int(value) => Value::Int { token: token.clone(), value: *value },
-                Literal::Float(value) => Value::Float { token: token.clone(), value: *value },
-                Literal::Bool(value) => Value::Bool { token: token.clone(), value: *value },
-                Literal::Str(value) => Value::Str { token: token.clone(), value: value.clone() },
+                Literal::Int(value) => Value::Int {
+                    token: token.clone(),
+                    value: *value,
+                },
+                Literal::Float(value) => Value::Float {
+                    token: token.clone(),
+                    value: *value,
+                },
+                Literal::Bool(value) => Value::Bool {
+                    token: token.clone(),
+                    value: *value,
+                },
+                Literal::Str(value) => Value::Str {
+                    token: token.clone(),
+                    value: value.clone(),
+                },
             },
-            Kind::Label(token) => Value::Label { token: token.clone() },
-            Kind::NodeRef(node) => Value::NodeRef { node: Box::new(self.to_node(*node)) },
-            Kind::Binary { token, op, left, right } => Value::Binary {
+            Kind::Label(token) => Value::Label {
+                token: token.clone(),
+            },
+            Kind::NodeRef(node) => Value::NodeRef {
+                node: Box::new(self.to_node(*node)),
+            },
+            Kind::Binary {
+                token,
+                op,
+                left,
+                right,
+            } => Value::Binary {
                 token: token.clone(),
                 op: *op,
                 left: Box::new(self.to_value(*left)),
                 right: Box::new(self.to_value(*right)),
             },
-            Kind::Unary { token, op, operand } => {
-                Value::Unary {
-                    token: token.clone(), op: *op,
-                    operand: Box::new(self.to_value(*operand)),
-                }
-            }
+            Kind::Unary { token, op, operand } => Value::Unary {
+                token: token.clone(),
+                op: *op,
+                operand: Box::new(self.to_value(*operand)),
+            },
             other => panic!("not a value: {:?}", other),
         }
     }
@@ -963,8 +1032,7 @@ fn combine(left: Token, right: &Token) -> Token {
     if combined.line == 0 || right.line < combined.line {
         combined.line = right.line;
         combined.col = right.col;
-    }
-    else if right.line == combined.line && right.col < combined.col {
+    } else if right.line == combined.line && right.col < combined.col {
         combined.col = right.col;
     }
 
@@ -985,7 +1053,8 @@ mod tests {
 
     #[test]
     fn lowering_round_trips_a_definition() {
-        let source = "public node foo => __builtin {\n  input a: 1 + 2;\n  alias output b [ns::type];\n}\n";
+        let source =
+            "public node foo => __builtin {\n  input a: 1 + 2;\n  alias output b [ns::type];\n}\n";
         let (arena, unit_id) = lower_one(source);
 
         let original = parse_unit("test.mr", source).unwrap();
@@ -1013,7 +1082,10 @@ mod tests {
         let components = arena.components(definition);
         assert_eq!(components.len(), 2);
 
-        assert!(matches!(arena.kind(components[0]), Kind::AttributeDefinitionList(_)));
+        assert!(matches!(
+            arena.kind(components[0]),
+            Kind::AttributeDefinitionList(_)
+        ));
         assert!(matches!(arena.kind(components[1]), Kind::NodeList(_)));
     }
 

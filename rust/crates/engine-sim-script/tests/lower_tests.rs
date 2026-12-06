@@ -7,8 +7,8 @@
 
 use engine_sim_script::ir::{Statement, Unit};
 use engine_sim_script::lower::{Arena, Kind};
-use engine_sim_script::resolve::load;
 use engine_sim_script::parse_unit;
+use engine_sim_script::resolve::load;
 
 use std::path::{Path, PathBuf};
 
@@ -41,7 +41,11 @@ fn lower_and_check(units: &[Unit]) -> Arena {
 
     for (id, unit) in arena.units().iter().zip(units.iter()) {
         let raised = arena.to_unit(*id);
-        assert_eq!(&raised, unit, "{} did not survive the round trip", unit.path);
+        assert_eq!(
+            &raised, unit,
+            "{} did not survive the round trip",
+            unit.path
+        );
     }
 
     arena
@@ -220,7 +224,10 @@ fn this_attributes_are_preserved() {
         }
     });
 
-    assert_eq!(this_count, 1, "the member's `this` attribute survives lowering");
+    assert_eq!(
+        this_count, 1,
+        "the member's `this` attribute survives lowering"
+    );
 }
 
 /// Both `IrAttributeDefinition` constructors call

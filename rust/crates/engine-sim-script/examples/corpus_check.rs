@@ -16,7 +16,10 @@ use std::path::Path;
 fn collect(path: &Path, out: &mut Vec<String>) {
     if path.is_dir() {
         let mut entries: Vec<_> = match std::fs::read_dir(path) {
-            Ok(entries) => entries.filter_map(|entry| entry.ok()).map(|e| e.path()).collect(),
+            Ok(entries) => entries
+                .filter_map(|entry| entry.ok())
+                .map(|e| e.path())
+                .collect(),
             Err(_) => return,
         };
         entries.sort();
@@ -24,8 +27,7 @@ fn collect(path: &Path, out: &mut Vec<String>) {
         for entry in entries {
             collect(&entry, out);
         }
-    }
-    else if path.extension().and_then(|e| e.to_str()) == Some("mr") {
+    } else if path.extension().and_then(|e| e.to_str()) == Some("mr") {
         out.push(path.to_string_lossy().into_owned());
     }
 }
@@ -59,12 +61,20 @@ fn main() {
         match parse_unit(file, &source) {
             Ok(_) => println!("OK {}", file),
             Err(error) => {
-                println!("FAIL {} {}:{}: {}", file, error.line, error.col, error.message);
+                println!(
+                    "FAIL {} {}:{}: {}",
+                    file, error.line, error.col, error.message
+                );
                 failures += 1;
             }
         }
     }
 
-    eprintln!("{} files, {} lines, {} failures", files.len(), total_lines, failures);
+    eprintln!(
+        "{} files, {} lines, {} failures",
+        files.len(),
+        total_lines,
+        failures
+    );
     std::process::exit(failures.min(100) as i32);
 }

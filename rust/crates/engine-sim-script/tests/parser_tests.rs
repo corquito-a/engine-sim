@@ -143,7 +143,9 @@ fn empty_files_are_valid() {
 #[test]
 fn modules_and_decorators_are_consumed() {
     // `module { @name: "x" }` produces no IR at all.
-    assert!(unit("module {\n  @name: \"x\"\n  @author: \"y\"\n}\n").statements.is_empty());
+    assert!(unit("module {\n  @name: \"x\"\n  @author: \"y\"\n}\n")
+        .statements
+        .is_empty());
     // Decorators before a definition are consumed as well.
     let parsed = unit("@doc: \"a\" \"b\"\npublic node foo {\n    input x;\n}\n");
     assert_eq!(definition(&parsed, 0).name.data, "foo");
@@ -269,7 +271,9 @@ fn body_node_lists() {
     assert_eq!(body[1].attributes[1].name.data, "this");
     assert_eq!(
         body[1].attributes[1].value,
-        Value::Label { token: Token::with_location("c", 4, 5) }
+        Value::Label {
+            token: Token::with_location("c", 4, 5)
+        }
     );
 }
 
@@ -295,19 +299,29 @@ fn named_and_unnamed_nodes_at_statement_level() {
 #[test]
 fn arithmetic_precedence_matches_the_grammar() {
     let parsed = unit("node a { input x: 1 + 2 * 3 - 4 / 5; }\n");
-    let value = definition(&parsed, 0).ports[0].default_value.clone().unwrap();
+    let value = definition(&parsed, 0).ports[0]
+        .default_value
+        .clone()
+        .unwrap();
 
     // ((1 + (2 * 3)) - (4 / 5))
     match value {
-        Value::Binary { op: BinOp::Sub, left, right, .. } => {
+        Value::Binary {
+            op: BinOp::Sub,
+            left,
+            right,
+            ..
+        } => {
             assert_eq!(*right, binary(BinOp::Div, int(4), int(5)));
             match *left {
-                Value::Binary { op: BinOp::Add, left: inner_left, right: inner_right, .. } => {
+                Value::Binary {
+                    op: BinOp::Add,
+                    left: inner_left,
+                    right: inner_right,
+                    ..
+                } => {
                     assert_eq!(*inner_left, int(1));
-                    assert_eq!(
-                        *inner_right,
-                        binary(BinOp::Mul, int(2), int(3))
-                    );
+                    assert_eq!(*inner_right, binary(BinOp::Mul, int(2), int(3)));
                 }
                 other => panic!("expected an addition, got {:?}", other),
             }
@@ -317,16 +331,25 @@ fn arithmetic_precedence_matches_the_grammar() {
 }
 
 fn int(value: i32) -> Value {
-    Value::Int { token: Token::new(value.to_string()), value }
+    Value::Int {
+        token: Token::new(value.to_string()),
+        value,
+    }
 }
 
 fn boolean(value: bool) -> Value {
-    Value::Bool { token: Token::new(if value { "true" } else { "false" }), value }
+    Value::Bool {
+        token: Token::new(if value { "true" } else { "false" }),
+        value,
+    }
 }
 
 fn string(value: String) -> Value {
     // The IR token holds the unquoted text; the quotes are scanner detail.
-    Value::Str { token: Token::new(value.clone()), value }
+    Value::Str {
+        token: Token::new(value.clone()),
+        value,
+    }
 }
 
 fn unary(op: UnOp, operand: Value) -> Value {
@@ -337,7 +360,11 @@ fn unary(op: UnOp, operand: Value) -> Value {
         UnOp::Positive => "+",
     };
 
-    Value::Unary { token: Token::new(symbol), op, operand: Box::new(operand) }
+    Value::Unary {
+        token: Token::new(symbol),
+        op,
+        operand: Box::new(operand),
+    }
 }
 
 fn binary(op: BinOp, left: Value, right: Value) -> Value {
@@ -360,22 +387,23 @@ fn binary(op: BinOp, left: Value, right: Value) -> Value {
 #[test]
 fn unary_operators_bind_tighter_than_multiplication() {
     let parsed = unit("node a { input x: -1 * 2 + +3; }\n");
-    let value = definition(&parsed, 0).ports[0].default_value.clone().unwrap();
+    let value = definition(&parsed, 0).ports[0]
+        .default_value
+        .clone()
+        .unwrap();
 
     match value {
-        Value::Binary { op: BinOp::Add, left, right, .. } => {
+        Value::Binary {
+            op: BinOp::Add,
+            left,
+            right,
+            ..
+        } => {
             assert_eq!(
                 *left,
-                binary(
-                    BinOp::Mul,
-                    unary(UnOp::NumericNegate, int(1)),
-                    int(2)
-                )
+                binary(BinOp::Mul, unary(UnOp::NumericNegate, int(1)), int(2))
             );
-            assert_eq!(
-                *right,
-                unary(UnOp::Positive, int(3))
-            );
+            assert_eq!(*right, unary(UnOp::Positive, int(3)));
         }
         other => panic!("expected an addition, got {:?}", other),
     }
@@ -384,32 +412,48 @@ fn unary_operators_bind_tighter_than_multiplication() {
 #[test]
 fn parenthesised_expressions_override_precedence() {
     let parsed = unit("node a { input x: (1 + 2) * 3; }\n");
-    let value = definition(&parsed, 0).ports[0].default_value.clone().unwrap();
+    let value = definition(&parsed, 0).ports[0]
+        .default_value
+        .clone()
+        .unwrap();
 
     assert_eq!(
         value,
-        binary(
-            BinOp::Mul,
-            binary(BinOp::Add, int(1), int(2)),
-            int(3)
-        )
+        binary(BinOp::Mul, binary(BinOp::Add, int(1), int(2)), int(3))
     );
 }
 
 #[test]
 fn dot_chains_nest_left_to_right() {
     let parsed = unit("node a { input x: a.b.c; }\n");
-    let value = definition(&parsed, 0).ports[0].default_value.clone().unwrap();
+    let value = definition(&parsed, 0).ports[0]
+        .default_value
+        .clone()
+        .unwrap();
 
     match value {
-        Value::Binary { op: BinOp::Dot, left, right, .. } => {
-            assert_eq!(*right, Value::Label { token: Token::with_location("c", 1, 23) });
+        Value::Binary {
+            op: BinOp::Dot,
+            left,
+            right,
+            ..
+        } => {
+            assert_eq!(
+                *right,
+                Value::Label {
+                    token: Token::with_location("c", 1, 23)
+                }
+            );
             assert_eq!(
                 *left,
                 binary(
                     BinOp::Dot,
-                    Value::Label { token: Token::with_location("a", 1, 19) },
-                    Value::Label { token: Token::with_location("b", 1, 21) }
+                    Value::Label {
+                        token: Token::with_location("a", 1, 19)
+                    },
+                    Value::Label {
+                        token: Token::with_location("b", 1, 21)
+                    }
                 )
             );
         }
@@ -420,7 +464,10 @@ fn dot_chains_nest_left_to_right() {
 #[test]
 fn method_chains_build_nested_node_references() {
     let parsed = unit("node a { input x: f(1).g(2).h(3); }\n");
-    let value = definition(&parsed, 0).ports[0].default_value.clone().unwrap();
+    let value = definition(&parsed, 0).ports[0]
+        .default_value
+        .clone()
+        .unwrap();
 
     match value {
         Value::NodeRef { node } => {
@@ -445,7 +492,10 @@ fn method_chains_build_nested_node_references() {
 #[test]
 fn adjacent_string_literals_concatenate() {
     let parsed = unit("node a { input x: \"ab\" \"cd\"; }\n");
-    let value = definition(&parsed, 0).ports[0].default_value.clone().unwrap();
+    let value = definition(&parsed, 0).ports[0]
+        .default_value
+        .clone()
+        .unwrap();
 
     assert_eq!(value, string("abcd".to_string()));
 }
@@ -453,7 +503,10 @@ fn adjacent_string_literals_concatenate() {
 #[test]
 fn attributes_can_be_named_or_positional() {
     let parsed = unit("node a { input x: f(1, named: 2); }\n");
-    let value = definition(&parsed, 0).ports[0].default_value.clone().unwrap();
+    let value = definition(&parsed, 0).ports[0]
+        .default_value
+        .clone()
+        .unwrap();
 
     match value {
         Value::NodeRef { node } => {

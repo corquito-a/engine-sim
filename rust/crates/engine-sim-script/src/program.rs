@@ -29,9 +29,9 @@ use crate::values::Value;
 
 use engine_sim_core::constants::PI;
 use engine_sim_core::fuel::{Fuel, FuelParameters};
-use engine_sim_core::units::{G, KG, KJ, L};
 use engine_sim_core::function::Function;
 use engine_sim_core::units::THOU;
+use engine_sim_core::units::{G, KG, KJ, L};
 
 use std::collections::BTreeMap;
 
@@ -284,7 +284,8 @@ impl Program {
                 let x = self.number(node, "x");
                 let y = self.number(node, "y");
 
-                if let (Some(x), Some(y), Some(function)) = (x, y, self.object_source(node, "function"))
+                if let (Some(x), Some(y), Some(function)) =
+                    (x, y, self.object_source(node, "function"))
                 {
                     self.samples.entry(function).or_default().push((x, y));
                 }
@@ -312,13 +313,11 @@ impl Program {
                     for i in 0..steps {
                         if i == 0 {
                             points.push((0.0, lift));
-                        }
-                        else {
+                        } else {
                             let x = i as f64 * step;
                             let value = if x >= extents {
                                 0.0
-                            }
-                            else {
+                            } else {
                                 lift * (0.5 + 0.5 * (k * x).cos()).powf(gamma)
                             };
 
@@ -343,9 +342,7 @@ impl Program {
                         mass: self.number(node, "mass").unwrap_or(0.0),
                         blowby_flow_coefficient: self.number(node, "blowby").unwrap_or(0.0),
                         compression_height: self.number(node, "compression_height").unwrap_or(0.0),
-                        wrist_pin_position: self
-                            .number(node, "wrist_pin_position")
-                            .unwrap_or(0.0),
+                        wrist_pin_position: self.number(node, "wrist_pin_position").unwrap_or(0.0),
                         displacement: self.number(node, "displacement").unwrap_or(0.0),
                     },
                 );
@@ -412,11 +409,7 @@ impl Program {
             // `TransmissionNode::_evaluate`: one number. The ratios arrive later,
             // one per `add_gear`.
             "transmission" => {
-                let previous = self
-                    .context
-                    .transmission(node)
-                    .cloned()
-                    .unwrap_or_default();
+                let previous = self.context.transmission(node).cloned().unwrap_or_default();
 
                 self.context.set_transmission(
                     node,
@@ -600,8 +593,7 @@ impl Program {
                 for (name, default) in colors {
                     if let Some(value) = self.int(node, name) {
                         settings.set_color(name, value);
-                    }
-                    else {
+                    } else {
                         settings.set_color(name, default);
                     }
                 }
@@ -623,7 +615,10 @@ impl Program {
                     ("idle_flow_rate", &mut intake.idle_flow_k),
                     ("runner_flow_rate", &mut intake.runner_flow_rate),
                     ("molecular_afr", &mut intake.molecular_afr),
-                    ("idle_throttle_plate_position", &mut intake.idle_throttle_plate_position),
+                    (
+                        "idle_throttle_plate_position",
+                        &mut intake.idle_throttle_plate_position,
+                    ),
                     ("runner_length", &mut intake.runner_length),
                     ("velocity_decay", &mut intake.velocity_decay),
                 ] {
@@ -695,18 +690,12 @@ impl Program {
 
                 for (port, slot) in [
                     ("chamber_volume", &mut head.combustion_chamber_volume),
-                    (
-                        "intake_runner_volume",
-                        &mut head.intake_runner_volume,
-                    ),
+                    ("intake_runner_volume", &mut head.intake_runner_volume),
                     (
                         "intake_runner_cross_section_area",
                         &mut head.intake_runner_cross_section_area,
                     ),
-                    (
-                        "exhaust_runner_volume",
-                        &mut head.exhaust_runner_volume,
-                    ),
+                    ("exhaust_runner_volume", &mut head.exhaust_runner_volume),
                     (
                         "exhaust_runner_cross_section_area",
                         &mut head.exhaust_runner_cross_section_area,
@@ -717,7 +706,10 @@ impl Program {
                     }
                 }
 
-                head.flip_display = self.number(node, "flip_display").map(|v| v != 0.0).unwrap_or(false);
+                head.flip_display = self
+                    .number(node, "flip_display")
+                    .map(|v| v != 0.0)
+                    .unwrap_or(false);
                 head.intake_port_flow = self.object_source(node, "intake_port_flow");
                 head.exhaust_port_flow = self.object_source(node, "exhaust_port_flow");
                 head.valvetrain = self.object_source(node, "valvetrain");
@@ -751,7 +743,10 @@ impl Program {
                     self.object_source(node, "wire"),
                 ) {
                     let angle = self.number(node, "angle").unwrap_or(0.0);
-                    self.context.ignition_module_mut(module).posts.push((wire, angle));
+                    self.context
+                        .ignition_module_mut(module)
+                        .posts
+                        .push((wire, angle));
                 }
 
                 Ok(())
@@ -936,10 +931,12 @@ impl Program {
                     engine.initial_simulation_frequency = self
                         .number(target, "simulation_frequency")
                         .unwrap_or(engine.initial_simulation_frequency);
-                    engine.initial_high_frequency_gain =
-                        self.number(target, "hf_gain").unwrap_or(engine.initial_high_frequency_gain);
-                    engine.initial_jitter =
-                        self.number(target, "jitter").unwrap_or(engine.initial_jitter);
+                    engine.initial_high_frequency_gain = self
+                        .number(target, "hf_gain")
+                        .unwrap_or(engine.initial_high_frequency_gain);
+                    engine.initial_jitter = self
+                        .number(target, "jitter")
+                        .unwrap_or(engine.initial_jitter);
                     engine.initial_noise =
                         self.number(target, "noise").unwrap_or(engine.initial_noise);
 
@@ -980,7 +977,6 @@ impl Program {
         let port = self.graph.port(port);
         let owner = port.owner?;
 
-
         // An object input can be wired to an interface output, which forwards the
         // pointer the referenced node published; follow it to the node itself.
         if self.graph.node(owner).builtin_name.is_empty() {
@@ -1019,12 +1015,7 @@ impl Program {
     /// `FunctionNode::generate`: the curve this node's samples describe, built
     /// once. `None` for a node that is not a function.
     pub fn function(&mut self, node: usize) -> Option<&Function> {
-        if self
-            .graph
-            .node(node)
-            .builtin_name
-            .is_empty()
-        {
+        if self.graph.node(node).builtin_name.is_empty() {
             return None;
         }
 
@@ -1036,12 +1027,18 @@ impl Program {
             .or_else(|| self.number(node, "filter_radius"))
             .unwrap_or(0.0);
 
-        Some(self.context.generate_function(node, &samples, filter_radius))
+        Some(
+            self.context
+                .generate_function(node, &samples, filter_radius),
+        )
     }
 
     /// How many points `add_sample` has pushed onto a node so far.
     pub fn sample_count(&self, node: usize) -> usize {
-        self.samples.get(&node).map(|points| points.len()).unwrap_or(0)
+        self.samples
+            .get(&node)
+            .map(|points| points.len())
+            .unwrap_or(0)
     }
 
     /// `FuelNode::generate`: the fuel this node describes, built once. The
@@ -1071,15 +1068,15 @@ impl Program {
             energy_density: self
                 .number(node, "energy_density")
                 .unwrap_or(48.1 * KJ / (1.0 * G)),
-            density: self.number(node, "density").unwrap_or(0.755 * KG / (1.0 * L)),
+            density: self
+                .number(node, "density")
+                .unwrap_or(0.755 * KG / (1.0 * L)),
             turbulence_to_flame_speed_ratio: turbulence,
             molecular_afr: self.number(node, "molecular_afr").unwrap_or(25.0 / 2.0),
             burning_efficiency_randomness: self
                 .number(node, "burning_efficiency_randomness")
                 .unwrap_or(0.5),
-            max_burning_efficiency: self
-                .number(node, "max_burning_efficiency")
-                .unwrap_or(0.8),
+            max_burning_efficiency: self.number(node, "max_burning_efficiency").unwrap_or(0.8),
             max_dilution_effect: self.number(node, "max_dilution_effect").unwrap_or(50.0),
             max_turbulence_effect: self.number(node, "max_turbulence_effect").unwrap_or(2.0),
             low_efficiency_attenuation: self

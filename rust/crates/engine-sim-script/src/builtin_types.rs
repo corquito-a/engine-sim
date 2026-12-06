@@ -216,7 +216,10 @@ impl Rules {
             Rules::Piranha => crate::language_rules::PIRANHA_LITERALS,
         };
 
-        table.iter().find(|rule| rule.literal == literal).map(|rule| rule.builtin)
+        table
+            .iter()
+            .find(|rule| rule.literal == literal)
+            .map(|rule| rule.builtin)
     }
 
     /// `LanguageRules::resolveOperatorBuiltinType`.
@@ -289,7 +292,6 @@ impl Rules {
         self.conversion_builtin(input, output).is_some()
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -369,8 +371,14 @@ mod tests {
     #[test]
     fn fundamental_channels_are_registered() {
         let rules = Rules::EngineSim;
-        assert_eq!(rules.channel_type("__engine_sim__float"), Some("FloatNodeType"));
-        assert_eq!(rules.channel_type("__engine_sim__literal_string"), Some("StringNodeType"));
+        assert_eq!(
+            rules.channel_type("__engine_sim__float"),
+            Some("FloatNodeType")
+        );
+        assert_eq!(
+            rules.channel_type("__engine_sim__literal_string"),
+            Some("StringNodeType")
+        );
         assert_eq!(
             rules.channel_type("__engine_sim__exhaust_system_channel"),
             Some("ExhaustSystemChannel")
@@ -407,7 +415,10 @@ mod tests {
 
     #[test]
     fn the_table_matches_the_registration_count() {
-        assert_eq!(crate::language_rules::ENGINE_SIM_BUILTIN_CHANNEL_TYPES.len(), 27);
+        assert_eq!(
+            crate::language_rules::ENGINE_SIM_BUILTIN_CHANNEL_TYPES.len(),
+            27
+        );
         assert_eq!(BUILTIN_NODE_TYPES.len(), 80);
     }
 

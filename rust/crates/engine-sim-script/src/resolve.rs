@@ -10,8 +10,8 @@
 //! under.
 
 use crate::ir::{Statement, Unit};
-use crate::program::Program;
 use crate::parser::{parse_unit, ParseError};
+use crate::program::Program;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -153,11 +153,15 @@ fn analyze(
         return Ok(());
     }
 
-    let source = std::fs::read_to_string(&path)
-        .map_err(|error| LoadError::Read { path: path.clone(), error })?;
+    let source = std::fs::read_to_string(&path).map_err(|error| LoadError::Read {
+        path: path.clone(),
+        error,
+    })?;
 
-    let unit = parse_unit(&path, &source)
-        .map_err(|error| LoadError::Parse { path: path.clone(), error })?;
+    let unit = parse_unit(&path, &source).map_err(|error| LoadError::Parse {
+        path: path.clone(),
+        error,
+    })?;
 
     let root_dir = parent(&path);
 
@@ -176,15 +180,13 @@ fn analyze(
 
         let full = if is_absolute(&lib_name) {
             lib_name.clone()
-        }
-        else {
+        } else {
             join(&root_dir, &lib_name)
         };
 
         let full = if Path::new(&full).exists() {
             full
-        }
-        else {
+        } else {
             let mut found = None;
             for search_path in search_paths {
                 let candidate = join(search_path, &lib_name);
