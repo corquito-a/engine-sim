@@ -113,7 +113,12 @@ impl Arena {
     }
 
     /// `IrParserStructure::_expand(IrContextTree *)`
-    fn expand_self(&mut self, structure: StructureId, context: ContextId, state: &mut ReferenceState) {
+    fn expand_self(
+        &mut self,
+        structure: StructureId,
+        context: ContextId,
+        state: &mut ReferenceState,
+    ) {
         match self.kind(structure).clone() {
             Kind::Node(data) => {
                 // The loop guard: this node is already being expanded here.
@@ -129,7 +134,9 @@ impl Arena {
             }
 
             Kind::AttributeDefinition(_) => self.expand_port(structure, context, state),
-            Kind::Literal { literal, .. } => self.expand_literal(structure, &literal, context, state),
+            Kind::Literal { literal, .. } => {
+                self.expand_literal(structure, &literal, context, state)
+            }
             Kind::Unary { .. } => self.expand_unary(structure, context, state),
             Kind::Binary { .. } => self.expand_binary(structure, context, state),
             _ => {}
@@ -156,7 +163,10 @@ impl Arena {
     ) {
         // "TODO: raise error, literal not supported" -- the original keeps the
         // empty name and carries on.
-        let builtin = self.rules().literal_builtin(literal_kind(literal)).unwrap_or("");
+        let builtin = self
+            .rules()
+            .literal_builtin(literal_kind(literal))
+            .unwrap_or("");
 
         let Some(unit) = self.entry(structure).parent_unit else {
             return;
@@ -185,7 +195,12 @@ impl Arena {
     }
 
     /// `IrAttributeDefinition::_expand`
-    fn expand_port(&mut self, structure: StructureId, context: ContextId, state: &mut ReferenceState) {
+    fn expand_port(
+        &mut self,
+        structure: StructureId,
+        context: ContextId,
+        state: &mut ReferenceState,
+    ) {
         let Kind::AttributeDefinition(data) = self.kind(structure).clone() else {
             return;
         };
@@ -205,7 +220,10 @@ impl Arena {
         }
 
         let immediate_query = ReferenceQuery::at(Some(context));
-        let immediate_query = ReferenceQuery { record_errors: false, ..immediate_query };
+        let immediate_query = ReferenceQuery {
+            record_errors: false,
+            ..immediate_query
+        };
         let (immediate_reference, immediate_info) =
             self.immediate_reference(structure, &immediate_query, state);
 
@@ -266,7 +284,9 @@ impl Arena {
         match (reference_type, expected_type) {
             (Some(actual), Some(expected)) if actual == expected => return,
             (Some(actual), Some(expected)) => {
-                let Some(builtin) = self.rules().conversion_builtin(Some(actual), Some(expected))
+                let Some(builtin) = self
+                    .rules()
+                    .conversion_builtin(Some(actual), Some(expected))
                 else {
                     return;
                 };
@@ -295,7 +315,8 @@ impl Arena {
                     }),
                 );
 
-                let attributes = self.new_structure(structure, Kind::AttributeList(vec![attribute]));
+                let attributes =
+                    self.new_structure(structure, Kind::AttributeList(vec![attribute]));
 
                 let mut node = NodeData::new(
                     Token::unspecified(),
@@ -332,7 +353,12 @@ impl Arena {
     }
 
     /// `IrUnaryOperator::_expand`
-    fn expand_unary(&mut self, structure: StructureId, context: ContextId, state: &mut ReferenceState) {
+    fn expand_unary(
+        &mut self,
+        structure: StructureId,
+        context: ContextId,
+        state: &mut ReferenceState,
+    ) {
         let Kind::Unary { op, operand, .. } = self.kind(structure).clone() else {
             return;
         };
@@ -341,7 +367,10 @@ impl Arena {
 
         self.expand_chain(operand, Some(context), state);
 
-        let query = ReferenceQuery { input_context: Some(context), ..Default::default() };
+        let query = ReferenceQuery {
+            input_context: Some(context),
+            ..Default::default()
+        };
         let (reference, info) = self.reference(operand, query, state);
 
         if info.failed {
@@ -390,7 +419,10 @@ impl Arena {
 
         let internal = self.new_structure(
             structure,
-            Kind::InternalReference { structure: operand, context: Some(context) },
+            Kind::InternalReference {
+                structure: operand,
+                context: Some(context),
+            },
         );
 
         let attribute = self.new_structure(
@@ -404,8 +436,12 @@ impl Arena {
 
         let attributes = self.new_structure(structure, Kind::AttributeList(vec![attribute]));
 
-        let mut node =
-            NodeData::new(Token::unspecified(), Token::unspecified(), Token::unspecified(), attributes);
+        let mut node = NodeData::new(
+            Token::unspecified(),
+            Token::unspecified(),
+            Token::unspecified(),
+            attributes,
+        );
         node.definition = definition;
 
         let expansion = self.new_structure(structure, Kind::Node(node));
@@ -416,8 +452,16 @@ impl Arena {
     }
 
     /// `IrBinaryOperator::_expand`
-    fn expand_binary(&mut self, structure: StructureId, context: ContextId, state: &mut ReferenceState) {
-        let Kind::Binary { op, left, right, .. } = self.kind(structure).clone() else {
+    fn expand_binary(
+        &mut self,
+        structure: StructureId,
+        context: ContextId,
+        state: &mut ReferenceState,
+    ) {
+        let Kind::Binary {
+            op, left, right, ..
+        } = self.kind(structure).clone()
+        else {
             return;
         };
 
@@ -431,7 +475,10 @@ impl Arena {
 
         self.expand_chain(left, Some(context), state);
 
-        let query = ReferenceQuery { input_context: Some(context), ..Default::default() };
+        let query = ReferenceQuery {
+            input_context: Some(context),
+            ..Default::default()
+        };
         let (left_reference, left_info) = self.reference(left, query, state);
 
         if left_info.failed {
@@ -449,7 +496,10 @@ impl Arena {
             left_reference
         };
 
-        let right_query = ReferenceQuery { input_context: Some(context), ..Default::default() };
+        let right_query = ReferenceQuery {
+            input_context: Some(context),
+            ..Default::default()
+        };
         self.expand_chain(right, Some(context), state);
         let (right_reference, right_info) = self.reference(right, right_query, state);
 
@@ -484,7 +534,8 @@ impl Arena {
             // `isStaticType()`, not `isFixedType()`: a fixed type that had to be
             // *resolved* still counts. The unary operator uses `isFixedType()`
             // here -- the asymmetry is the original's, so it is kept.
-            let touched_main_context = (left_info.touched_main_context && !left_info.is_static_type())
+            let touched_main_context = (left_info.touched_main_context
+                && !left_info.is_static_type())
                 || (right_info.touched_main_context && !right_info.is_static_type());
 
             if touched_main_context || empty_context {
@@ -509,7 +560,10 @@ impl Arena {
         for operand in [left, right] {
             let internal = self.new_structure(
                 structure,
-                Kind::InternalReference { structure: operand, context: Some(context) },
+                Kind::InternalReference {
+                    structure: operand,
+                    context: Some(context),
+                },
             );
 
             attributes.push(self.new_structure(
@@ -524,8 +578,12 @@ impl Arena {
 
         let attributes = self.new_structure(structure, Kind::AttributeList(attributes));
 
-        let mut node =
-            NodeData::new(Token::unspecified(), Token::unspecified(), Token::unspecified(), attributes);
+        let mut node = NodeData::new(
+            Token::unspecified(),
+            Token::unspecified(),
+            Token::unspecified(),
+            attributes,
+        );
         node.definition = definition;
 
         let expansion = self.new_structure(structure, Kind::Node(node));
@@ -581,7 +639,9 @@ impl Arena {
     /// of the definition it declared.
     pub fn immediate_channel_type_of(&self, structure: StructureId) -> Option<&'static str> {
         match self.kind(structure) {
-            Kind::Node(data) => data.definition.and_then(|definition| self.definition_channel_type(definition)),
+            Kind::Node(data) => data
+                .definition
+                .and_then(|definition| self.definition_channel_type(definition)),
             Kind::AttributeDefinition(_) => self.immediate_channel_type(structure),
             _ => None,
         }
@@ -686,8 +746,12 @@ impl Arena {
     ) -> StructureId {
         let attributes = self.new_structure(parent, Kind::AttributeList(Vec::new()));
 
-        let mut data =
-            NodeData::new(Token::unspecified(), Token::unspecified(), Token::unspecified(), attributes);
+        let mut data = NodeData::new(
+            Token::unspecified(),
+            Token::unspecified(),
+            Token::unspecified(),
+            attributes,
+        );
         data.definition = definition;
         data.is_interface = is_interface;
         data.build = build;
@@ -703,7 +767,6 @@ impl Arena {
         entry.kind = kind;
         self.push_entry(entry)
     }
-
 }
 
 fn literal_kind(literal: &Literal) -> LiteralKind {
@@ -719,7 +782,13 @@ fn literal_text(literal: &Literal) -> String {
     match literal {
         Literal::Int(value) => value.to_string(),
         Literal::Float(value) => cxx_float_text(*value),
-        Literal::Bool(value) => if *value { "1".to_string() } else { "0".to_string() },
+        Literal::Bool(value) => {
+            if *value {
+                "1".to_string()
+            } else {
+                "0".to_string()
+            }
+        }
         Literal::Str(value) => value.clone(),
     }
 }
@@ -747,11 +816,20 @@ pub(crate) fn cxx_float_text(value: f64) -> String {
     // float formatting is sign-blind (`NaN` either way), so the sign has to be
     // read off the value itself.
     if value.is_nan() {
-        return if value.is_sign_negative() { "-nan" } else { "nan" }.to_string();
+        return if value.is_sign_negative() {
+            "-nan"
+        } else {
+            "nan"
+        }
+        .to_string();
     }
 
     if value == 0.0 {
-        return if value.is_sign_negative() { "-0".to_string() } else { "0".to_string() };
+        return if value.is_sign_negative() {
+            "-0".to_string()
+        } else {
+            "0".to_string()
+        };
     }
 
     let negative = value.is_sign_negative();
@@ -771,8 +849,7 @@ pub(crate) fn cxx_float_text(value: f64) -> String {
         let mantissa = trim_fraction(mantissa);
         let sign = if exponent < 0 { '-' } else { '+' };
         format!("{mantissa}e{sign}{:02}", exponent.abs())
-    }
-    else {
+    } else {
         // Fixed with `PRECISION - 1 - exponent` fraction digits, then trimmed.
         let decimals = (PRECISION - 1 - exponent).max(0) as usize;
         trim_fraction(&format!("{:.*}", decimals, magnitude))
@@ -780,8 +857,7 @@ pub(crate) fn cxx_float_text(value: f64) -> String {
 
     if negative {
         format!("-{body}")
-    }
-    else {
+    } else {
         body
     }
 }
@@ -843,7 +919,10 @@ mod float_text_tests {
     fn spells_nan_the_way_ostream_does() {
         assert_eq!(cxx_float_text(f64::NAN), "nan");
         assert_eq!(cxx_float_text(-f64::NAN), "-nan");
-        assert_eq!(cxx_float_text(f64::from_bits(0xfff8_0000_0000_0000)), "-nan");
+        assert_eq!(
+            cxx_float_text(f64::from_bits(0xfff8_0000_0000_0000)),
+            "-nan"
+        );
         assert_eq!(cxx_float_text(f64::from_bits(0x7ff8_0000_0000_0000)), "nan");
         assert_eq!(cxx_float_text(f64::INFINITY), "inf");
         assert_eq!(cxx_float_text(f64::NEG_INFINITY), "-inf");
