@@ -178,7 +178,10 @@ def check_ownership(changed):
     lines = [
         "this change touches code a plan step owns, but not the plan:",
     ]
-    for step in sorted(touched):
+    # `key=str`: the step ids mix ints (`4`) and strings (`1b`), and plain
+    # `sorted()` raises `TypeError` on `int < str` instead of printing the
+    # guidance below -- which is how a gas.rs-only diff used to die.
+    for step in sorted(touched, key=str):
         name = STEP_NAMES.get(str(step), "")
         label = f"step {step} ({name})" if name else f"step {step}"
         lines.append(f"  {label}: {', '.join(sorted(touched[step]))}")
