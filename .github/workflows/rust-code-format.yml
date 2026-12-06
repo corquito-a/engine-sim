@@ -1,12 +1,14 @@
 name: Check formatting of Rust code with rustfmt
 
-# `cargo fmt --check` over the whole tree is red today: 677 hunks across the
-# workspace, including `dsp.rs` and `synth.rs`. A check that is red from the day
-# it lands and stays red is the same as no check, so this one asks a smaller
-# question -- *are the files this change touches formatted?* Files nobody touches
-# are left alone; a file that is touched has to stay formatted from then on. When
-# the tree is formatted in one commit, delete `continue-on-error` below and the
-# same job becomes a gate over everything.
+# The workspace is rustfmt-clean -- every crate was formatted in the cleanup
+# that landed on 2026-12-06 -- but `rust/vendor/**` is not ours to reformat, so
+# a whole-tree `cargo fmt --check` would stay red on `libm` forever. This job
+# therefore asks the intersection: *are the files this change touches
+# formatted?* The changed-file set excludes `rust/vendor/`, `cargo fmt`'s own
+# exit code is discarded (its output is what matters), and only a non-vendor
+# file this change touches that rustfmt would reformat fails the job. An
+# unformatted change cannot land green; untouched files and vendored sources
+# never gate anything.
 #
 # How "changed files only" works on stable rustfmt: there is no
 # `rustfmt --check f1.rs f2.rs` that stays on the files it is given
@@ -55,8 +57,6 @@ jobs:
         run: rustup show
 
       - name: Rustfmt check
-        # Advisory until the tree is formatted in one commit; see the note above.
-        continue-on-error: true
         run: |
           set -euo pipefail
 
