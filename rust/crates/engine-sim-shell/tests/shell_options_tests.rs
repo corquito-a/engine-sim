@@ -105,7 +105,11 @@ fn timing_goes_to_stderr() {
         .expect("a timing line on stderr")
         .to_string();
     assert_eq!(line.split(',').count(), 4, "{line}");
-    assert!(stdout(&output).contains("engine    "), "{}", stdout(&output));
+    assert!(
+        stdout(&output).contains("engine    "),
+        "{}",
+        stdout(&output)
+    );
 }
 
 /// `--csv` and `--wav` write the files they name, and the report says so.
@@ -186,7 +190,10 @@ fn every_flag_writes_numbered_frames_and_selftest_reports() {
     let base = stem.to_str().unwrap().strip_suffix(".ppm").unwrap();
     let frame0 = PathBuf::from(format!("{base}-0000.ppm"));
     let frame10 = PathBuf::from(format!("{base}-0010.ppm"));
-    assert!(frame0.exists() && frame10.exists(), "numbered frames missing");
+    assert!(
+        frame0.exists() && frame10.exists(),
+        "numbered frames missing"
+    );
     for i in 0..12 {
         let _ = std::fs::remove_file(format!("{base}-{i:04}.ppm"));
     }
@@ -196,7 +203,11 @@ fn every_flag_writes_numbered_frames_and_selftest_reports() {
         .current_dir(repo_root())
         .output()
         .expect("selftest runs");
-    assert!(stdout(&selftest).contains("renderer  ok"), "{}", stdout(&selftest));
+    assert!(
+        stdout(&selftest).contains("renderer  ok"),
+        "{}",
+        stdout(&selftest)
+    );
     #[cfg(not(windows))]
     {
         assert!(selftest.status.success(), "{}", stderr(&selftest));

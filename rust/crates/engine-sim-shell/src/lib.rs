@@ -36,14 +36,14 @@
 
 pub mod audio_queue;
 pub mod controls;
-#[cfg(windows)]
-pub mod waveout;
-#[cfg(windows)]
-pub mod win32;
 pub mod dashboard;
 pub mod font;
 pub mod framebuffer;
 pub mod keymap;
+#[cfg(windows)]
+pub mod waveout;
+#[cfg(windows)]
+pub mod win32;
 
 pub use controls::{apply, Controls, KeyTracker};
 pub use dashboard::{Dashboard, Driven, History, Readout};

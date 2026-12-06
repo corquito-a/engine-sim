@@ -81,8 +81,10 @@ pub fn all_keys() -> &'static [Key] {
     use std::sync::OnceLock;
     static KEYS: OnceLock<Vec<Key>> = OnceLock::new();
     KEYS.get_or_init(|| {
-        let mut keys: Vec<Key> =
-            engine_sim_app::input::BINDINGS.iter().map(|binding| binding.key).collect();
+        let mut keys: Vec<Key> = engine_sim_app::input::BINDINGS
+            .iter()
+            .map(|binding| binding.key)
+            .collect();
         keys.sort_by_key(|key| virtual_key(*key));
         keys.dedup();
         keys
@@ -114,7 +116,10 @@ mod tests {
     /// The two blocks that were wrong: digits and function keys.
     #[test]
     fn digits_and_function_keys_are_their_own_blocks() {
-        for (offset, key) in [Key::N1, Key::N2, Key::N3, Key::N4, Key::N5].iter().enumerate() {
+        for (offset, key) in [Key::N1, Key::N2, Key::N3, Key::N4, Key::N5]
+            .iter()
+            .enumerate()
+        {
             assert_eq!(virtual_key(*key), 0x31 + offset as i32, "{key:?}");
         }
         for (offset, key) in [Key::F1, Key::F2, Key::F3].iter().enumerate() {

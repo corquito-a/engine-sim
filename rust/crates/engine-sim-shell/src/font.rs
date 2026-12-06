@@ -155,7 +155,10 @@ mod tests {
         assert_eq!(glyph('M').unwrap().width, 4);
         assert_eq!(glyph('N').unwrap().width, 4);
         assert_ne!(glyph('M').unwrap().rows, glyph('N').unwrap().rows);
-        let digits: Vec<_> = "0123456789".chars().map(|c| glyph(c).unwrap().rows).collect();
+        let digits: Vec<_> = "0123456789"
+            .chars()
+            .map(|c| glyph(c).unwrap().rows)
+            .collect();
         for (i, a) in digits.iter().enumerate() {
             for b in digits.iter().skip(i + 1) {
                 assert_ne!(a, b, "two digits draw the same");

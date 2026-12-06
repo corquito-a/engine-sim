@@ -97,11 +97,21 @@ impl SplitMix64 {
 }
 
 fn line(out: &mut String, name: &str, x: f64, y: f64) {
-    out.push_str(&format!("{},{:016x},{:016x}\n", name, x.to_bits(), y.to_bits()));
+    out.push_str(&format!(
+        "{},{:016x},{:016x}\n",
+        name,
+        x.to_bits(),
+        y.to_bits()
+    ));
 }
 
 fn line32(out: &mut String, name: &str, x: f32, y: f32) {
-    out.push_str(&format!("{},{:08x},{:08x}\n", name, x.to_bits(), y.to_bits()));
+    out.push_str(&format!(
+        "{},{:08x},{:08x}\n",
+        name,
+        x.to_bits(),
+        y.to_bits()
+    ));
 }
 
 fn line32_2(out: &mut String, name: &str, x: f32, e: f32, y: f32) {
