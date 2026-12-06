@@ -118,7 +118,10 @@ mod tests {
 
         assert_eq!(parent("C:\\a\\b.mr"), "C:\\a");
         assert_eq!(parent("C:\\a"), "C:");
-        assert_eq!(parent("\\\\?\\D:\\a\\engine-sim\\assets\\main.mr"), "\\\\?\\D:\\a\\engine-sim\\assets");
+        assert_eq!(
+            parent("\\\\?\\D:\\a\\engine-sim\\assets\\main.mr"),
+            "\\\\?\\D:\\a\\engine-sim\\assets"
+        );
         assert_eq!(parent("assets\\main.mr"), "assets");
 
         assert_eq!(join("C:\\a", "b.mr"), "C:\\a\\b.mr");

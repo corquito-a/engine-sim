@@ -28,7 +28,11 @@ fn codes_for(script: &Path) -> Option<Vec<String>> {
 
     let library = root.join("es/");
     let library_text = library.to_string_lossy().into_owned();
-    let fixture_dir = script.parent().expect("a parent").to_string_lossy().into_owned();
+    let fixture_dir = script
+        .parent()
+        .expect("a parent")
+        .to_string_lossy()
+        .into_owned();
     let search = [library_text.as_str(), fixture_dir.as_str()];
 
     let graph = load_graph(&script.to_string_lossy(), &search).expect("loads");
@@ -81,7 +85,10 @@ fn scripts() -> Vec<PathBuf> {
         return found;
     };
 
-    let mut paths: Vec<PathBuf> = entries.filter_map(|entry| entry.ok()).map(|e| e.path()).collect();
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok())
+        .map(|e| e.path())
+        .collect();
     paths.sort();
 
     for path in paths {
@@ -90,8 +97,7 @@ fn scripts() -> Vec<PathBuf> {
             if root.is_file() {
                 found.push(root);
             }
-        }
-        else if path.extension().and_then(|extension| extension.to_str()) == Some("mr") {
+        } else if path.extension().and_then(|extension| extension.to_str()) == Some("mr") {
             found.push(path);
         }
     }

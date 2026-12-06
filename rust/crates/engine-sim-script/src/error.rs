@@ -115,7 +115,11 @@ pub struct CompilationError {
 
 impl CompilationError {
     pub fn new(location: Token, code: ErrorCode) -> Self {
-        CompilationError { location, code, instantiation: None }
+        CompilationError {
+            location,
+            code,
+            instantiation: None,
+        }
     }
 
     pub fn with_instantiation(
@@ -123,7 +127,11 @@ impl CompilationError {
         code: ErrorCode,
         instantiation: Vec<InstantiationFrame>,
     ) -> Self {
-        CompilationError { location, code, instantiation: Some(instantiation) }
+        CompilationError {
+            location,
+            code,
+            instantiation: Some(instantiation),
+        }
     }
 
     /// `CompilationError::isInstantiationError`
@@ -206,7 +214,10 @@ mod tests {
         // Spot checks straight out of compilation_error.cpp.
         assert_eq!(ErrorCode::FileOpenFailed.code, "0010");
         assert_eq!(ErrorCode::AccessingInternalMember.code, "0061");
-        assert_eq!(ErrorCode::InputSpecifiedMultipleTimesPositional.code, "0011");
+        assert_eq!(
+            ErrorCode::InputSpecifiedMultipleTimesPositional.code,
+            "0011"
+        );
         assert_eq!(ErrorCode::AliasAttributeMismatch.stage, "V");
         assert_eq!(ErrorCode::IncompatibleOutputDefinitionType.code, "0012");
         assert_eq!(

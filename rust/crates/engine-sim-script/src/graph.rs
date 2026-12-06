@@ -207,7 +207,6 @@ impl Graph {
         &self.ports[id]
     }
 
-
     fn new_node(&mut self, class: NodeClass) -> NodeId {
         self.nodes.push(GraphNode {
             class,
@@ -306,14 +305,15 @@ impl Graph {
         self.sync_struct_index();
 
         let index = self.struct_index.borrow();
-        self.nodes.iter().enumerate().all(|(node, data)| {
-            match data.ir_structure {
+        self.nodes
+            .iter()
+            .enumerate()
+            .all(|(node, data)| match data.ir_structure {
                 Some(structure) => index
                     .get(&structure)
                     .is_some_and(|bucket| bucket.contains(&node)),
                 None => true,
-            }
-        })
+            })
     }
 
     /// `NodeContainer::addNode` -- and **not** "push onto this container".
@@ -378,11 +378,24 @@ impl Graph {
 
     fn register_output(&mut self, node: NodeId, port: PortId, name: &str) {
         self.ports[port].owner = Some(node);
-        self.nodes[node].outputs.push(OutputPort { name: name.to_string(), port });
+        self.nodes[node].outputs.push(OutputPort {
+            name: name.to_string(),
+            port,
+        });
     }
 
-    fn register_output_reference(&mut self, node: NodeId, name: String, port: Option<PortId>, node_output: Option<NodeId>) {
-        self.nodes[node].output_references.push(OutputReference { name, port, node_output });
+    fn register_output_reference(
+        &mut self,
+        node: NodeId,
+        name: String,
+        port: Option<PortId>,
+        node_output: Option<NodeId>,
+    ) {
+        self.nodes[node].output_references.push(OutputReference {
+            name,
+            port,
+            node_output,
+        });
     }
 
     /// `Node::getOutput` -- outputs first, then output references, then inputs.
@@ -398,7 +411,11 @@ impl Graph {
             return Some(port);
         }
 
-        if let Some(reference) = data.output_references.iter().find(|entry| entry.name == name) {
+        if let Some(reference) = data
+            .output_references
+            .iter()
+            .find(|entry| entry.name == name)
+        {
             return reference.port;
         }
 
@@ -416,7 +433,11 @@ impl Graph {
     fn get_node_output(&self, node: NodeId, name: &str) -> Option<NodeId> {
         let data = &self.nodes[node];
 
-        if let Some(reference) = data.output_references.iter().find(|entry| entry.name == name) {
+        if let Some(reference) = data
+            .output_references
+            .iter()
+            .find(|entry| entry.name == name)
+        {
             return match reference.node_output {
                 Some(node_output) => Some(node_output),
                 None => reference.port.and_then(|port| self.ports[port].interface),
@@ -435,12 +456,13 @@ impl Graph {
                 .and_then(|port| self.ports[port].interface);
         }
 
-        data.inputs.iter().find(|input| input.name == name).and_then(|input| {
-            match input.node_input {
+        data.inputs
+            .iter()
+            .find(|input| input.name == name)
+            .and_then(|input| match input.node_input {
                 Some(node_input) => Some(node_input),
                 None => input.connection.and_then(|port| self.ports[port].interface),
-            }
-        })
+            })
     }
 }
 
@@ -473,7 +495,10 @@ struct ClassSpec {
 /// the class name, and not the builtin's full name, is what anything shared
 /// keys on.
 pub(crate) fn class_name(builtin: &str) -> Option<&str> {
-    builtin.strip_prefix("__")?.split_once("__").map(|(_, name)| name)
+    builtin
+        .strip_prefix("__")?
+        .split_once("__")
+        .map(|(_, name)| name)
 }
 
 const fn spec(
@@ -525,11 +550,8 @@ const NO_OP: ClassSpec = ClassSpec {
     interface_input: false,
 };
 
-const CONVERSION_TO_FLOAT: ClassSpec = spec(
-    NodeClass::Builtin,
-    &[("__out", "FloatNodeType")],
-    &["__in"],
-);
+const CONVERSION_TO_FLOAT: ClassSpec =
+    spec(NodeClass::Builtin, &[("__out", "FloatNodeType")], &["__in"]);
 
 const CONVERSION_TO_STRING: ClassSpec = spec(
     NodeClass::Builtin,
@@ -537,11 +559,8 @@ const CONVERSION_TO_STRING: ClassSpec = spec(
     &["__in"],
 );
 
-const CONVERSION_TO_INT: ClassSpec = spec(
-    NodeClass::Builtin,
-    &[("__out", "IntNodeType")],
-    &["__in"],
-);
+const CONVERSION_TO_INT: ClassSpec =
+    spec(NodeClass::Builtin, &[("__out", "IntNodeType")], &["__in"]);
 
 /// `ChannelNode`: no ports of its own, whatever its channel type.
 const CHANNEL: ClassSpec = spec(NodeClass::Channel, &[], &[]);
@@ -591,59 +610,38 @@ const IMPULSE_RESPONSE: ClassSpec = spec(
 /// one of these classes is structurally right and inert, which is all
 /// `IrCompilationUnit::build` asks of it.
 
-const ADD_CRANKSHAFT: ClassSpec = spec(
-    NodeClass::Builtin,
-    &[],
-    &["crankshaft", "engine"],
-);
+const ADD_CRANKSHAFT: ClassSpec = spec(NodeClass::Builtin, &[], &["crankshaft", "engine"]);
 
 const ADD_CYLINDER: ClassSpec = spec(
     NodeClass::Builtin,
     &[],
-    &["connecting_rod", "cylinder_bank", "exhaust_system", "ignition_wire", "intake", "piston", "primary_length", "rod_journal", "sound_attenuation"],
+    &[
+        "connecting_rod",
+        "cylinder_bank",
+        "exhaust_system",
+        "ignition_wire",
+        "intake",
+        "piston",
+        "primary_length",
+        "rod_journal",
+        "sound_attenuation",
+    ],
 );
 
-const ADD_CYLINDER_BANK: ClassSpec = spec(
-    NodeClass::Builtin,
-    &[],
-    &["cylinder_bank", "engine"],
-);
+const ADD_CYLINDER_BANK: ClassSpec = spec(NodeClass::Builtin, &[], &["cylinder_bank", "engine"]);
 
-const ADD_GEAR: ClassSpec = spec(
-    NodeClass::Builtin,
-    &[],
-    &["ratio", "transmission"],
-);
+const ADD_GEAR: ClassSpec = spec(NodeClass::Builtin, &[], &["ratio", "transmission"]);
 
-const ADD_IGNITION_MODULE: ClassSpec = spec(
-    NodeClass::Builtin,
-    &[],
-    &["engine", "ignition_module"],
-);
+const ADD_IGNITION_MODULE: ClassSpec =
+    spec(NodeClass::Builtin, &[], &["engine", "ignition_module"]);
 
-const ADD_LOBE: ClassSpec = spec(
-    NodeClass::Builtin,
-    &[],
-    &["camshaft", "centerline"],
-);
+const ADD_LOBE: ClassSpec = spec(NodeClass::Builtin, &[], &["camshaft", "centerline"]);
 
-const ADD_SLAVE_JOURNAL: ClassSpec = spec(
-    NodeClass::Builtin,
-    &[],
-    &["rod", "rod_journal"],
-);
+const ADD_SLAVE_JOURNAL: ClassSpec = spec(NodeClass::Builtin, &[], &["rod", "rod_journal"]);
 
-const ADD_ROD_JOURNAL: ClassSpec = spec(
-    NodeClass::Builtin,
-    &[],
-    &["crankshaft", "rod_journal"],
-);
+const ADD_ROD_JOURNAL: ClassSpec = spec(NodeClass::Builtin, &[], &["crankshaft", "rod_journal"]);
 
-const ADD_SAMPLE: ClassSpec = spec(
-    NodeClass::Builtin,
-    &[],
-    &["function", "x", "y"],
-);
+const ADD_SAMPLE: ClassSpec = spec(NodeClass::Builtin, &[], &["function", "x", "y"]);
 
 const CAMSHAFT: ClassSpec = spec(
     NodeClass::Builtin,
@@ -660,25 +658,57 @@ const CONNECT_IGNITION_WIRE: ClassSpec = spec(
 const CONNECTING_ROD: ClassSpec = spec(
     NodeClass::Builtin,
     &[("__out", "ConnectingRodChannel")],
-    &["center_of_mass", "length", "mass", "moment_of_inertia", "slave_throw"],
+    &[
+        "center_of_mass",
+        "length",
+        "mass",
+        "moment_of_inertia",
+        "slave_throw",
+    ],
 );
 
 const CRANKSHAFT: ClassSpec = spec(
     NodeClass::Builtin,
     &[("__out", "CrankshaftChannel")],
-    &["flywheel_mass", "friction_torque", "mass", "moment_of_inertia", "position_x", "position_y", "tdc", "throw"],
+    &[
+        "flywheel_mass",
+        "friction_torque",
+        "mass",
+        "moment_of_inertia",
+        "position_x",
+        "position_y",
+        "tdc",
+        "throw",
+    ],
 );
 
 const CYLINDER_BANK: ClassSpec = spec(
     NodeClass::Builtin,
     &[("__out", "CylinderBankChannel")],
-    &["angle", "bore", "deck_height", "display_depth", "position_x", "position_y"],
+    &[
+        "angle",
+        "bore",
+        "deck_height",
+        "display_depth",
+        "position_x",
+        "position_y",
+    ],
 );
 
 const CYLINDER_HEAD: ClassSpec = spec(
     NodeClass::Builtin,
     &[("__out", "CylinderHeadChannel")],
-    &["chamber_volume", "exhaust_port_flow", "exhaust_runner_cross_section_area", "exhaust_runner_volume", "flip_display", "intake_port_flow", "intake_runner_cross_section_area", "intake_runner_volume", "valvetrain"],
+    &[
+        "chamber_volume",
+        "exhaust_port_flow",
+        "exhaust_runner_cross_section_area",
+        "exhaust_runner_volume",
+        "flip_display",
+        "intake_port_flow",
+        "intake_runner_cross_section_area",
+        "intake_runner_volume",
+        "valvetrain",
+    ],
 );
 
 const DIRECT_THROTTLE_LINKAGE: ClassSpec = spec(
@@ -692,25 +722,68 @@ const DIRECT_THROTTLE_LINKAGE: ClassSpec = spec(
 const GOVERNOR: ClassSpec = spec(
     NodeClass::Builtin,
     &[("__out", "ThrottleChannel")],
-    &["gamma", "k_d", "k_s", "max_speed", "max_v", "min_speed", "min_v"],
+    &[
+        "gamma",
+        "k_d",
+        "k_s",
+        "max_speed",
+        "max_v",
+        "min_speed",
+        "min_v",
+    ],
 );
 
 const ENGINE: ClassSpec = spec(
     NodeClass::Builtin,
     &[("__out", "EngineChannel")],
-    &["dyno_hold_step", "dyno_max_speed", "dyno_min_speed", "fuel", "hf_gain", "jitter", "name", "noise", "redline", "simulation_frequency", "starter_speed", "starter_torque", "throttle"],
+    &[
+        "dyno_hold_step",
+        "dyno_max_speed",
+        "dyno_min_speed",
+        "fuel",
+        "hf_gain",
+        "jitter",
+        "name",
+        "noise",
+        "redline",
+        "simulation_frequency",
+        "starter_speed",
+        "starter_torque",
+        "throttle",
+    ],
 );
 
 const EXHAUST_SYSTEM: ClassSpec = spec(
     NodeClass::Builtin,
     &[("__out", "ExhaustSystemChannel")],
-    &["audio_volume", "collector_cross_section_area", "impulse_response", "length", "outlet_flow_rate", "primary_flow_rate", "primary_tube_length", "velocity_decay"],
+    &[
+        "audio_volume",
+        "collector_cross_section_area",
+        "impulse_response",
+        "length",
+        "outlet_flow_rate",
+        "primary_flow_rate",
+        "primary_tube_length",
+        "velocity_decay",
+    ],
 );
 
 const FUEL: ClassSpec = spec(
     NodeClass::Builtin,
     &[("__out", "FuelChannel")],
-    &["burning_efficiency_randomness", "density", "energy_density", "low_efficiency_attenuation", "max_burning_efficiency", "max_dilution_effect", "max_turbulence_effect", "molecular_afr", "molecular_mass", "name", "turbulence_to_flame_speed_ratio"],
+    &[
+        "burning_efficiency_randomness",
+        "density",
+        "energy_density",
+        "low_efficiency_attenuation",
+        "max_burning_efficiency",
+        "max_dilution_effect",
+        "max_turbulence_effect",
+        "molecular_afr",
+        "molecular_mass",
+        "name",
+        "turbulence_to_flame_speed_ratio",
+    ],
 );
 
 const FUNCTION: ClassSpec = spec(
@@ -731,34 +804,39 @@ const IGNITION_MODULE: ClassSpec = spec(
     &["limiter_duration", "rev_limit", "timing_curve"],
 );
 
-const IGNITION_WIRE: ClassSpec = spec(
-    NodeClass::Builtin,
-    &[("__out", "IgnitionWireChannel")],
-    &[],
-);
+const IGNITION_WIRE: ClassSpec = spec(NodeClass::Builtin, &[("__out", "IgnitionWireChannel")], &[]);
 
 const INTAKE: ClassSpec = spec(
     NodeClass::Builtin,
     &[("__out", "IntakeChannel")],
-    &["idle_flow_rate", "idle_throttle_plate_position", "intake_flow_rate", "molecular_afr", "plenum_cross_section_area", "plenum_volume", "runner_flow_rate", "runner_length", "throttle_gamma", "velocity_decay"],
+    &[
+        "idle_flow_rate",
+        "idle_throttle_plate_position",
+        "intake_flow_rate",
+        "molecular_afr",
+        "plenum_cross_section_area",
+        "plenum_volume",
+        "runner_flow_rate",
+        "runner_length",
+        "throttle_gamma",
+        "velocity_decay",
+    ],
 );
 
-const K_28INH2O: ClassSpec = spec(
-    NodeClass::Builtin,
-    &[("__out", "FloatNodeType")],
-    &["flow"],
-);
+const K_28INH2O: ClassSpec = spec(NodeClass::Builtin, &[("__out", "FloatNodeType")], &["flow"]);
 
-const K_CARB: ClassSpec = spec(
-    NodeClass::Builtin,
-    &[("__out", "FloatNodeType")],
-    &["flow"],
-);
+const K_CARB: ClassSpec = spec(NodeClass::Builtin, &[("__out", "FloatNodeType")], &["flow"]);
 
 const PISTON: ClassSpec = spec(
     NodeClass::Builtin,
     &[("__out", "PistonChannel")],
-    &["blowby", "compression_height", "displacement", "mass", "wrist_pin_position"],
+    &[
+        "blowby",
+        "compression_height",
+        "displacement",
+        "mass",
+        "wrist_pin_position",
+    ],
 );
 
 const ROD_JOURNAL: ClassSpec = spec(
@@ -770,32 +848,34 @@ const ROD_JOURNAL: ClassSpec = spec(
 const SET_APPLICATION_SETTINGS: ClassSpec = spec(
     NodeClass::Builtin,
     &[],
-    &["boost_units", "color_background", "color_blue", "color_foreground", "color_green", "color_highlight1", "color_highlight2", "color_orange", "color_pink", "color_red", "color_shadow", "color_yellow", "power_units", "pressure_units", "speed_units", "start_fullscreen", "torque_units"],
+    &[
+        "boost_units",
+        "color_background",
+        "color_blue",
+        "color_foreground",
+        "color_green",
+        "color_highlight1",
+        "color_highlight2",
+        "color_orange",
+        "color_pink",
+        "color_red",
+        "color_shadow",
+        "color_yellow",
+        "power_units",
+        "pressure_units",
+        "speed_units",
+        "start_fullscreen",
+        "torque_units",
+    ],
 );
 
-const SET_CYLINDER_HEAD: ClassSpec = spec(
-    NodeClass::Builtin,
-    &[],
-    &["bank", "head"],
-);
+const SET_CYLINDER_HEAD: ClassSpec = spec(NodeClass::Builtin, &[], &["bank", "head"]);
 
-const SET_ENGINE: ClassSpec = spec(
-    NodeClass::Builtin,
-    &[],
-    &["engine"],
-);
+const SET_ENGINE: ClassSpec = spec(NodeClass::Builtin, &[], &["engine"]);
 
-const SET_TRANSMISSION: ClassSpec = spec(
-    NodeClass::Builtin,
-    &[],
-    &["transmission"],
-);
+const SET_TRANSMISSION: ClassSpec = spec(NodeClass::Builtin, &[], &["transmission"]);
 
-const SET_VEHICLE: ClassSpec = spec(
-    NodeClass::Builtin,
-    &[],
-    &["vehicle"],
-);
+const SET_VEHICLE: ClassSpec = spec(NodeClass::Builtin, &[], &["vehicle"]);
 
 const STANDARD_VALVETRAIN: ClassSpec = spec(
     NodeClass::Builtin,
@@ -827,9 +907,15 @@ const TRANSMISSION: ClassSpec = spec(
 const VEHICLE: ClassSpec = spec(
     NodeClass::Builtin,
     &[("__out", "VehicleChannel")],
-    &["cross_sectional_area", "diff_ratio", "drag_coefficient", "mass", "rolling_resistance", "tire_radius"],
+    &[
+        "cross_sectional_area",
+        "diff_ratio",
+        "drag_coefficient",
+        "mass",
+        "rolling_resistance",
+        "tire_radius",
+    ],
 );
-
 
 fn class_spec(builtin: &str) -> Option<ClassSpec> {
     let name = class_name(builtin)?;
@@ -948,7 +1034,6 @@ fn class_spec(builtin: &str) -> Option<ClassSpec> {
         "vtec_valvetrain" => VTEC_VALVETRAIN,
         "transmission" => TRANSMISSION,
         "vehicle" => VEHICLE,
-
 
         _ => return None,
     })
@@ -1264,16 +1349,14 @@ impl Arena {
                 graph.nodes[parent_container].children.push(container_node);
                 graph.add_container(new_context, container_node, &state.contexts);
                 new_container = container_node;
-            }
-            else {
+            } else {
                 graph.nodes[container_node].is_virtual = true;
                 new_container = parent_container;
             }
 
             generated_container = Some(container_node);
             container_node
-        }
-        else {
+        } else {
             let builtin = self.definition_builtin_name(definition).unwrap_or_default();
             if builtin.is_empty() {
                 return None;
@@ -1300,13 +1383,16 @@ impl Arena {
             let (direction, modifies, enable, is_alias) =
                 self.attribute_definition_shape(*port_definition);
 
-            let port = if is_builtin { graph.get_output(new_node, &name) } else { None };
+            let port = if is_builtin {
+                graph.get_output(new_node, &name)
+            } else {
+                None
+            };
 
             if !is_builtin {
                 if direction != Direction::Output {
                     graph.register_input(new_container, &name, modifies, enable);
-                }
-                else if is_alias {
+                } else if is_alias {
                     graph.nodes[new_node].primary_output = name.clone();
                 }
             }
@@ -1326,9 +1412,15 @@ impl Arena {
                 continue;
             }
 
-            let output =
-                self.generate_node_output(graph, *port_definition, new_context, new_container, state);
-            let node = self.generate_node(graph, *port_definition, new_context, new_container, state);
+            let output = self.generate_node_output(
+                graph,
+                *port_definition,
+                new_context,
+                new_container,
+                state,
+            );
+            let node =
+                self.generate_node(graph, *port_definition, new_context, new_container, state);
 
             if node.is_none() && output.is_none() {
                 // `throw EmptyPort()` upstream: the build aborts, so a port with
@@ -1350,7 +1442,8 @@ impl Arena {
             Self::connect_input(graph, new_node, &name, output, node);
         }
 
-        if !graph.nodes[new_node].is_virtual && !graph.find_node_in_tree(parent_container, new_node) {
+        if !graph.nodes[new_node].is_virtual && !graph.find_node_in_tree(parent_container, new_node)
+        {
             graph.container_add_node(parent_container, new_node);
         }
 
@@ -1362,7 +1455,8 @@ impl Arena {
             };
 
             for item in items {
-                if let Some(nested) = self.generate_node(graph, item, new_context, new_container, state)
+                if let Some(nested) =
+                    self.generate_node(graph, item, new_context, new_container, state)
                 {
                     graph.container_add_node(new_container, nested);
                 }
@@ -1375,9 +1469,15 @@ impl Arena {
                 continue;
             }
 
-            let output =
-                self.generate_node_output(graph, *port_definition, new_context, new_container, state);
-            let node = self.generate_node(graph, *port_definition, new_context, new_container, state);
+            let output = self.generate_node_output(
+                graph,
+                *port_definition,
+                new_context,
+                new_container,
+                state,
+            );
+            let node =
+                self.generate_node(graph, *port_definition, new_context, new_container, state);
 
             if node.is_none() && output.is_none() {
                 continue;
@@ -1812,7 +1912,12 @@ impl Arena {
         };
 
         let modifies = data.direction == Direction::Modify;
-        (data.direction, modifies, data.direction == Direction::Toggle, data.is_alias)
+        (
+            data.direction,
+            modifies,
+            data.direction == Direction::Toggle,
+            data.is_alias,
+        )
     }
 }
 
@@ -2012,4 +2117,3 @@ mod tests {
         );
     }
 }
-

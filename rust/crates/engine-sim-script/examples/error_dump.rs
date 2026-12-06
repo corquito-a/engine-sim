@@ -11,9 +11,8 @@
 //! ```
 
 use engine_sim_script::lower::Arena;
-use engine_sim_script::Rules;
 use engine_sim_script::resolve::load_graph;
-
+use engine_sim_script::Rules;
 
 fn main() {
     let mut rules = Rules::EngineSim;

@@ -106,10 +106,7 @@ pub fn dump_with_displacement(program: &mut Program, displacement: f64) -> Vec<S
                 ("fuel_energy_density", fuel.energy_density()),
                 ("fuel_density", fuel.density()),
                 ("fuel_molecular_afr", fuel.molecular_afr()),
-                (
-                    "fuel_max_burning_efficiency",
-                    fuel.max_burning_efficiency(),
-                ),
+                ("fuel_max_burning_efficiency", fuel.max_burning_efficiency()),
                 (
                     "fuel_burning_efficiency_randomness",
                     fuel.burning_efficiency_randomness(),
@@ -132,7 +129,11 @@ pub fn dump_with_displacement(program: &mut Program, displacement: f64) -> Vec<S
         .ignition_module
         .and_then(|module| program.context.ignition_module(module))
         .and_then(|module| module.timing_curve)
-        .and_then(|curve| program.function(curve).map(|curve| curve.sample_triangle(-0.0)));
+        .and_then(|curve| {
+            program
+                .function(curve)
+                .map(|curve| curve.sample_triangle(-0.0))
+        });
 
     if let Some(advance) = advance {
         lines.push(bits("ignition_advance", advance));
@@ -166,7 +167,10 @@ pub fn dump_with_displacement(program: &mut Program, displacement: f64) -> Vec<S
             continue;
         };
 
-        let head: Option<HeadData> = data.head.and_then(|head| program.context.head(head)).copied();
+        let head: Option<HeadData> = data
+            .head
+            .and_then(|head| program.context.head(head))
+            .copied();
 
         for cylinder in &data.cylinders {
             cylinder_field(&mut lines, program, cylinder_index, cylinder, head);
@@ -237,7 +241,10 @@ fn cylinder_field(
 ) {
     let prefix = |field: &str| format!("cyl{}_{}", index, field);
 
-    if let Some(piston) = cylinder.piston.and_then(|node| program.context.piston(node)) {
+    if let Some(piston) = cylinder
+        .piston
+        .and_then(|node| program.context.piston(node))
+    {
         for (field, value) in [
             ("piston_displacement", piston.displacement),
             ("piston_mass", piston.mass),

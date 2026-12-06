@@ -37,7 +37,9 @@ use engine_sim_script::trace;
 use engine_sim_script::Rules;
 
 fn number(name: &str) -> Option<f64> {
-    std::env::var(name).ok().and_then(|value| value.parse().ok())
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse().ok())
 }
 
 fn main() {
@@ -53,8 +55,7 @@ fn main() {
     let rest: Vec<String> = arguments.collect();
     let search: Vec<&str> = if rest.is_empty() {
         vec!["../../es/", "../es/", "es/"]
-    }
-    else {
+    } else {
         rest.iter().map(|argument| argument.as_str()).collect()
     };
 

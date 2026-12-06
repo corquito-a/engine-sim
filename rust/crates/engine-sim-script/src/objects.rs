@@ -371,7 +371,10 @@ pub struct TransmissionData {
 impl Default for TransmissionData {
     fn default() -> Self {
         Self {
-            max_clutch_torque: engine_sim_core::units::torque(1000.0, engine_sim_core::units::FT_LB),
+            max_clutch_torque: engine_sim_core::units::torque(
+                1000.0,
+                engine_sim_core::units::FT_LB,
+            ),
             gear_ratios: Vec::new(),
         }
     }
@@ -458,7 +461,9 @@ impl EngineContext {
     /// is a stack object there); here the context keeps it, so the same node
     /// always answers with the same fuel.
     pub fn generate_fuel(&mut self, node: usize, parameters: FuelParameters) -> &Fuel {
-        self.fuels.entry(node).or_insert_with(|| Fuel::new(parameters))
+        self.fuels
+            .entry(node)
+            .or_insert_with(|| Fuel::new(parameters))
     }
 
     /// `PistonNode::_evaluate`'s `m_parameters`, once the inputs are read.
@@ -544,7 +549,10 @@ impl EngineContext {
     pub fn attach_rod_journal(&mut self, crankshaft: usize, journal: usize) {
         let entry = self.rod_journals.entry(journal).or_default();
         entry.crankshaft = Some(crankshaft);
-        self.crankshaft_journals.entry(crankshaft).or_default().push(journal);
+        self.crankshaft_journals
+            .entry(crankshaft)
+            .or_default()
+            .push(journal);
     }
 
     pub fn crankshaft_journals(&self, crankshaft: usize) -> &[usize] {
@@ -693,7 +701,10 @@ impl EngineContext {
     /// `ConnectingRodNode::addRodJournal`: the rod gathers the journal, and the
     /// journal learns which rod it is a slave of.
     pub fn attach_slave_journal(&mut self, rod: usize, journal: usize) {
-        self.rod_slave_journals.entry(rod).or_default().push(journal);
+        self.rod_slave_journals
+            .entry(rod)
+            .or_default()
+            .push(journal);
         self.rod_journals.entry(journal).or_default().rod = Some(rod);
     }
 

@@ -28,7 +28,11 @@ impl ChannelType {
         let type_string = type_string.into();
         let hash = generate_hash(&type_string);
 
-        Arc::new(ChannelType { type_string, parent, hash })
+        Arc::new(ChannelType {
+            type_string,
+            parent,
+            hash,
+        })
     }
 
     pub fn type_string(&self) -> &str {

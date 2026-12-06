@@ -67,7 +67,8 @@ fn main() {
     println!(
         "  GraphNode is {} bytes; a full scan of this graph walks {:.1} KB",
         std::mem::size_of::<engine_sim_script::graph::GraphNode>(),
-        (std::mem::size_of::<engine_sim_script::graph::GraphNode>() * graph.nodes.len()) as f64 / 1024.0
+        (std::mem::size_of::<engine_sim_script::graph::GraphNode>() * graph.nodes.len()) as f64
+            / 1024.0
     );
     println!(
         "  graph: {} nodes, {} ports, {} containers",

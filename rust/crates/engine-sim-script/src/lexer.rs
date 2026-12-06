@@ -120,7 +120,12 @@ pub struct Scanner<'a> {
 
 impl<'a> Scanner<'a> {
     pub fn new(src: &'a str) -> Self {
-        Scanner { src: src.as_bytes(), pos: 0, line: 1, col: 1 }
+        Scanner {
+            src: src.as_bytes(),
+            pos: 0,
+            line: 1,
+            col: 1,
+        }
     }
 
     fn peek(&self) -> Option<u8> {
@@ -140,11 +145,9 @@ impl<'a> Scanner<'a> {
         if c == b'\n' {
             self.line += 1;
             self.col = 1;
-        }
-        else if c == b'\t' {
+        } else if c == b'\t' {
             self.col += 4;
-        }
-        else if c != b'\r' {
+        } else if c != b'\r' {
             self.col += 1;
         }
     }
@@ -220,8 +223,7 @@ impl<'a> Scanner<'a> {
                 self.bump();
                 if self.peek() == Some(b'\n') {
                     self.bump();
-                }
-                else {
+                } else {
                     self.line += 1;
                     self.col = 1;
                 }
@@ -253,8 +255,7 @@ impl<'a> Scanner<'a> {
                 while let Some(c) = self.peek() {
                     if is_label_char(c) {
                         self.bump();
-                    }
-                    else {
+                    } else {
                         break;
                     }
                 }
@@ -265,10 +266,22 @@ impl<'a> Scanner<'a> {
                         Kind::Bool => Literal::Bool(text == "true"),
                         _ => Literal::None,
                     };
-                    return Token { kind, text, literal, line, col };
+                    return Token {
+                        kind,
+                        text,
+                        literal,
+                        line,
+                        col,
+                    };
                 }
 
-                return Token { kind: Kind::Label, text, literal: Literal::None, line, col };
+                return Token {
+                    kind: Kind::Label,
+                    text,
+                    literal: Literal::None,
+                    line,
+                    col,
+                };
             }
 
             if c.is_ascii_digit() {
@@ -283,8 +296,7 @@ impl<'a> Scanner<'a> {
                     while let Some(c) = self.peek() {
                         if c.is_ascii_hexdigit() {
                             self.bump();
-                        }
-                        else {
+                        } else {
                             break;
                         }
                     }
@@ -292,7 +304,13 @@ impl<'a> Scanner<'a> {
                     // stoul(text, nullptr, 16) stored through `unsigned int`
                     // and cast to `int`.
                     let value = u32::from_str_radix(&text[2..], 16).unwrap_or(0) as i32;
-                    return Token { kind: Kind::Int, text, literal: Literal::Int(value), line, col };
+                    return Token {
+                        kind: Kind::Int,
+                        text,
+                        literal: Literal::Int(value),
+                        line,
+                        col,
+                    };
                 }
 
                 let mut end = self.pos;
@@ -314,7 +332,13 @@ impl<'a> Scanner<'a> {
                     }
                     let text = String::from_utf8_lossy(&self.src[start..self.pos]).into_owned();
                     let value = text.parse::<f64>().unwrap_or(0.0);
-                    return Token { kind: Kind::Float, text, literal: Literal::Float(value), line, col };
+                    return Token {
+                        kind: Kind::Float,
+                        text,
+                        literal: Literal::Float(value),
+                        line,
+                        col,
+                    };
                 }
 
                 while self.pos < end {
@@ -323,7 +347,13 @@ impl<'a> Scanner<'a> {
                 let text = String::from_utf8_lossy(&self.src[start..self.pos]).into_owned();
                 // stoul(text, nullptr, 10) stored through `unsigned int`, cast to `int`.
                 let value = text.parse::<u32>().unwrap_or(0) as i32;
-                return Token { kind: Kind::Int, text, literal: Literal::Int(value), line, col };
+                return Token {
+                    kind: Kind::Int,
+                    text,
+                    literal: Literal::Int(value),
+                    line,
+                    col,
+                };
             }
 
             // \"(\\.|[^\\\"\n])*\"
@@ -441,7 +471,14 @@ mod tests {
         tokenize(src)
             .into_iter()
             .filter(|token| token.kind != Kind::End)
-            .map(|token| (format!("{:?}", token.kind), token.text, token.line, token.col))
+            .map(|token| {
+                (
+                    format!("{:?}", token.kind),
+                    token.text,
+                    token.line,
+                    token.col,
+                )
+            })
             .collect()
     }
 
@@ -455,7 +492,9 @@ mod tests {
         let crlf = "print 1\r\nb = 2\r\n// comment\r\nc = 3\r\n";
 
         assert_eq!(shape(lf), shape(crlf));
-        assert!(shape(crlf).iter().any(|(_, text, line, _)| text == "c" && *line == 4));
+        assert!(shape(crlf)
+            .iter()
+            .any(|(_, text, line, _)| text == "c" && *line == 4));
     }
 
     /// Classic-Mac endings: a lone `\r` is the line break, and it counts as one.

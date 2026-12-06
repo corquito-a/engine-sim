@@ -103,7 +103,10 @@ mod tests {
     #[test]
     fn a_relative_filename_is_resolved_against_the_defining_unit() {
         assert_eq!(
-            resolve(Some("es/sound-library/impulse_responses.mr"), "smooth/smooth_39.wav"),
+            resolve(
+                Some("es/sound-library/impulse_responses.mr"),
+                "smooth/smooth_39.wav"
+            ),
             "es/sound-library/smooth/smooth_39.wav"
         );
     }

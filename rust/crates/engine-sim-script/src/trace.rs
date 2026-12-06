@@ -96,7 +96,8 @@ impl Drive {
             // (`1 - control^gamma`), so a control of one is wide open. The
             // reference harness does exactly this much.
             let lifted = matches!(self.lift_seconds, Some(lift) if time >= lift);
-            sim.engine.set_speed_control(if lifted { 0.0 } else { throttle });
+            sim.engine
+                .set_speed_control(if lifted { 0.0 } else { throttle });
         }
 
         if let Some(seconds) = self.starter_seconds {
@@ -183,7 +184,12 @@ pub fn frames_driven(sim: &mut Simulator, steps: usize, drive: &Drive) -> String
         emit(&mut out, step, "rod_theta", rod.theta);
         emit(&mut out, step, "rod_p_x", rod.p_x);
         emit(&mut out, step, "rod_p_y", rod.p_y);
-        emit(&mut out, step, "chamber_pressure", chamber.system.pressure());
+        emit(
+            &mut out,
+            step,
+            "chamber_pressure",
+            chamber.system.pressure(),
+        );
         emit(
             &mut out,
             step,
@@ -236,8 +242,18 @@ pub fn frames_driven(sim: &mut Simulator, steps: usize, drive: &Drive) -> String
             "chamber_mix_inert",
             chamber.system.mix().p_inert,
         );
-        emit(&mut out, step, "chamber_volume", chamber.get_volume(&sim.solver.bodies));
-        emit(&mut out, step, "chamber_lit", if chamber.lit { 1.0 } else { 0.0 });
+        emit(
+            &mut out,
+            step,
+            "chamber_volume",
+            chamber.get_volume(&sim.solver.bodies),
+        );
+        emit(
+            &mut out,
+            step,
+            "chamber_lit",
+            if chamber.lit { 1.0 } else { 0.0 },
+        );
         emit(&mut out, step, "chamber_afr", chamber.last_event_afr());
         emit(
             &mut out,
@@ -248,7 +264,12 @@ pub fn frames_driven(sim: &mut Simulator, steps: usize, drive: &Drive) -> String
         {
             let attenuation = sim.filtered_engine_speed.abs().min(40.0) / 40.0;
             emit(&mut out, step, "filtered_speed", sim.filtered_engine_speed);
-            emit(&mut out, step, "attenuation_3", attenuation * attenuation * attenuation);
+            emit(
+                &mut out,
+                step,
+                "attenuation_3",
+                attenuation * attenuation * attenuation,
+            );
             emit(
                 &mut out,
                 step,
@@ -259,16 +280,25 @@ pub fn frames_driven(sim: &mut Simulator, steps: usize, drive: &Drive) -> String
                 &mut out,
                 step,
                 "exhaust_dyn_p",
-                chamber.exhaust_runner_and_primary.dynamic_pressure(1.0, 0.0),
+                chamber
+                    .exhaust_runner_and_primary
+                    .dynamic_pressure(1.0, 0.0),
             );
             emit(
                 &mut out,
                 step,
                 "exhaust_dyn_n",
-                chamber.exhaust_runner_and_primary.dynamic_pressure(-1.0, 0.0),
+                chamber
+                    .exhaust_runner_and_primary
+                    .dynamic_pressure(-1.0, 0.0),
             );
         }
-        emit(&mut out, step, "exhaust_signal", sim.exhaust_flow_staging_buffer[0]);
+        emit(
+            &mut out,
+            step,
+            "exhaust_signal",
+            sim.exhaust_flow_staging_buffer[0],
+        );
         emit(&mut out, step, "synth_latency", sim.synthesizer_latency());
         emit(
             &mut out,

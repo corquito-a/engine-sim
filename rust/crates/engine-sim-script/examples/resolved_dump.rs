@@ -32,11 +32,12 @@ fn main() {
     let library = root.join("es/");
     let library_text = library.to_string_lossy().into_owned();
 
-    let graph = load_graph(&root.join(&entry).to_string_lossy(), &[&library_text])
-        .unwrap_or_else(|error| {
+    let graph = load_graph(&root.join(&entry).to_string_lossy(), &[&library_text]).unwrap_or_else(
+        |error| {
             eprintln!("{}", error);
             std::process::exit(1);
-        });
+        },
+    );
 
     let mut arena = Arena::lower(&graph.units);
     arena.link_imports(&graph.imports);

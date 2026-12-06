@@ -72,8 +72,7 @@ fn parse(data: &[u8]) -> Result<Wave, String> {
             let block_align = u16::from_le_bytes([data[body + 12], data[body + 13]]);
 
             format = Some((channels, sample_rate, block_align, 0));
-        }
-        else if id == b"data" {
+        } else if id == b"data" {
             segment = Some(&data[body..end]);
         }
 

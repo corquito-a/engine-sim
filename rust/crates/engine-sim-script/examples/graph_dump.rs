@@ -33,7 +33,12 @@ const PROBES: usize = 16;
 
 /// One curve: its domain, its range, whether the samples came out ordered, and
 /// the curve at `PROBES` points across its own domain.
-fn print_curve(prefix: &str, node: usize, function: &engine_sim_core::function::Function, tag: &str) {
+fn print_curve(
+    prefix: &str,
+    node: usize,
+    function: &engine_sim_core::function::Function,
+    tag: &str,
+) {
     let (x0, x1) = function.domain();
     let (y0, y1) = function.range();
 
@@ -110,8 +115,7 @@ fn main() {
         // The paths `es_script::Compiler::initialize` installs, so running from
         // the repository root mirrors the application.
         vec!["../../es/", "../es/", "es/"]
-    }
-    else {
+    } else {
         rest.iter().map(|argument| argument.as_str()).collect()
     };
 
@@ -175,7 +179,9 @@ fn main() {
             .map(|simulator| simulator.engine.displacement)
             .unwrap_or(0.0);
 
-        for line in engine_sim_script::engine_dump::dump_with_displacement(&mut program, displacement) {
+        for line in
+            engine_sim_script::engine_dump::dump_with_displacement(&mut program, displacement)
+        {
             println!("{}", line);
         }
 
@@ -482,7 +488,10 @@ fn main() {
                     "burning_efficiency_randomness",
                     fuel.burning_efficiency_randomness(),
                 ),
-                ("low_efficiency_attenuation", fuel.low_efficiency_attenuation()),
+                (
+                    "low_efficiency_attenuation",
+                    fuel.low_efficiency_attenuation(),
+                ),
                 ("max_burning_efficiency", fuel.max_burning_efficiency()),
                 ("max_turbulence_effect", fuel.max_turbulence_effect()),
                 ("max_dilution_effect", fuel.max_dilution_effect()),
@@ -502,11 +511,19 @@ fn main() {
         // transmission's are the driven run's (the node keeps them protected).
         println!(
             "O,0,selected_vehicle,{}",
-            if program.context.selected_vehicle().is_some() { 1 } else { 0 }
+            if program.context.selected_vehicle().is_some() {
+                1
+            } else {
+                0
+            }
         );
         println!(
             "O,0,selected_transmission,{}",
-            if program.context.selected_transmission().is_some() { 1 } else { 0 }
+            if program.context.selected_transmission().is_some() {
+                1
+            } else {
+                0
+            }
         );
 
         if let Some(error) = program.runtime_error() {
@@ -519,8 +536,7 @@ fn main() {
 
     let records = if values {
         engine_sim_script::values::dump(&graph)
-    }
-    else {
+    } else {
         engine_sim_script::graph::dump(&graph)
     };
 

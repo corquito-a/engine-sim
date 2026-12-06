@@ -308,7 +308,9 @@ impl Arena {
 
         let actual_type = match info.fixed_type {
             Some(fixed) => self.definition_channel_type(fixed),
-            None => default_reference.and_then(|reference| self.immediate_channel_type_of(reference)),
+            None => {
+                default_reference.and_then(|reference| self.immediate_channel_type_of(reference))
+            }
         };
         let expected_type = self.definition_channel_type(type_definition);
 

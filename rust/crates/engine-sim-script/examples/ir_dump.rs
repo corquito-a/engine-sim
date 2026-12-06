@@ -29,8 +29,7 @@ fn main() {
     let defaults = ["../../es/", "../es/", "es/"];
     let search: Vec<&str> = if args.len() > 1 {
         args[1..].iter().map(|entry| entry.as_str()).collect()
-    }
-    else {
+    } else {
         defaults.to_vec()
     };
 

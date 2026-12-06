@@ -30,8 +30,8 @@ fn rows_for(entry: &str) -> Option<Vec<String>> {
     let library = root.join("es/");
     let library_text = library.to_string_lossy().into_owned();
 
-    let graph = load_graph(&path.to_string_lossy(), &[&library_text])
-        .expect("the entry point loads");
+    let graph =
+        load_graph(&path.to_string_lossy(), &[&library_text]).expect("the entry point loads");
 
     let mut arena = Arena::lower(&graph.units);
     arena.link_imports(&graph.imports);

@@ -34,7 +34,10 @@ fn strip_comments(source: &str) -> String {
     while let Some(index) = rest.find("//").or_else(|| rest.find("/*")) {
         match &rest[index..index + 2] {
             "//" => {
-                let end = rest[index..].find('\n').map(|offset| index + offset).unwrap_or(rest.len());
+                let end = rest[index..]
+                    .find('\n')
+                    .map(|offset| index + offset)
+                    .unwrap_or(rest.len());
                 out.push_str(&rest[..index]);
                 rest = &rest[end..];
             }
@@ -144,11 +147,9 @@ fn calls_with_channel_type(source: &str) -> Vec<&str> {
 
 /// The quoted string at the end of an argument list.
 fn builtin_name(arguments: &str) -> String {
-    let start = arguments.rfind('"').and_then(|end| {
-        arguments[..end]
-            .rfind('"')
-            .map(|start| (start, end))
-    });
+    let start = arguments
+        .rfind('"')
+        .and_then(|end| arguments[..end].rfind('"').map(|start| (start, end)));
 
     let (start, end) = start.expect("a builtin name");
     arguments[start + 1..end].to_string()
@@ -169,7 +170,10 @@ fn channel_types() -> BTreeMap<String, String> {
 
     for line in read("dependencies/submodules/piranha/src/fundamental_types.cpp").lines() {
         let line = line.trim();
-        if let (Some(rest), true) = (line.strip_prefix("const piranha::ChannelType piranha::FundamentalType::"), line.ends_with(");")) {
+        if let (Some(rest), true) = (
+            line.strip_prefix("const piranha::ChannelType piranha::FundamentalType::"),
+            line.ends_with(");"),
+        ) {
             let (name, rest) = rest.split_once("(\"").expect("a constructor");
             let type_string = rest.trim_end_matches(");").trim_end_matches('"');
             names.insert(name.to_string(), type_string.to_string());
@@ -301,7 +305,13 @@ fn parse(source: &str, names: &BTreeMap<String, String>) -> Tables {
         })
         .collect();
 
-    Tables { builtins, literals, operators, unary, conversions }
+    Tables {
+        builtins,
+        literals,
+        operators,
+        unary,
+        conversions,
+    }
 }
 
 fn generated_literals(rules: engine_sim_script::Rules) -> Vec<(LiteralKind, String)> {
@@ -310,7 +320,10 @@ fn generated_literals(rules: engine_sim_script::Rules) -> Vec<(LiteralKind, Stri
         engine_sim_script::Rules::Piranha => PIRANHA_LITERALS,
     };
 
-    table.iter().map(|rule| (rule.literal, rule.builtin.to_string())).collect()
+    table
+        .iter()
+        .map(|rule| (rule.literal, rule.builtin.to_string()))
+        .collect()
 }
 
 fn generated_operators(rules: engine_sim_script::Rules) -> Vec<(BinOp, String, String, String)> {
@@ -322,7 +335,12 @@ fn generated_operators(rules: engine_sim_script::Rules) -> Vec<(BinOp, String, S
     table
         .iter()
         .map(|rule| {
-            (rule.op, rule.left.to_string(), rule.right.to_string(), rule.builtin.to_string())
+            (
+                rule.op,
+                rule.left.to_string(),
+                rule.right.to_string(),
+                rule.builtin.to_string(),
+            )
         })
         .collect()
 }
@@ -335,7 +353,13 @@ fn generated_unary(rules: engine_sim_script::Rules) -> Vec<(UnOp, String, String
 
     table
         .iter()
-        .map(|rule| (rule.op, rule.type_name.to_string(), rule.builtin.to_string()))
+        .map(|rule| {
+            (
+                rule.op,
+                rule.type_name.to_string(),
+                rule.builtin.to_string(),
+            )
+        })
         .collect()
 }
 
@@ -347,7 +371,13 @@ fn generated_conversions(rules: engine_sim_script::Rules) -> Vec<(String, String
 
     table
         .iter()
-        .map(|rule| (rule.input.to_string(), rule.output.to_string(), rule.builtin.to_string()))
+        .map(|rule| {
+            (
+                rule.input.to_string(),
+                rule.output.to_string(),
+                rule.builtin.to_string(),
+            )
+        })
         .collect()
 }
 
@@ -365,21 +395,46 @@ fn check(rules: engine_sim_script::Rules, relative: &str) {
     .map(|rule| (rule.builtin.to_string(), rule.channel_type.to_string()))
     .collect();
 
-    assert_eq!(parsed.builtins, generated_builtins, "{relative}: builtin channel types");
-    assert_eq!(parsed.literals, generated_literals(rules), "{relative}: literal rules");
-    assert_eq!(parsed.operators, generated_operators(rules), "{relative}: operator rules");
-    assert_eq!(parsed.unary, generated_unary(rules), "{relative}: unary rules");
-    assert_eq!(parsed.conversions, generated_conversions(rules), "{relative}: conversions");
+    assert_eq!(
+        parsed.builtins, generated_builtins,
+        "{relative}: builtin channel types"
+    );
+    assert_eq!(
+        parsed.literals,
+        generated_literals(rules),
+        "{relative}: literal rules"
+    );
+    assert_eq!(
+        parsed.operators,
+        generated_operators(rules),
+        "{relative}: operator rules"
+    );
+    assert_eq!(
+        parsed.unary,
+        generated_unary(rules),
+        "{relative}: unary rules"
+    );
+    assert_eq!(
+        parsed.conversions,
+        generated_conversions(rules),
+        "{relative}: conversions"
+    );
 }
 
 #[test]
 fn the_engine_sim_tables_match_the_sources() {
-    check(engine_sim_script::Rules::EngineSim, "scripting/src/language_rules.cpp");
+    check(
+        engine_sim_script::Rules::EngineSim,
+        "scripting/src/language_rules.cpp",
+    );
 }
 
 #[test]
 fn the_piranha_tables_match_the_sources() {
-    check(engine_sim_script::Rules::Piranha, "dependencies/submodules/piranha/test/test_rules.cpp");
+    check(
+        engine_sim_script::Rules::Piranha,
+        "dependencies/submodules/piranha/test/test_rules.cpp",
+    );
 }
 
 #[test]

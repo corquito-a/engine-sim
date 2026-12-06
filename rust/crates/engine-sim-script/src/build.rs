@@ -36,14 +36,14 @@ use engine_sim_core::drivetrain::{Governor, Transmission, Vehicle};
 use engine_sim_core::engine::Engine;
 use engine_sim_core::function::Function;
 use engine_sim_core::ignition::IgnitionModule;
-use engine_sim_core::simulator::Simulator;
-use engine_sim_core::units;
 use engine_sim_core::parts::{
     Camshaft, CamshaftParameters, ConnectingRod, ConnectingRodParameters, Crankshaft,
     CrankshaftParameters, CylinderBank, CylinderBankParameters, CylinderHead, DirectThrottle,
     DirectThrottleLinkage, ExhaustSystem, ExhaustSystemParameters, HeadCylinder, Intake,
     IntakeParameters, Piston, PistonParameters, Valvetrain,
 };
+use engine_sim_core::simulator::Simulator;
+use engine_sim_core::units;
 
 use crate::objects::{
     BankData, CamshaftData, CrankData, ExhaustData, HeadData, ImpulseResponseData, IntakeData,
@@ -194,7 +194,9 @@ pub fn build(program: &mut Program) -> Result<Option<BuiltEngine>, String> {
 
             // `CrankshaftNode::generate` also tells the context where each
             // journal lives.
-            program.context.add_rod_journal_index(*journal, index as i32);
+            program
+                .context
+                .add_rod_journal_index(*journal, index as i32);
         }
 
         crankshafts.push(crankshaft);
@@ -237,7 +239,9 @@ pub fn build(program: &mut Program) -> Result<Option<BuiltEngine>, String> {
 
             let journals = program.context.rod_slave_journals(rod).to_vec();
             for (index, journal) in journals.iter().enumerate() {
-                program.context.add_rod_journal_index(*journal, index as i32);
+                program
+                    .context
+                    .add_rod_journal_index(*journal, index as i32);
             }
         }
     }
@@ -261,13 +265,14 @@ pub fn build(program: &mut Program) -> Result<Option<BuiltEngine>, String> {
         for (local, cylinder) in data.cylinders.iter().enumerate() {
             // The bank tells the context where this cylinder lives in the
             // engine, which is what the ignition posts resolve through.
-            program
-                .context
-                .set_cylinder_index(banks[bank_index], local, (cylinder_base + local) as i32);
+            program.context.set_cylinder_index(
+                banks[bank_index],
+                local,
+                (cylinder_base + local) as i32,
+            );
 
             let rod_node = cylinder.rod;
             let journal_node = cylinder.rod_journal;
-
 
             let rod_data: RodData = rod_node
                 .and_then(|node| program.context.rod(node).copied())
@@ -279,13 +284,11 @@ pub fn build(program: &mut Program) -> Result<Option<BuiltEngine>, String> {
             // original's null window in between.
             let journal = journal_node.and_then(|journal| program.context.rod_journal(journal));
 
-            let crankshaft_node = journal
-                .and_then(|journal| journal.crankshaft)
-                .or_else(|| {
-                    journal.and_then(|journal| journal.rod).and_then(|master| {
-                        master_crankshaft(&program.context, &bank_data, master)
-                    })
-                });
+            let crankshaft_node = journal.and_then(|journal| journal.crankshaft).or_else(|| {
+                journal
+                    .and_then(|journal| journal.rod)
+                    .and_then(|master| master_crankshaft(&program.context, &bank_data, master))
+            });
 
             let crankshaft = crankshaft_node
                 .and_then(|node| {
@@ -347,10 +350,14 @@ pub fn build(program: &mut Program) -> Result<Option<BuiltEngine>, String> {
                 .and_then(|node| program.context.piston(node).copied())
                 .ok_or_else(|| "a cylinder has no piston".to_string())?;
 
-            pending_pistons.push((rod_index, bank_index, PendingPiston {
-                local,
-                data: piston_data,
-            }));
+            pending_pistons.push((
+                rod_index,
+                bank_index,
+                PendingPiston {
+                    local,
+                    data: piston_data,
+                },
+            ));
         }
 
         cylinder_base += data.cylinders.len();
@@ -372,9 +379,7 @@ pub fn build(program: &mut Program) -> Result<Option<BuiltEngine>, String> {
             .ok_or_else(|| "a slave rod names a master that does not exist".to_string())?;
 
         let crankshaft = master_rod.crankshaft.clone();
-        let rod = rods[index]
-            .as_mut()
-            .expect("the rod was just built");
+        let rod = rods[index].as_mut().expect("the rod was just built");
 
         let rod = Arc::get_mut(rod).expect("no piston holds the rod yet");
         rod.master = Some(master_rod);
@@ -735,7 +740,10 @@ pub fn simulator(program: &mut Program) -> Result<Simulator, String> {
         let fallback = impulse_response(512);
 
         for i in 0..simulator.engine.get_exhaust_system_count() {
-            match impulse_responses.get(i).and_then(|response| response.as_ref()) {
+            match impulse_responses
+                .get(i)
+                .and_then(|response| response.as_ref())
+            {
                 Some(response) => {
                     let wave = crate::wav::read(&response.filename)?;
                     simulator.synthesizer.initialize_impulse_response(
@@ -811,8 +819,8 @@ mod tests {
 
     #[test]
     fn script_without_engine_returns_none_and_simulator_fails() {
-        let groups = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tools/parity/execute/groups.mr");
+        let groups =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/parity/execute/groups.mr");
         let mut program = compile_script(&groups);
         assert!(build(&mut program).expect("build ok").is_none());
 
@@ -853,10 +861,7 @@ orphan()
             Ok(_) => panic!("expected build error for connecting rod with orphan rod_journal"),
             Err(err) => err,
         };
-        assert!(
-            err.contains("no crankshaft"),
-            "unexpected error: {err}"
-        );
+        assert!(err.contains("no crankshaft"), "unexpected error: {err}");
     }
 
     #[test]
@@ -864,7 +869,9 @@ orphan()
         let err = crate::wav::read("/nonexistent/does_not_exist_ir.wav")
             .expect_err("missing WAV must return Err, not panic");
         assert!(
-            err.contains("does_not_exist_ir.wav") || err.contains("No such file") || err.contains("cannot"),
+            err.contains("does_not_exist_ir.wav")
+                || err.contains("No such file")
+                || err.contains("cannot"),
             "unexpected error: {err}"
         );
     }

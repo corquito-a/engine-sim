@@ -26,9 +26,7 @@ pub struct Token {
 /// when it is asked to carry them.
 impl PartialEq for Token {
     fn eq(&self, other: &Self) -> bool {
-        self.data == other.data
-            && self.specified == other.specified
-            && self.empty == other.empty
+        self.data == other.data && self.specified == other.specified && self.empty == other.empty
     }
 }
 
@@ -39,11 +37,23 @@ impl Token {
     /// followed by the flags the grammar sets (line/column are not used by the
     /// IR consumers, so they stay zero).
     pub fn new(data: impl Into<String>) -> Self {
-        Token { data: data.into(), specified: true, empty: false, line: 0, col: 0 }
+        Token {
+            data: data.into(),
+            specified: true,
+            empty: false,
+            line: 0,
+            col: 0,
+        }
     }
 
     pub fn with_location(data: impl Into<String>, line: u32, col: u32) -> Self {
-        Token { data: data.into(), specified: true, empty: false, line, col }
+        Token {
+            data: data.into(),
+            specified: true,
+            empty: false,
+            line,
+            col,
+        }
     }
 
     /// `IrTokenInfo_string name; name.specified = false;` (unnamed nodes).
@@ -62,8 +72,7 @@ impl Token {
     pub fn line_start(&self) -> u32 {
         if self.line == 0 {
             i32::MAX as u32
-        }
-        else {
+        } else {
             self.line
         }
     }
@@ -128,14 +137,39 @@ pub enum Value {
     // Constants keep their token: `IrTokenInfo` is what
     // `IrParserStructure::registerToken` folds into a summary, and the error
     // locations in the original are summary tokens.
-    Int { token: Token, value: i32 },
-    Float { token: Token, value: f64 },
-    Bool { token: Token, value: bool },
-    Str { token: Token, value: String },
-    Label { token: Token },
-    NodeRef { node: Box<Node> },
-    Binary { token: Token, op: BinOp, left: Box<Value>, right: Box<Value> },
-    Unary { token: Token, op: UnOp, operand: Box<Value> },
+    Int {
+        token: Token,
+        value: i32,
+    },
+    Float {
+        token: Token,
+        value: f64,
+    },
+    Bool {
+        token: Token,
+        value: bool,
+    },
+    Str {
+        token: Token,
+        value: String,
+    },
+    Label {
+        token: Token,
+    },
+    NodeRef {
+        node: Box<Node>,
+    },
+    Binary {
+        token: Token,
+        op: BinOp,
+        left: Box<Value>,
+        right: Box<Value>,
+    },
+    Unary {
+        token: Token,
+        op: UnOp,
+        operand: Box<Value>,
+    },
 }
 
 /// `piranha::IrAttribute`: a named or positional argument of a node.
@@ -167,7 +201,12 @@ pub struct Node {
 
 impl Node {
     pub fn new(type_name: Token, library: Token, name: Token, attributes: AttributeList) -> Self {
-        Node { type_name, library, name, attributes }
+        Node {
+            type_name,
+            library,
+            name,
+            attributes,
+        }
     }
 
     /// `IrNode::setThis`: `data_access '.' node` is modelled by the original as
@@ -175,7 +214,10 @@ impl Node {
     /// that the definition's `input this` port resolves it like any other
     /// named argument.
     pub fn set_this(&mut self, value: Value) {
-        self.attributes.push(Attribute { name: Token::new("this"), value });
+        self.attributes.push(Attribute {
+            name: Token::new("this"),
+            value,
+        });
     }
 }
 
