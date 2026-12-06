@@ -28,7 +28,12 @@ pub struct IgnitionModule {
 }
 
 impl IgnitionModule {
-    pub fn new(cylinder_count: usize, timing_curve: Arc<Function>, rev_limit: f64, limiter_duration: f64) -> Self {
+    pub fn new(
+        cylinder_count: usize,
+        timing_curve: Arc<Function>,
+        rev_limit: f64,
+        limiter_duration: f64,
+    ) -> Self {
         Self {
             plugs: vec![SparkPlug::default(); cylinder_count],
             timing_curve,
@@ -149,14 +154,20 @@ mod tests {
         // Forward (CW, v_theta < 0) crossing 4*pi -> 0 wrap boundary triggers plug 0.
         ig.reset(4.0 * constants::PI - 0.2);
         ig.update(0.001, 0.05, -50.0);
-        assert!(ig.get_ignition_event(0), "plug 0 should fire across 4*pi -> 0 wrap");
+        assert!(
+            ig.get_ignition_event(0),
+            "plug 0 should fire across 4*pi -> 0 wrap"
+        );
         assert!(!ig.get_ignition_event(1));
 
         // Reset clears events; CCW (v_theta > 0) crossing 0 -> 4*pi wrap triggers plug 1.
         ig.reset(0.05);
         assert!(!ig.get_ignition_event(0));
         ig.update(0.001, 4.0 * constants::PI - 0.2, 50.0);
-        assert!(ig.get_ignition_event(1), "plug 1 should fire CCW across 0 -> 4*pi wrap");
+        assert!(
+            ig.get_ignition_event(1),
+            "plug 1 should fire CCW across 0 -> 4*pi wrap"
+        );
 
         // Trigger rev limiter when |v_theta| > rev_limit.
         ig.reset_ignition_events();

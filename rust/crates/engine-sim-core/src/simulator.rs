@@ -11,17 +11,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::constants;
-use crate::drivetrain::{
-    Dynamometer, StarterMotor, Transmission, Vehicle, VehicleDragConstraint,
-};
-use crate::engine::Engine;
+use crate::drivetrain::{Dynamometer, StarterMotor, Transmission, Vehicle, VehicleDragConstraint};
 use crate::dsp::DelayFilter;
+use crate::engine::Engine;
 use crate::fuel::Rng;
-use crate::synth::{AudioParameters, Synthesizer, SynthesizerParameters};
 use crate::scs::{
     ClutchConstraint, Constraint, FixedPositionConstraint, ForceGenerator, LineConstraint,
     LinkConstraint, RigidBody, RigidBodySystem, RotationFrictionConstraint,
 };
+use crate::synth::{AudioParameters, Synthesizer, SynthesizerParameters};
 use crate::units;
 use engine_sim_maths::Maths;
 
@@ -74,7 +72,6 @@ pub struct Simulator {
     /// the asynchronous renderer the last block is always still in flight, and a
     /// loop that counted collected samples would render one block too many.
     rendered_samples: usize,
-
 
     /// `synthesizer.get_latency()` as of the last `end_frame`. `start_frame`
     /// reads it while a block is in flight, when the synthesizer itself is not
@@ -279,7 +276,6 @@ impl Simulator {
             let dx = Maths::cos(bank.angle() + constants::PI / 2.0);
             let dy = Maths::sin(bank.angle() + constants::PI / 2.0);
 
-
             let mut little_end = LinkConstraint::default();
             little_end.set_body1(rod.body.get() as i32);
             little_end.set_body2(piston_body as i32);
@@ -297,8 +293,7 @@ impl Simulator {
                     (jx, jy, shaft.body.get())
                 }
                 Some(master) => {
-                    let (jx, jy) = master
-                        .rod_journal_position_local(rod.journal as usize);
+                    let (jx, jy) = master.rod_journal_position_local(rod.journal as usize);
                     (jx, jy, master.body.get())
                 }
             };
@@ -390,8 +385,8 @@ impl Simulator {
             let cylinder_index = piston.cylinder_index.max(0) as usize;
 
             let exhaust_index = head.exhaust_system(cylinder_index).expect("exhaust system");
-            let exhaust_length =
-                head.header_primary_length(cylinder_index) + self.engine.exhausts[exhaust_index].length;
+            let exhaust_length = head.header_primary_length(cylinder_index)
+                + self.engine.exhausts[exhaust_index].length;
 
             let delay = exhaust_length / crate::synth::SPEED_OF_SOUND;
             let mut filter = DelayFilter::new();
@@ -558,8 +553,7 @@ impl Simulator {
         {
             let alpha = timestep / (100.0 + timestep);
             let rpm = self.engine.get_rpm(&self.solver.bodies);
-            self.filtered_engine_speed =
-                alpha * self.filtered_engine_speed + (1.0 - alpha) * rpm;
+            self.filtered_engine_speed = alpha * self.filtered_engine_speed + (1.0 - alpha) * rpm;
         }
 
         // `resetAngle` + drift correction
@@ -574,7 +568,8 @@ impl Simulator {
         }
 
         let cycle_angle = self.engine.crankshafts[0].get_cycle_angle(0.0, &self.solver.bodies);
-        let index = (DYNO_TORQUE_SAMPLES as f64 * cycle_angle / (4.0 * constants::PI)).floor() as i32;
+        let index =
+            (DYNO_TORQUE_SAMPLES as f64 * cycle_angle / (4.0 * constants::PI)).floor() as i32;
         let index = index.clamp(0, DYNO_TORQUE_SAMPLES as i32 - 1);
         let step_dir = if self.engine.is_spinning_cw(&self.solver.bodies) {
             1
@@ -663,8 +658,7 @@ impl Simulator {
         }
 
         for i in 0..cylinder_count {
-            self.chamber_volumes[i] =
-                self.engine.chambers[i].get_volume(&self.solver.bodies);
+            self.chamber_volumes[i] = self.engine.chambers[i].get_volume(&self.solver.bodies);
         }
 
         for i in 0..cylinder_count {
@@ -739,10 +733,17 @@ impl Simulator {
 
                 let exhaust_flow = attenuation_3
                     * 1600.0
-                    * (1.0 * (chamber.exhaust_runner_and_primary.pressure()
-                        - units::pressure(1.0, units::ATM))
-                        + 0.1 * chamber.exhaust_runner_and_primary.dynamic_pressure(1.0, 0.0)
-                        + 0.1 * chamber.exhaust_runner_and_primary.dynamic_pressure(-1.0, 0.0));
+                    * (1.0
+                        * (chamber.exhaust_runner_and_primary.pressure()
+                            - units::pressure(1.0, units::ATM))
+                        + 0.1
+                            * chamber
+                                .exhaust_runner_and_primary
+                                .dynamic_pressure(1.0, 0.0)
+                        + 0.1
+                            * chamber
+                                .exhaust_runner_and_primary
+                                .dynamic_pressure(-1.0, 0.0));
 
                 (
                     exhaust_index,
@@ -768,7 +769,8 @@ impl Simulator {
             self.pending_input
                 .extend_from_slice(&self.exhaust_flow_staging_buffer);
         } else {
-            self.synthesizer.write_input(&self.exhaust_flow_staging_buffer);
+            self.synthesizer
+                .write_input(&self.exhaust_flow_staging_buffer);
         }
     }
 
@@ -799,7 +801,11 @@ impl Simulator {
         // worker's copy of the state is the state the inline renderer would have
         // seen.
         debug_assert!(
-            !self.audio_pipeline.as_ref().expect("pipeline").is_rendering(),
+            !self
+                .audio_pipeline
+                .as_ref()
+                .expect("pipeline")
+                .is_rendering(),
             "the previous block has not been collected"
         );
 
@@ -980,9 +986,7 @@ impl Simulator {
     // ------------------------------------------------------------ dyno setup
 
     pub fn set_dyno_enabled(&mut self, enabled: bool) {
-        if let Some(dyno) = self
-            .solver
-            .constraints[self.dyno_constraint]
+        if let Some(dyno) = self.solver.constraints[self.dyno_constraint]
             .as_any_mut()
             .downcast_mut::<Dynamometer>()
         {
@@ -991,9 +995,7 @@ impl Simulator {
     }
 
     pub fn set_dyno_hold(&mut self, hold: bool) {
-        if let Some(dyno) = self
-            .solver
-            .constraints[self.dyno_constraint]
+        if let Some(dyno) = self.solver.constraints[self.dyno_constraint]
             .as_any_mut()
             .downcast_mut::<Dynamometer>()
         {
@@ -1010,9 +1012,7 @@ impl Simulator {
     }
 
     pub fn set_dyno_rotation_speed(&mut self, speed: f64) {
-        if let Some(dyno) = self
-            .solver
-            .constraints[self.dyno_constraint]
+        if let Some(dyno) = self.solver.constraints[self.dyno_constraint]
             .as_any_mut()
             .downcast_mut::<Dynamometer>()
         {
@@ -1021,9 +1021,7 @@ impl Simulator {
     }
 
     pub fn set_starter_enabled(&mut self, enabled: bool) {
-        if let Some(starter) = self
-            .solver
-            .constraints[self.starter_constraint]
+        if let Some(starter) = self.solver.constraints[self.starter_constraint]
             .as_any_mut()
             .downcast_mut::<StarterMotor>()
         {

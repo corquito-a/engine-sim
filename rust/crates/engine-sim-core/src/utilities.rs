@@ -67,7 +67,10 @@ mod tests {
     #[test]
     fn modular_distance_is_symmetric() {
         assert!((modular_distance(0.9, 0.1, 1.0) - 0.2).abs() < 1e-12);
-        assert_eq!(modular_distance(0.1, 0.9, 1.0), modular_distance(0.9, 0.1, 1.0));
+        assert_eq!(
+            modular_distance(0.1, 0.9, 1.0),
+            modular_distance(0.9, 0.1, 1.0)
+        );
     }
 
     #[test]

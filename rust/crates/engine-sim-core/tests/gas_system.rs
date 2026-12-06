@@ -58,7 +58,12 @@ fn adiabatic_energy_conservation() {
     let final_system_energy = system.kinetic_energy();
     let final_molecules = system.n();
 
-    near(final_molecules, initial_molecules, 1e-6, "molecules conserved");
+    near(
+        final_molecules,
+        initial_molecules,
+        1e-6,
+        "molecules conserved",
+    );
     near(
         final_system_energy - initial_system_energy,
         w,
@@ -104,8 +109,18 @@ fn pressure_equalization_energy_conservation() {
     let final_system_energy = system1.total_energy() + system2.total_energy();
     let final_molecules = system1.n() + system2.n();
 
-    near(final_molecules, initial_molecules, 1e-6, "molecules conserved");
-    near(final_system_energy, initial_system_energy, 1e-4, "energy conserved");
+    near(
+        final_molecules,
+        initial_molecules,
+        1e-6,
+        "molecules conserved",
+    );
+    near(
+        final_system_energy,
+        initial_system_energy,
+        1e-4,
+        "energy conserved",
+    );
 }
 
 // GasSystemTests.PressureEquilibriumMaxFlow
@@ -139,14 +154,29 @@ fn pressure_equilibrium_max_flow_is_characterised() {
     );
 
     let max_flow_in = system1.pressure_equilibrium_max_flow(&system2);
-    near(max_flow_in, -2.04370222617880662e-05, 1e-18, "max flow (in)");
+    near(
+        max_flow_in,
+        -2.04370222617880662e-05,
+        1e-18,
+        "max flow (in)",
+    );
 
     let e_k_per_mol = system1.kinetic_energy_per_mol();
     system1.lose_n(max_flow_in, e_k_per_mol);
     system2.gain_n(max_flow_in, e_k_per_mol, system1.mix());
 
-    near(system1.pressure(), 5.72546572614455945e+05, 1e-3, "P1 after transfer");
-    near(system2.pressure(), -2.68571572614456003e+05, 1e-3, "P2 after transfer");
+    near(
+        system1.pressure(),
+        5.72546572614455945e+05,
+        1e-3,
+        "P1 after transfer",
+    );
+    near(
+        system2.pressure(),
+        -2.68571572614456003e+05,
+        1e-3,
+        "P2 after transfer",
+    );
 }
 
 // GasSystemTests.PressureEquilibriumMaxFlowInfinite
@@ -199,8 +229,18 @@ fn pressure_equilibrium_max_flow_infinite_overpressure_is_characterised() {
 
     system1.lose_n(max_flow, GasSystem::kinetic_energy_per_mol_t(t_env, 5));
 
-    near(system1.pressure(), 9.06491087662045099e+06, 1e-2, "pressure after blowdown");
-    near(system1.n(), 8.78899185020952700e+00, 1e-12, "moles after blowdown");
+    near(
+        system1.pressure(),
+        9.06491087662045099e+06,
+        1e-2,
+        "pressure after blowdown",
+    );
+    near(
+        system1.n(),
+        8.78899185020952700e+00,
+        1e-12,
+        "moles after blowdown",
+    );
 }
 
 // GasSystemTests.FlowLimit
@@ -218,7 +258,12 @@ fn flow_limit() {
 
     system1.flow_env_default(15.0, 10.0, p_env, t_env);
 
-    near(system1.pressure(), p_env, 1e-6, "flow is clamped to equilibrium");
+    near(
+        system1.pressure(),
+        p_env,
+        1e-6,
+        "flow is clamped to equilibrium",
+    );
 }
 
 // GasSystemTests.IdealGasLaw
@@ -361,8 +406,18 @@ fn gas_velocity_reduces_static_pressure() {
     let final_system_energy = system1.total_energy() + system2.total_energy();
     let final_molecules = system1.n() + system2.n();
 
-    near(initial_molecules, final_molecules, 1e-6, "molecules conserved");
-    near(initial_system_energy, final_system_energy, 1e-4, "energy conserved");
+    near(
+        initial_molecules,
+        final_molecules,
+        1e-6,
+        "molecules conserved",
+    );
+    near(
+        initial_system_energy,
+        final_system_energy,
+        1e-4,
+        "energy conserved",
+    );
 }
 
 // GasVelocityStabilizesInClosedSystem (upstream: CSV dump only).
@@ -428,7 +483,12 @@ fn gas_velocity_stabilizes_in_closed_system() {
         system1.velocity_x().abs() < initial_velocity.abs(),
         "bulk velocity should decay in a closed volume"
     );
-    near(system1.total_energy(), energy_before, 1e-4, "energy conserved");
+    near(
+        system1.total_energy(),
+        energy_before,
+        1e-4,
+        "energy conserved",
+    );
 }
 
 /// Not an upstream test: invariant checks that the C++ relies on implicitly.
@@ -479,7 +539,12 @@ fn invariants_hold_over_a_long_flow_run() {
     }
 
     near(n0, hi.n() + lo.n(), 1e-6, "molecules conserved");
-    near(energy0, hi.total_energy() + lo.total_energy(), 1e-4, "energy conserved");
+    near(
+        energy0,
+        hi.total_energy() + lo.total_energy(),
+        1e-4,
+        "energy conserved",
+    );
     assert!(hi.pressure().is_finite() && lo.pressure().is_finite());
     assert!(hi.pressure() >= 0.0 && lo.pressure() >= 0.0);
 }
@@ -516,15 +581,26 @@ fn flow_variable_volume() {
             units::celcius(25.0),
         );
         assert!(last_f0.is_finite() && last_f1.is_finite());
-        assert!(last_f0 > 0.0, "step {i}: expected outflow toward 0.1 atm sink");
+        assert!(
+            last_f0 > 0.0,
+            "step {i}: expected outflow toward 0.1 atm sink"
+        );
         pre_compress_p = system1.pressure();
         system1.change_volume(-dv);
         system1.change_temperature(100.0);
     }
 
     // Matches C++ step 98 (`P == 20265 Pa` before the final compression + heating).
-    near(pre_compress_p, units::pressure(0.2, units::ATM), 1e-6, "equilibrium at 0.2 atm sink before step-98 compression");
-    assert!(last_f1 < 0.0, "inflow from 0.2 atm sink once 0.1 atm drains below 0.2 atm");
+    near(
+        pre_compress_p,
+        units::pressure(0.2, units::ATM),
+        1e-6,
+        "equilibrium at 0.2 atm sink before step-98 compression",
+    );
+    assert!(
+        last_f1 < 0.0,
+        "inflow from 0.2 atm sink once 0.1 atm drains below 0.2 atm"
+    );
     assert!(system1.pressure() > pre_compress_p && system1.pressure().is_finite());
 }
 
@@ -550,7 +626,12 @@ fn power_stroke_test() {
         prev_p = p;
     }
 
-    near(system1.pressure(), p_env, 1e-3, "blowdown reaches ambient pressure");
+    near(
+        system1.pressure(),
+        p_env,
+        1e-3,
+        "blowdown reaches ambient pressure",
+    );
 }
 
 // GasSystemTests.IntakeStrokeTest
@@ -589,7 +670,12 @@ fn intake_stroke_test() {
 
     let theoretical_n =
         units::pressure(1.0, units::ATM) * system2.volume() / (constants::R * units::celcius(25.0));
-    near(system2.n(), theoretical_n, theoretical_n * 0.05, "intake fills cylinder near ideal-gas equilibrium");
+    near(
+        system2.n(),
+        theoretical_n,
+        theoretical_n * 0.05,
+        "intake fills cylinder near ideal-gas equilibrium",
+    );
 }
 
 // GasSystemTests.ChokedFlowTest
@@ -651,7 +737,12 @@ fn choked_flow_test() {
         limit,
         rate_cached,
     );
-    near(deeper_choked, choked_flow, 1e-12, "choked flow plateaus below critical pressure ratio");
+    near(
+        deeper_choked,
+        choked_flow,
+        1e-12,
+        "choked flow plateaus below critical pressure ratio",
+    );
 }
 
 // GasSystemTests.CfmConversions
@@ -672,7 +763,12 @@ fn cfm_conversions() {
         GasSystem::choked_flow_limit(5),
         GasSystem::choked_flow_rate(5),
     );
-    near(units::convert(rate_28, units::SCFM), 300.0, 2.0, "28 inH2O reference depression");
+    near(
+        units::convert(rate_28, units::SCFM),
+        300.0,
+        2.0,
+        "28 inH2O reference depression",
+    );
 
     let rate_41 = GasSystem::flow_rate(
         flow_28,

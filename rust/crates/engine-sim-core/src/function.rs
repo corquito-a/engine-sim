@@ -6,8 +6,8 @@
 //! (`sampleGaussian`). Every table in the engine (lobe profiles, port flow
 //! benches, timing curves, turbulence curves) is one of these.
 
-use std::sync::{Arc, OnceLock};
 use engine_sim_maths::Maths;
+use std::sync::{Arc, OnceLock};
 
 // ------------------------------------------------------------- gaussian
 
@@ -128,11 +128,7 @@ impl Function {
         f
     }
 
-    pub fn with_filter(
-        capacity: usize,
-        filter_radius: f64,
-        filter: Arc<GaussianFilter>,
-    ) -> Self {
+    pub fn with_filter(capacity: usize, filter_radius: f64, filter: Arc<GaussianFilter>) -> Self {
         let mut f = Self::new(capacity, filter_radius);
         f.gaussian_filter = filter;
         f

@@ -61,7 +61,11 @@ fn step_one_frame(sim: &mut Simulator) {
 fn engine_can_be_cranked_by_the_starter_motor() {
     let mut sim = build_simulator();
 
-    assert_eq!(sim.solver.bodies.len(), 4, "crank, vehicle mass, piston, rod");
+    assert_eq!(
+        sim.solver.bodies.len(),
+        4,
+        "crank, vehicle mass, piston, rod"
+    );
 
     sim.set_starter_enabled(true);
     sim.step(1000); // 0.1 s at 10 kHz

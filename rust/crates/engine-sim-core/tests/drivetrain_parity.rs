@@ -62,6 +62,11 @@ fn every_drivetrain_value_matches_the_reference() {
         "{} of {} drivetrain values differ from the reference:\n{}",
         mismatches.len(),
         cases.len(),
-        mismatches.iter().take(20).cloned().collect::<Vec<_>>().join("\n")
+        mismatches
+            .iter()
+            .take(20)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
     );
 }

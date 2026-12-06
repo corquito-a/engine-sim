@@ -236,15 +236,21 @@ macro_rules! butterworth_filter {
             }
 
             pub fn fast_f(&mut self, sample: $real) -> $real {
-                let y_prev = [self.y.read(3), self.y.read(2), self.y.read(1), self.y.read(0)];
-                let x_prev = [self.x.read(3), self.x.read(2), self.x.read(1), self.x.read(0)];
+                let y_prev = [
+                    self.y.read(3),
+                    self.y.read(2),
+                    self.y.read(1),
+                    self.y.read(0),
+                ];
+                let x_prev = [
+                    self.x.read(3),
+                    self.x.read(2),
+                    self.x.read(1),
+                    self.x.read(0),
+                ];
 
                 let n = self.f_4 / self.a[0]
-                    * (sample
-                        + 4.0 * x_prev[0]
-                        + 6.0 * x_prev[1]
-                        + 4.0 * x_prev[2]
-                        + x_prev[3]);
+                    * (sample + 4.0 * x_prev[0] + 6.0 * x_prev[1] + 4.0 * x_prev[2] + x_prev[3]);
                 let d = -self.a[1] * y_prev[0]
                     - self.a[2] * y_prev[1]
                     - self.a[3] * y_prev[2]
@@ -274,10 +280,12 @@ macro_rules! butterworth_filter {
                 let f_3: $real = f_2 * f;
                 let f_4: $real = f_2 * f_2;
 
-                let m: $real =
-                    (-2.0 as $wide * Maths::cos((5.0 as $wide * constants::PI as $wide / 8.0))) as $real;
-                let n: $real =
-                    (-2.0 as $wide * Maths::cos((7.0 as $wide * constants::PI as $wide / 8.0))) as $real;
+                let m: $real = (-2.0 as $wide
+                    * Maths::cos((5.0 as $wide * constants::PI as $wide / 8.0)))
+                    as $real;
+                let n: $real = (-2.0 as $wide
+                    * Maths::cos((7.0 as $wide * constants::PI as $wide / 8.0)))
+                    as $real;
 
                 let m_n_sum: $real = m + n;
                 // `m * n` is a float multiply in the reference; only the `2.0 +`
@@ -292,28 +300,24 @@ macro_rules! butterworth_filter {
                     + (f_4 as $wide);
                 self.a[0] = a0 as $real;
 
-                let a1: $wide = (-4.0 as $wide
-                    - 2.0 as $wide * ((n + m) as $wide) * (f as $wide)
+                let a1: $wide = (-4.0 as $wide - 2.0 as $wide * ((n + m) as $wide) * (f as $wide)
                     + 2.0 as $wide * ((m + n) as $wide) * (f_3 as $wide)
                     + 4.0 as $wide * (f_4 as $wide))
                     / (self.a[0] as $wide);
                 self.a[1] = a1 as $real;
 
-                let a2: $wide = (6.0 as $wide
-                    - 2.0 as $wide * two_plus_mn * (f_2 as $wide)
+                let a2: $wide = (6.0 as $wide - 2.0 as $wide * two_plus_mn * (f_2 as $wide)
                     + 6.0 as $wide * (f_4 as $wide))
                     / (self.a[0] as $wide);
                 self.a[2] = a2 as $real;
 
-                let a3: $wide = (-4.0 as $wide
-                    + 2.0 as $wide * ((m + n) as $wide) * (f as $wide)
+                let a3: $wide = (-4.0 as $wide + 2.0 as $wide * ((m + n) as $wide) * (f as $wide)
                     - 2.0 as $wide * ((m + n) as $wide) * (f_3 as $wide)
                     + 4.0 as $wide * (f_4 as $wide))
                     / (self.a[0] as $wide);
                 self.a[3] = a3 as $real;
 
-                let a4: $wide = (1.0 as $wide
-                    - ((n + m) * f) as $wide
+                let a4: $wide = (1.0 as $wide - ((n + m) * f) as $wide
                     + two_plus_mn * (f_2 as $wide)
                     - ((m + n) * f_3) as $wide
                     + (f_4 as $wide))
@@ -437,8 +441,7 @@ pub struct ConvolutionFilter {
 fn older(offset: usize, count: usize) -> usize {
     if offset == 0 {
         count - 1
-    }
-    else {
+    } else {
         offset - 1
     }
 }
@@ -519,8 +522,10 @@ impl ConvolutionFilter {
         self.shift_register[offset] = sample;
         self.shift_register[offset + count] = sample;
 
-        let result =
-            taps(&self.impulse_response, &self.shift_register[offset..offset + count]);
+        let result = taps(
+            &self.impulse_response,
+            &self.shift_register[offset..offset + count],
+        );
 
         self.shift_offset = older(offset, count);
 
@@ -617,14 +622,15 @@ impl ConvolutionFilter {
             // The usual case: both channels were initialised together, so both
             // windows are the same length and the two chains share one loop. They
             // still accumulate independently, each in its own order.
-            for ((h_a, w_a), (h_b, w_b)) in
-                response_a.iter().zip(window_a).zip(response_b.iter().zip(window_b))
+            for ((h_a, w_a), (h_b, w_b)) in response_a
+                .iter()
+                .zip(window_a)
+                .zip(response_b.iter().zip(window_b))
             {
                 result_a += h_a * w_a;
                 result_b += h_b * w_b;
             }
-        }
-        else {
+        } else {
             // Different lengths: the same two chains, each to its own end. The
             // order inside each chain is unchanged, so the results are unchanged;
             // only the interleaving is lost.
@@ -1028,8 +1034,12 @@ impl JitterFilter {
             self.offset = 0;
         }
 
-        let dist = self.generator.uniform_real_0_b((self.max_jitter - 1) as f32);
-        let s = self.noise_filter.fast_f(dist * self.jitter_scale * jitter_scale);
+        let dist = self
+            .generator
+            .uniform_real_0_b((self.max_jitter - 1) as f32);
+        let s = self
+            .noise_filter
+            .fast_f(dist * self.jitter_scale * jitter_scale);
         let s_i_0 = clamp_f32(s.floor(), 0.0, (self.max_jitter - 1) as f32);
         let s_i_1 = clamp_f32(s.ceil(), 0.0, (self.max_jitter - 1) as f32);
 
@@ -1091,13 +1101,20 @@ mod tests {
     #[test]
     fn butterworth_coefficients_match_the_reference() {
         let cases: [(f32, [u32; 5]); 2] = [
-            (1900.0, [0x3fb68b85, 0xc052cae7, 0x4083d5a2, 0xc01418c6, 0x3efbbd1f]),
-            (10000.0, [0x4100b277, 0xbeb9f0a1, 0x3f071a3e, 0xbd9fc740, 0x3ca5d159]),
+            (
+                1900.0,
+                [0x3fb68b85, 0xc052cae7, 0x4083d5a2, 0xc01418c6, 0x3efbbd1f],
+            ),
+            (
+                10000.0,
+                [0x4100b277, 0xbeb9f0a1, 0x3f071a3e, 0xbd9fc740, 0x3ca5d159],
+            ),
         ];
 
         for (cutoff, expected) in cases {
             let mut filter = ButterworthLowPassFilterF32::new();
-            filter.set_cutoff_frequency(std::hint::black_box(cutoff), std::hint::black_box(44100.0));
+            filter
+                .set_cutoff_frequency(std::hint::black_box(cutoff), std::hint::black_box(44100.0));
             let (coefficients, _f_4) = filter.coefficients();
 
             for (i, (actual, expected)) in coefficients.iter().zip(expected).enumerate() {
@@ -1283,8 +1300,16 @@ mod tests {
                 let expected_y = single.f(y);
                 let (actual_x, actual_y) = paired.f_two(x, y);
 
-                assert_eq!(actual_x.to_bits(), expected_x.to_bits(), "n = {n}, first sample");
-                assert_eq!(actual_y.to_bits(), expected_y.to_bits(), "n = {n}, second sample");
+                assert_eq!(
+                    actual_x.to_bits(),
+                    expected_x.to_bits(),
+                    "n = {n}, first sample"
+                );
+                assert_eq!(
+                    actual_y.to_bits(),
+                    expected_y.to_bits(),
+                    "n = {n}, second sample"
+                );
             }
         }
 
@@ -1478,10 +1503,26 @@ mod tests {
                 let (a0, a1, b0, b1) =
                     ConvolutionFilter::f_pair_two(&mut pair_a, x_a, y_a, &mut pair_b, x_b, y_b);
 
-                assert_eq!(a0.to_bits(), want_a0.to_bits(), "n = {n}, step {step}: a[s]");
-                assert_eq!(a1.to_bits(), want_a1.to_bits(), "n = {n}, step {step}: a[s+1]");
-                assert_eq!(b0.to_bits(), want_b0.to_bits(), "n = {n}, step {step}: b[s]");
-                assert_eq!(b1.to_bits(), want_b1.to_bits(), "n = {n}, step {step}: b[s+1]");
+                assert_eq!(
+                    a0.to_bits(),
+                    want_a0.to_bits(),
+                    "n = {n}, step {step}: a[s]"
+                );
+                assert_eq!(
+                    a1.to_bits(),
+                    want_a1.to_bits(),
+                    "n = {n}, step {step}: a[s+1]"
+                );
+                assert_eq!(
+                    b0.to_bits(),
+                    want_b0.to_bits(),
+                    "n = {n}, step {step}: b[s]"
+                );
+                assert_eq!(
+                    b1.to_bits(),
+                    want_b1.to_bits(),
+                    "n = {n}, step {step}: b[s+1]"
+                );
             }
         }
 

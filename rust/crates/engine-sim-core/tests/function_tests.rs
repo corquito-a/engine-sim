@@ -62,7 +62,9 @@ fn function_random_add_test() {
     // Deterministic LCG mirroring `rand() % 1000` ordering stress.
     let mut state: u64 = 0x5deece66d;
     for i in 0..1000 {
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         let x = ((state >> 32) % 1000) as f64;
         f.add_sample(x, i as f64);
     }

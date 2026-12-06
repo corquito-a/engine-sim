@@ -77,7 +77,10 @@ impl AudioPipeline {
                 audio.truncate(produced);
 
                 if done_tx
-                    .send(RenderedBlock { synthesizer: job.synthesizer, audio })
+                    .send(RenderedBlock {
+                        synthesizer: job.synthesizer,
+                        audio,
+                    })
                     .is_err()
                 {
                     break;

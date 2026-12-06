@@ -72,8 +72,14 @@ fn report(name: &str, secs: f64, macs: f64, visits: f64) {
 }
 
 fn main() {
-    let taps: usize = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(5636);
-    let samples: usize = std::env::args().nth(2).and_then(|a| a.parse().ok()).unwrap_or(44100);
+    let taps: usize = std::env::args()
+        .nth(1)
+        .and_then(|a| a.parse().ok())
+        .unwrap_or(5636);
+    let samples: usize = std::env::args()
+        .nth(2)
+        .and_then(|a| a.parse().ok())
+        .unwrap_or(44100);
     println!(
         "taps {taps}  samples {samples}  ({:.1} KB a response, {:.2} GHz)\n",
         4.0 * taps as f64 / 1024.0,
@@ -92,7 +98,12 @@ fn main() {
         acc += f1.f(x);
         x = -x;
     }
-    report("f: one chain", t.elapsed().as_secs_f64(), (taps * samples) as f64, (taps * samples) as f64);
+    report(
+        "f: one chain",
+        t.elapsed().as_secs_f64(),
+        (taps * samples) as f64,
+        (taps * samples) as f64,
+    );
 
     let mut f2 = ConvolutionFilter::new();
     f2.initialize(taps);
@@ -102,7 +113,12 @@ fn main() {
         let (p, q) = f2.f_two(x, -x);
         acc += p + q;
     }
-    report("f_two: 2 samples, 1 filter", t.elapsed().as_secs_f64(), (2 * taps * (samples / 2)) as f64, (taps * samples) as f64);
+    report(
+        "f_two: 2 samples, 1 filter",
+        t.elapsed().as_secs_f64(),
+        (2 * taps * (samples / 2)) as f64,
+        (taps * samples) as f64,
+    );
 
     let mut a = ConvolutionFilter::new();
     let mut b = ConvolutionFilter::new();
@@ -115,7 +131,12 @@ fn main() {
         let (p, q) = ConvolutionFilter::f_pair(&mut a, x, &mut b, -x);
         acc += p + q;
     }
-    report("f_pair: 1 sample, 2 channels", t.elapsed().as_secs_f64(), (2 * taps * samples) as f64, (taps * samples) as f64);
+    report(
+        "f_pair: 1 sample, 2 channels",
+        t.elapsed().as_secs_f64(),
+        (2 * taps * samples) as f64,
+        (taps * samples) as f64,
+    );
 
     let mut c = ConvolutionFilter::new();
     let mut d = ConvolutionFilter::new();
@@ -128,7 +149,12 @@ fn main() {
         let (p, q, r, s) = ConvolutionFilter::f_pair_two(&mut c, x, -x, &mut d, -x, x);
         acc += p + q + r + s;
     }
-    report("f_pair_two: 2 samples, 2 channels", t.elapsed().as_secs_f64(), (4 * taps * (samples / 2)) as f64, (taps * samples) as f64);
+    report(
+        "f_pair_two: 2 samples, 2 channels",
+        t.elapsed().as_secs_f64(),
+        (4 * taps * (samples / 2)) as f64,
+        (taps * samples) as f64,
+    );
 
     let mut m = ConvolutionFilter::new();
     m.initialize(taps);
@@ -139,10 +165,17 @@ fn main() {
         let out = m.f_multi8(block);
         acc += out[0] + out[7];
     }
-    report("f_multi8: 8 samples, 1 filter", t.elapsed().as_secs_f64(), (8 * taps * (samples / 8)) as f64, (taps * samples) as f64);
+    report(
+        "f_multi8: 8 samples, 1 filter",
+        t.elapsed().as_secs_f64(),
+        (8 * taps * (samples / 8)) as f64,
+        (taps * samples) as f64,
+    );
 
     // --- the shape of a K-sample pass ------------------------------------------
-    let h: Vec<f32> = (0..taps).map(|i| ((i % 97) as f32 - 48.0) / 1000.0).collect();
+    let h: Vec<f32> = (0..taps)
+        .map(|i| ((i % 97) as f32 - 48.0) / 1000.0)
+        .collect();
     let r: Vec<f32> = (0..taps).map(|i| (i as f32 * 0.001) - 3.0).collect();
 
     macro_rules! shape1 {
@@ -152,7 +185,12 @@ fn main() {
                 let o: [f32; $k] = multi::<$k>(&h, &r, x);
                 acc += o[0];
             }
-            report(concat!("shape: ", $k, " samples x 1 filter"), t.elapsed().as_secs_f64(), ($k * taps * (samples / $k)) as f64, (($k * taps * (samples / $k)) as f64) / $k as f64);
+            report(
+                concat!("shape: ", $k, " samples x 1 filter"),
+                t.elapsed().as_secs_f64(),
+                ($k * taps * (samples / $k)) as f64,
+                (($k * taps * (samples / $k)) as f64) / $k as f64,
+            );
         }};
     }
     shape1!(2);
@@ -166,7 +204,12 @@ fn main() {
                 let (oa, ob) = multi2::<$k>(&h, &r, &h, &r, x);
                 acc += oa[0] + ob[0];
             }
-            report(concat!("shape: ", $k, " samples x 2 channels"), t.elapsed().as_secs_f64(), (2 * $k * taps * (samples / $k)) as f64, (($k * taps * (samples / $k)) as f64) / $k as f64);
+            report(
+                concat!("shape: ", $k, " samples x 2 channels"),
+                t.elapsed().as_secs_f64(),
+                (2 * $k * taps * (samples / $k)) as f64,
+                (($k * taps * (samples / $k)) as f64) / $k as f64,
+            );
         }};
     }
     shape2!(1);

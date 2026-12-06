@@ -154,19 +154,13 @@ impl Default for Rng {
 
 impl Rng {
     pub fn new(seed: u64) -> Self {
-        Self {
-            state: seed | 1,
-        }
+        Self { state: seed | 1 }
     }
 
     /// Returns a value in `[0, 1]` equivalent to `rand() / RAND_MAX`.
     pub fn next_unit(&mut self) -> f64 {
         // 31-bit LCG with the same modulus as glibc's `rand()`.
-        self.state = self
-            .state
-            .wrapping_mul(1103515245)
-            .wrapping_add(12345)
-            & 0x7fff_ffff;
+        self.state = self.state.wrapping_mul(1103515245).wrapping_add(12345) & 0x7fff_ffff;
         self.state as f64 / RAND_MAX
     }
 }

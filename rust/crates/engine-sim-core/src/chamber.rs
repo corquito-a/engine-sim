@@ -244,12 +244,9 @@ impl CombustionChamber {
         // The initial volume/geometry is set by the engine once the pistons have
         // been placed (`PistonEngineSimulator::placeAndInitialize`).
         let height = chamber.get_volume_empty() / chamber.cylinder_cross_section_surface_area;
-        chamber.system.set_geometry(
-            chamber.cylinder_width_approximation,
-            height,
-            1.0,
-            0.0,
-        );
+        chamber
+            .system
+            .set_geometry(chamber.cylinder_width_approximation, height, 1.0, 0.0);
 
         chamber
     }
@@ -276,7 +273,8 @@ impl CombustionChamber {
         let bank = &self.bank;
         let area = bank.bore_surface_area();
         let s = 0.0;
-        area * (bank.deck_height() - s - self.compression_height) + self.head.combustion_chamber_volume
+        area * (bank.deck_height() - s - self.compression_height)
+            + self.head.combustion_chamber_volume
             - self.piston_displacement
     }
 
@@ -362,12 +360,11 @@ impl CombustionChamber {
             - (clamp01(turbulence / max_turbulence_effect)
                 * clamp01(1.0 - dilution / max_dilution_effect));
 
-        let rand_s = low_efficiency_attenuation
-            * ((1.0 - randomness) + randomness * rng.next_unit());
+        let rand_s =
+            low_efficiency_attenuation * ((1.0 - randomness) + randomness * rng.next_unit());
 
         let efficiency_attenuation = mixing_factor * rand_s + (1.0 - mixing_factor);
-        self.flame_event.efficiency =
-            efficiency_attenuation * max_burning_efficiency;
+        self.flame_event.efficiency = efficiency_attenuation * max_burning_efficiency;
 
         self.flame_event.flame_speed = self.fuel.flame_speed(
             turbulence,
@@ -400,9 +397,9 @@ impl CombustionChamber {
         self.intake_flow_rate = self
             .head
             .intake_flow_rate(self.cylinder_index, crank_angle, vtec);
-        self.exhaust_flow_rate = self
-            .head
-            .exhaust_flow_rate(self.cylinder_index, crank_angle, vtec);
+        self.exhaust_flow_rate =
+            self.head
+                .exhaust_flow_rate(self.cylinder_index, crank_angle, vtec);
     }
 
     /// `CombustionChamber::updateCycleStates`
@@ -412,8 +409,8 @@ impl CombustionChamber {
             crank_angle = 0.0;
         }
 
-        let i = ((crank_angle / (4.0 * constants::PI)) * (Self::STATE_SAMPLES as f64 - 1.0))
-            .round() as usize;
+        let i = ((crank_angle / (4.0 * constants::PI)) * (Self::STATE_SAMPLES as f64 - 1.0)).round()
+            as usize;
 
         let i = i.min(Self::STATE_SAMPLES - 1);
 
@@ -437,14 +434,13 @@ impl CombustionChamber {
         }
 
         let cylinder_height = bodies_volume / self.cylinder_cross_section_surface_area;
-        let cylinder_surface_area = cylinder_height
-            * constants::PI
-            * self.bank.bore()
+        let cylinder_surface_area = cylinder_height * constants::PI * self.bank.bore()
             + self.cylinder_cross_section_surface_area * 2.0;
 
         let d_t = units::celcius(90.0) - self.system.temperature();
 
-        self.system.change_energy(d_t * cylinder_surface_area * 100.0 * dt);
+        self.system
+            .change_energy(d_t * cylinder_surface_area * 100.0 * dt);
         self.system.flow_env(
             self.piston_blowby_k,
             dt,
@@ -539,10 +535,8 @@ impl CombustionChamber {
             let last_travel_y = self.flame_event.travel_y * expansion;
             let flame_speed = self.flame_event.flame_speed;
 
-            self.flame_event.travel_x =
-                (last_travel_x + dt * flame_speed).min(total_travel_x);
-            self.flame_event.travel_y =
-                (last_travel_y + dt * flame_speed).min(total_travel_y);
+            self.flame_event.travel_x = (last_travel_x + dt * flame_speed).min(total_travel_x);
+            self.flame_event.travel_y = (last_travel_y + dt * flame_speed).min(total_travel_y);
 
             if last_travel_x < self.flame_event.travel_x
                 || last_travel_y < self.flame_event.travel_y

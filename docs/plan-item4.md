@@ -10,7 +10,7 @@ was opened for is met. §6.11 came after that and takes a further 12.9 % off the
 port's frame — it measures both sides in its own pass, because an absolute
 real-time factor is only comparable within one.
 
-Last verified: 2026-12-01 at `8a7374f`
+Last verified: 2026-12-06 at `3004472`
 
 **This file is the tracker.** It is the only place the state of item 4 lives — no
 issue tracker, no spreadsheet, no memory. The table below is the summary; the
