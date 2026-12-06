@@ -338,18 +338,18 @@ impl Graph {
                     // `__in`, so the value is the input's.
                     "float_positive" | "int_positive" => self.input_value(node, "__in", depth),
 
-                    "int_to_float" => {
-                        Some(Value::Float(self.input_value(node, "__in", depth)?.int()? as f64))
-                    }
+                    "int_to_float" => Some(Value::Float(
+                        self.input_value(node, "__in", depth)?.int()? as f64,
+                    )),
 
                     "string_to_float" => match self.input_value(node, "__in", depth)? {
                         Value::Text(text) => Some(Value::Float(cxx_parse_float(&text))),
                         _ => None,
                     },
 
-                    "float_to_string" => Some(Value::Text(
-                        cxx_float_text(self.input_value(node, "__in", depth)?.float()?),
-                    )),
+                    "float_to_string" => Some(Value::Text(cxx_float_text(
+                        self.input_value(node, "__in", depth)?.float()?,
+                    ))),
 
                     "int_to_string" => Some(Value::Text(
                         self.input_value(node, "__in", depth)?.int()?.to_string(),
