@@ -37,6 +37,15 @@ impl std::error::Error for ParseError {}
 /// Parses a whole source file. `path` is recorded verbatim in the unit.
 pub fn parse_unit(path: &str, src: &str) -> Result<Unit, ParseError> {
     let mut parser = Parser::new(src);
+    // Lexical range errors must be diagnosed in every syntactic position,
+    // not only where the grammar happens to expect a value.
+    if let Some(token) = parser
+        .tokens
+        .iter()
+        .find(|t| t.kind == Kind::FloatOutOfRange)
+    {
+        return Err(ParseError::new(token, "float literal out of range"));
+    }
     let mut statements = Vec::new();
 
     while !parser.at(Kind::End) {
@@ -782,6 +791,7 @@ impl Parser {
                     token: ir_token(&token),
                 })
             }
+            Kind::FloatOutOfRange => self.error("float literal out of range"),
             Kind::Unrecognized => self.error("unrecognized token"),
             _ => self.error("expected a value"),
         }
