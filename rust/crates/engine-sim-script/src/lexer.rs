@@ -301,9 +301,18 @@ impl<'a> Scanner<'a> {
                         }
                     }
                     let text = String::from_utf8_lossy(&self.src[start..self.pos]).into_owned();
-                    // stoul(text, nullptr, 16) stored through `unsigned int`
-                    // and cast to `int`.
-                    let value = u32::from_str_radix(&text[2..], 16).unwrap_or(0) as i32;
+                    // `stoul(text, nullptr, 16)` parses in `unsigned long`,
+                    // stores through `unsigned int` (the low 32 bits) and casts
+                    // to `int` -- so the port has to parse at 64 bits and
+                    // truncate, not fail at 32. Past u64::MAX the original's
+                    // stoul throws `std::out_of_range`; nothing in piranha
+                    // catches it (only `std::bad_alloc`, around scanner/parser
+                    // construction), so the process dies via std::terminate.
+                    // The port stays non-fatal and yields 0 -- deliberate,
+                    // pinned in `int_literals_beyond_u64_yield_zero`.
+                    let value = u64::from_str_radix(&text[2..], 16)
+                        .map(|v| v as u32 as i32)
+                        .unwrap_or(0);
                     return Token {
                         kind: Kind::Int,
                         text,
@@ -345,8 +354,10 @@ impl<'a> Scanner<'a> {
                     self.bump();
                 }
                 let text = String::from_utf8_lossy(&self.src[start..self.pos]).into_owned();
-                // stoul(text, nullptr, 10) stored through `unsigned int`, cast to `int`.
-                let value = text.parse::<u32>().unwrap_or(0) as i32;
+                // stoul(text, nullptr, 10): 64-bit parse, low-32 store, int
+                // cast -- and the same deliberate 0 past u64::MAX as the hex
+                // rule above.
+                let value = text.parse::<u64>().map(|v| v as u32 as i32).unwrap_or(0);
                 return Token {
                     kind: Kind::Int,
                     text,
@@ -514,5 +525,47 @@ mod tests {
                 ("c".to_string(), 3, 1),
             ]
         );
+    }
+
+    /// The scanner.l int rules run `stoul(yytext, nullptr, base)`, store the
+    /// result through `unsigned int` and cast to `int`: a value in
+    /// (2^32, 2^64] keeps its low 32 bits in two's complement instead of
+    /// becoming 0. Probed against the rule body compiled standalone.
+    #[test]
+    fn int_literals_truncate_like_stoul_through_unsigned_int() {
+        let cases = [
+            ("4294967295", -1),
+            ("4294967296", 0),
+            ("4294967297", 1),
+            ("5000000000", 705032704),
+            ("0004294967297", 1),
+            ("18446744073709551615", -1),
+            ("0xFFFFFFFF", -1),
+            ("0x100000000", 0),
+            ("0x100000001", 1),
+            ("0x1FFFFFFFF", -1),
+            ("0xFFFFFFFFF", -1),
+            ("0xFFFFFFFFFFFFFFFF", -1),
+        ];
+        for (text, expected) in cases {
+            let tokens = tokenize(text);
+            assert_eq!(tokens[0].literal, Literal::Int(expected), "literal {text}");
+        }
+    }
+
+    /// Deliberate divergence, probed: past u64::MAX the original's `stoul`
+    /// throws `std::out_of_range`, no catch site exists in piranha, and the
+    /// process dies (`std::terminate` -> SIGABRT, exit 134). The port yields
+    /// 0 and keeps running.
+    #[test]
+    fn int_literals_beyond_u64_yield_zero() {
+        for text in [
+            "18446744073709551616",
+            "99999999999999999999999999",
+            "0x10000000000000000",
+        ] {
+            let tokens = tokenize(text);
+            assert_eq!(tokens[0].literal, Literal::Int(0), "literal {text}");
+        }
     }
 }
