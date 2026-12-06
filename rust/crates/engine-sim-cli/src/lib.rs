@@ -787,15 +787,35 @@ mod tests {
 
     #[test]
     fn options_parse_rejects_out_of_range_and_malformed_inputs() {
-        assert!(parse(&["a.mr", "--seconds", "0"]).unwrap_err().contains("--seconds"));
-        assert!(parse(&["a.mr", "--fps", "0.5"]).unwrap_err().contains("--fps"));
-        assert!(parse(&["a.mr", "--clutch", "-0.1"]).unwrap_err().contains("--clutch"));
-        assert!(parse(&["a.mr", "--shift", "-0.5"]).unwrap_err().contains("--shift"));
-        assert!(parse(&["a.mr", "--starter", "-1"]).unwrap_err().contains("--starter"));
-        assert!(parse(&["a.mr", "--dyno", "0"]).unwrap_err().contains("--dyno"));
-        assert!(parse(&["a.mr", "--gear", "1.5"]).unwrap_err().contains("--gear"));
-        assert!(parse(&["a.mr", "--seconds"]).unwrap_err().contains("needs a value"));
-        assert!(parse(&["a.mr", "--fps", "abc"]).unwrap_err().contains("wants a number"));
-        assert!(parse(&["a.mr", "b.mr"]).unwrap_err().contains("two scripts"));
+        assert!(parse(&["a.mr", "--seconds", "0"])
+            .unwrap_err()
+            .contains("--seconds"));
+        assert!(parse(&["a.mr", "--fps", "0.5"])
+            .unwrap_err()
+            .contains("--fps"));
+        assert!(parse(&["a.mr", "--clutch", "-0.1"])
+            .unwrap_err()
+            .contains("--clutch"));
+        assert!(parse(&["a.mr", "--shift", "-0.5"])
+            .unwrap_err()
+            .contains("--shift"));
+        assert!(parse(&["a.mr", "--starter", "-1"])
+            .unwrap_err()
+            .contains("--starter"));
+        assert!(parse(&["a.mr", "--dyno", "0"])
+            .unwrap_err()
+            .contains("--dyno"));
+        assert!(parse(&["a.mr", "--gear", "1.5"])
+            .unwrap_err()
+            .contains("--gear"));
+        assert!(parse(&["a.mr", "--seconds"])
+            .unwrap_err()
+            .contains("needs a value"));
+        assert!(parse(&["a.mr", "--fps", "abc"])
+            .unwrap_err()
+            .contains("wants a number"));
+        assert!(parse(&["a.mr", "b.mr"])
+            .unwrap_err()
+            .contains("two scripts"));
     }
 }
