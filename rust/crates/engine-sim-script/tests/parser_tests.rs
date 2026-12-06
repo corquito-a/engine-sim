@@ -570,3 +570,53 @@ fn errors_carry_a_position() {
     let failure = error("node a {\n    input x\n}\n");
     assert_eq!(failure.line, 3);
 }
+
+// D8: standalone scanner.l/std::stod probe throws out_of_range for these
+// values. Deliberately issue a diagnostic instead of terminating the process.
+#[test]
+fn float_range_errors_have_no_numeric_payload_and_report_location() {
+    let cases = [
+        format!("1{}.0", "0".repeat(400)), // overflow
+        format!("0.{}1", "0".repeat(307)), // subnormal
+        format!("0.{}1", "0".repeat(320)), // smaller subnormal
+        format!("0.{}1", "0".repeat(400)), // underflows to zero
+    ];
+    for text in cases {
+        let tokens = tokenize(&text);
+        assert_eq!(tokens.len(), 2);
+        assert_eq!(tokens[0].kind, Kind::FloatOutOfRange);
+        assert_eq!(tokens[0].literal, Literal::None);
+        assert_eq!(tokens[0].text, text);
+        // Check both a value position and a non-value position.
+        for source in [format!("\nfoo({text})"), format!("\n    {text}")] {
+            let err = error(&source);
+            assert_eq!((err.line, err.col), (2, 5));
+            assert_eq!(err.message, "float literal out of range");
+        }
+        let err = error(&format!("foo(-{text})"));
+        assert_eq!((err.line, err.col), (1, 6));
+        assert_eq!(err.message, "float literal out of range");
+    }
+}
+
+#[test]
+fn float_range_check_preserves_zero_and_normal_boundaries() {
+    let cases = [
+        ("0.0".to_string(), 0.0),
+        (format!("000.{}0", "0".repeat(400)), 0.0),
+        ("3.14".to_string(), 3.14),
+        (
+            format!("0.{}22250738585072014", "0".repeat(307)),
+            f64::MIN_POSITIVE,
+        ),
+        (format!("0.{}3", "0".repeat(307)), 3e-308),
+        (format!("17976931348623157{}.0", "0".repeat(292)), f64::MAX),
+    ];
+    for (text, expected) in cases {
+        let tokens = tokenize(&text);
+        assert_eq!(tokens[0].kind, Kind::Float);
+        assert_eq!(tokens[0].literal, Literal::Float(expected));
+        unit(&format!("foo({text})"));
+        unit(&format!("foo(-{text})"));
+    }
+}

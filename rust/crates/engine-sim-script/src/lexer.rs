@@ -51,6 +51,8 @@ pub enum Kind {
     NamespacePointer,
     /// `.` catch-all: the byte has no rule in `scanner.l`.
     Unrecognized,
+    /// Numeric literal outside the supported finite normal range (port diagnostic).
+    FloatOutOfRange,
     End,
 }
 
@@ -340,11 +342,22 @@ impl<'a> Scanner<'a> {
                         self.bump();
                     }
                     let text = String::from_utf8_lossy(&self.src[start..self.pos]).into_owned();
-                    let value = text.parse::<f64>().unwrap_or(0.0);
+                    // scanner.l calls std::stod: the reference probe throws
+                    // out_of_range for overflow, subnormals and underflow to
+                    // zero. Report a script error instead of aborting. A zero
+                    // result is valid only if the source significand is zero.
+                    let value = text.parse::<f64>().ok().filter(|value| {
+                        value.is_normal()
+                            || (*value == 0.0 && !text.bytes().any(|b| matches!(b, b'1'..=b'9')))
+                    });
                     return Token {
-                        kind: Kind::Float,
+                        kind: if value.is_some() {
+                            Kind::Float
+                        } else {
+                            Kind::FloatOutOfRange
+                        },
                         text,
-                        literal: Literal::Float(value),
+                        literal: value.map(Literal::Float).unwrap_or(Literal::None),
                         line,
                         col,
                     };
