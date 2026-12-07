@@ -175,14 +175,18 @@ pub fn cxx_parse_float(text: &str) -> f64 {
     }
 }
 
-/// `std::stringstream >> int`: leading ASCII whitespace, optional sign, then
-/// decimal digits clamped to `i32::MIN..=i32::MAX` (matching C++ `std::num_get`
-/// overflow saturation), returning `0` when no digits match.
+/// `std::stringstream >> int`: leading classic-locale whitespace, optional
+/// sign, then decimal digits clamped to `i32::MIN..=i32::MAX` (matching C++
+/// `std::num_get` overflow saturation), returning `0` when no digits match.
+/// Empty/whitespace-only input is a deliberate safe fallback: the reference's
+/// stream sentry can leave its uninitialized destination unchanged.
 pub fn cxx_parse_int(text: &str) -> i32 {
     let bytes = text.as_bytes();
     let mut index = 0;
 
-    while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+    // Rust's is_ascii_whitespace omits vertical tab; C++'s classic ctype
+    // facet includes all six characters. Probed against stringstream.
+    while index < bytes.len() && matches!(bytes[index], b' ' | b'\t'..=b'\r') {
         index += 1;
     }
 
@@ -462,6 +466,48 @@ mod tests {
         assert_eq!(super::cxx_parse_int("-2147483648"), i32::MIN);
         assert_eq!(super::cxx_parse_int("-2147483649"), i32::MIN);
         assert_eq!(super::cxx_parse_int("99999999999999999999"), i32::MAX);
+    }
+
+    /// Rule-body probes using two initialized sentinels distinguish num_get's
+    /// zero-on-failure from the sentry leaving the reference target untouched.
+    #[test]
+    fn cxx_parse_int_whitespace_sign_and_long_input_boundaries() {
+        for (text, expected) in [
+            ("\u{b}42", 42),
+            (" \t\n\r\u{b}\u{c}-42tail", -42),
+            ("\u{c}+42", 42),
+            ("123\u{b}456", 123),
+            ("+", 0),
+            ("-", 0),
+            ("+ 1", 0),
+            ("--1", 0),
+            ("+-1", 0),
+            ("0000017tail", 17),
+            ("  +2147483647!", i32::MAX),
+            ("+2147483648", i32::MAX),
+            ("-2147483649", i32::MIN),
+            ("\u{a0}42", 0),
+            ("\u{2003}42", 0),
+            ("１２", 0),
+        ] {
+            assert_eq!(super::cxx_parse_int(text), expected, "{text:?}");
+        }
+        for (text, expected) in [
+            ("9".repeat(4096), i32::MAX),
+            (format!("-{}", "9".repeat(4096)), i32::MIN),
+            (format!("{}42", "0".repeat(4096)), 42),
+        ] {
+            assert_eq!(super::cxx_parse_int(&text), expected);
+        }
+    }
+
+    #[test]
+    fn cxx_parse_int_empty_input_has_a_deterministic_safe_fallback() {
+        // The original leaves an uninitialized int untouched when the sentry
+        // fails before extraction. Do not try to reproduce that undefined value.
+        for text in ["", " ", "\t\n\r\u{b}\u{c}"] {
+            assert_eq!(super::cxx_parse_int(text), 0);
+        }
     }
 
     #[test]
