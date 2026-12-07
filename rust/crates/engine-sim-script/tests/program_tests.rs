@@ -197,3 +197,23 @@ fn valid_integer_division_preserves_reference_results() {
         assert_eq!(program.console(), format!("before|{expected}|after"));
     }
 }
+
+/// Bounded end-to-end probes of reads.mr confirmed that std::cin skips all
+/// six classic-locale whitespace bytes, but not non-ASCII Unicode spaces.
+#[test]
+fn console_input_uses_classic_locale_word_boundaries() {
+    let script = execute_dir().join("reads.mr");
+    for (input, expected) in [
+        ("\u{b}Alice Bob", "name: > Alice!?  and Bob"),
+        ("Alice\u{b}Bob", "name: > Alice!?  and Bob"),
+        ("\u{b}\u{b}", "name: > !?  and "),
+        (" \t\n\r\u{b}\u{c}Alice\u{b}Bob", "name: > Alice!?  and Bob"),
+        ("Alice\u{a0}Bob", "name: > Alice\u{a0}Bob!?  and "),
+    ] {
+        assert_eq!(
+            run_with_input(&script, input),
+            ("status: ok".to_string(), expected.to_string()),
+            "stdin {input:?}"
+        );
+    }
+}
