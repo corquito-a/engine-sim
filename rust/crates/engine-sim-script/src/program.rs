@@ -17,8 +17,8 @@
 //!   once), evaluates every connected input's node first, then runs `_evaluate`,
 //!   then the nodes behind its output references.
 //!
-//! What is *not* here: `checkEnabled` (no fixture enables an input),
-//! `optimize`/`markDeadNodes`, and `free`.
+//! `checkEnabled` propagates toggle, dependency and parent-container state before
+//! evaluation. What is not here: `optimize`/`markDeadNodes`, and `free`.
 
 use crate::graph::{class_name, Graph, NodeClass};
 use crate::objects::{
@@ -42,6 +42,10 @@ pub struct Program {
     initialized: bool,
     evaluated: Vec<bool>,
     evaluating: Vec<bool>,
+    checked_enabled: Vec<bool>,
+    enabled: Vec<bool>,
+    checked_port_enabled: Vec<bool>,
+    port_enabled: Vec<bool>,
     console: String,
     runtime_error: Option<String>,
     /// The samples `add_sample` pushed onto each `function` node. The node holds
@@ -64,11 +68,16 @@ pub struct Program {
 impl Program {
     pub fn new(graph: Graph) -> Program {
         let count = graph.nodes.len();
+        let ports = graph.ports.len();
         Program {
             graph,
             initialized: false,
             evaluated: vec![false; count],
             evaluating: vec![false; count],
+            checked_enabled: vec![false; count],
+            enabled: vec![true; count],
+            checked_port_enabled: vec![false; ports],
+            port_enabled: vec![true; ports],
             console: String::new(),
             runtime_error: None,
             samples: BTreeMap::new(),
@@ -185,6 +194,10 @@ impl Program {
         }
 
         self.evaluating[node] = true;
+        self.check_enabled(node)?;
+        if !self.enabled[node] {
+            return Ok(());
+        }
 
         // `(*node)->evaluate()` for every connected input: the node that owns
         // the output a port is wired to runs first.
@@ -217,6 +230,74 @@ impl Program {
         self.evaluated[node] = true;
         self.evaluating[node] = false;
 
+        Ok(())
+    }
+
+    /// `Node::checkEnabled`: memoize before recursion (as in the reference),
+    /// check dependencies, compute the toggle, then inherit parent state.
+    fn check_enabled(&mut self, node: usize) -> Result<(), String> {
+        if self.checked_enabled[node] {
+            return Ok(());
+        }
+        self.checked_enabled[node] = true;
+        let inputs = self.graph.node(node).inputs.clone();
+        for input in &inputs {
+            if let Some(dependency) = input.dependency {
+                self.check_enabled(dependency)?;
+                if !self.enabled[dependency] {
+                    self.enabled[node] = false;
+                    continue;
+                }
+            }
+            if let Some(port) = input.connection {
+                self.check_port_enabled(port)?;
+                if !self.port_enabled[port] {
+                    self.enabled[node] = false;
+                }
+            }
+        }
+
+        // registerInput stores the last toggle as m_enableInput.
+        if let Some(input) = inputs.iter().rev().find(|input| input.enable) {
+            let dependency_disabled = input.dependency.is_some_and(|d| !self.enabled[d]);
+            if !dependency_disabled {
+                if let Some(port) = input.connection {
+                    if let Some(owner) = self.graph.port(port).owner {
+                        self.evaluate(owner)?;
+                    }
+                    if matches!(self.graph.value_of(port), Some(Value::Bool(false))) {
+                        self.enabled[node] = false;
+                    }
+                }
+            }
+        }
+        if let Some(parent) = self.graph.node(node).container {
+            self.check_enabled(parent)?;
+            if !self.enabled[parent] {
+                self.enabled[node] = false;
+            }
+        }
+        Ok(())
+    }
+
+    /// NodeOutput enable state includes its producing node and modify actions.
+    fn check_port_enabled(&mut self, port: usize) -> Result<(), String> {
+        if self.checked_port_enabled[port] {
+            return Ok(());
+        }
+        self.checked_port_enabled[port] = true;
+        for modifier in self.graph.port(port).modify_connections.clone() {
+            self.check_enabled(modifier)?;
+            if !self.enabled[modifier] {
+                self.port_enabled[port] = false;
+            }
+        }
+        if let Some(owner) = self.graph.port(port).owner {
+            self.check_enabled(owner)?;
+            if !self.enabled[owner] {
+                self.port_enabled[port] = false;
+            }
+        }
         Ok(())
     }
 
