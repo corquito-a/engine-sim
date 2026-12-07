@@ -96,13 +96,16 @@ impl Program {
         let text = self.console_input.as_bytes();
         let mut at = self.console_position;
 
-        while at < text.len() && text[at].is_ascii_whitespace() {
+        // std::cin's classic-locale ctype includes vertical tab, unlike
+        // Rust's is_ascii_whitespace. Use the same six-byte set both here
+        // and when finding the end of the word.
+        while at < text.len() && matches!(text[at], b' ' | b'\t'..=b'\r') {
             at += 1;
         }
 
         let start = at;
 
-        while at < text.len() && !text[at].is_ascii_whitespace() {
+        while at < text.len() && !matches!(text[at], b' ' | b'\t'..=b'\r') {
             at += 1;
         }
 
