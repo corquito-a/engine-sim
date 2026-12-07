@@ -314,8 +314,10 @@ impl Graph {
                         let (left, right) = self.binary_inputs(node, depth)?;
                         Some(match (left, right) {
                             (Value::Float(a), Value::Float(b)) => Value::Float(a / b),
-                            // Integer division by zero is undefined in C++; the
-                            // reference faults rather than producing a value.
+                            // Zero divisors and MIN / -1 are undefined in C++;
+                            // both faulted in the reference probe. Direct value
+                            // queries stay non-panicking; Program::run reports
+                            // an explicit runtime error when this node runs.
                             (Value::Int(a), Value::Int(b)) => Value::Int(a.checked_div(b)?),
                             _ => return None,
                         })
