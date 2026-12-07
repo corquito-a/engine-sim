@@ -124,3 +124,76 @@ fn console_input_eof_matches_reference() {
         );
     }
 }
+
+// Reference probes: valid signed division truncates toward zero; zero divisors
+// and MIN / -1 terminate with SIGFPE on Linux (C++ undefined behavior). The
+// deliberate port policy is a runtime error, never a crash or silent success.
+fn integer_division_program(left: &str, right: &str) -> Program {
+    let source = format!(
+        r#"
+node int_channel => __piranha__int {{}}
+node string_channel => __piranha__string {{}}
+node float_channel => __piranha__float {{}}
+node int_literal => __piranha__literal_int {{ alias output __out [int_channel]; }}
+node string_literal => __piranha__literal_string {{ alias output __out [string_channel]; }}
+node int_negate => __piranha__int_negate {{ input __in [int_channel]; alias output __out [int_channel]; }}
+node int_divide => __piranha__int_divide {{
+    input __in0 [int_channel]; input __in1 [int_channel]; alias output __out [int_channel];
+}}
+node int_to_float => __piranha__int_to_float {{ input __in [int_channel]; alias output __out [float_channel]; }}
+node float_to_string => __piranha__float_to_string {{ input __in [float_channel]; alias output __out [string_channel]; }}
+node console_out => __piranha__console_out {{ input data [string_channel]; }}
+console_out before(data: "before|")
+console_out result(data: float_to_string(int_to_float(int_divide({left}, {right}))))
+console_out after(data: "|after")
+"#
+    );
+    let unit = engine_sim_script::parser::parse_unit("division.mr", &source).unwrap();
+    let mut arena = Arena::lower(&[unit]);
+    arena.set_rules(Rules::Piranha);
+    arena.resolve_all_definitions();
+    arena.check_circular_definitions_all();
+    arena.expand_all();
+    let graph = arena.build_graph();
+    assert!(graph.missing_builtins.is_empty());
+    Program::new(graph)
+}
+
+#[test]
+fn invalid_integer_division_fails_execution_without_later_output() {
+    for (left, right, message) in [
+        ("7", "0", "integer division by zero"),
+        ("0", "0", "integer division by zero"),
+        ("-7", "0", "integer division by zero"),
+        ("0x80000000", "-1", "integer division overflow"),
+        // Check propagation through another divide rather than just a conversion.
+        ("int_divide(1, 0)", "2", "integer division by zero"),
+    ] {
+        let mut program = integer_division_program(left, right);
+        assert_eq!(
+            program.execute(),
+            Err(message.to_string()),
+            "{left} / {right}"
+        );
+        assert_eq!(program.runtime_error(), Some(message));
+        assert_eq!(program.console(), "before|");
+    }
+}
+
+#[test]
+fn valid_integer_division_preserves_reference_results() {
+    for (left, right, expected) in [
+        ("7", "3", "2"),
+        ("-7", "3", "-2"),
+        ("7", "-3", "-2"),
+        ("-7", "-3", "2"),
+        ("0", "3", "0"),
+        ("0x80000000", "1", "-2.14748e+09"),
+        ("0x80000000", "2", "-1.07374e+09"),
+    ] {
+        let mut program = integer_division_program(left, right);
+        assert_eq!(program.execute(), Ok(()), "{left} / {right}");
+        assert_eq!(program.runtime_error(), None);
+        assert_eq!(program.console(), format!("before|{expected}|after"));
+    }
+}

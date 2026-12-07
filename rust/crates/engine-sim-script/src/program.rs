@@ -243,6 +243,24 @@ impl Program {
         };
 
         match class {
+            "int_divide" => {
+                // The reference's native signed division is undefined for
+                // these operands (both faulted in the bounded Linux probe).
+                // Fail the run explicitly instead of silently losing the
+                // output when the value layer's checked_div returns None.
+                let message = match (self.input(node, "__in0"), self.input(node, "__in1")) {
+                    (Some(Value::Int(_)), Some(Value::Int(0))) => Some("integer division by zero"),
+                    (Some(Value::Int(i32::MIN)), Some(Value::Int(-1))) => {
+                        Some("integer division overflow")
+                    }
+                    _ => None,
+                };
+                if let Some(message) = message {
+                    self.runtime_error = Some(message.to_string());
+                    return Err(message.to_string());
+                }
+                Ok(())
+            }
             "console_out" => {
                 if let Some(value) = self.input(node, "data") {
                     self.console.push_str(&value.text());
@@ -1166,7 +1184,6 @@ fn is_pure_or_on_demand_builtin(class: &str) -> bool {
             | "int_multiply"
             | "int_add"
             | "int_subtract"
-            | "int_divide"
             | "int_negate"
             | "int_positive"
             | "bool_negate"
@@ -1195,6 +1212,7 @@ mod tests {
     use crate::graph::class_name;
 
     const EXECUTED_BUILTINS: &[&str] = &[
+        "int_divide",
         "console_out",
         "console_in",
         "throw_runtime_error",
