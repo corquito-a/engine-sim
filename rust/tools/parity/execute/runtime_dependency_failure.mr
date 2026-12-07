@@ -1,0 +1,34 @@
+// Runtime propagation probe: A forward-referenced failing dependency prevents both consumers from printing.
+// `throw_runtime_error` is the other side of `execute`: a node that fails the
+// run. Its `throw` input is read at evaluate time, so the nodes *before* it have
+// already written by the time `NodeProgram::execute` returns false, and the ones
+// after it never run.
+node string_channel => __piranha__string {}
+node bool_channel => __piranha__bool {}
+node string_literal => __piranha__literal_string {
+    alias output __out [string_channel];
+}
+node bool_literal => __piranha__literal_bool {
+    alias output __out [bool_channel];
+}
+node console_out => __piranha__console_out {
+    input data [string_channel];
+}
+node throw_runtime_error => __piranha__throw_runtime_error {
+    input throw [bool_channel];
+}
+
+
+private node Gate {
+    input fail: false;
+    output text: "payload";
+    console_out entered(data: "gate|")
+    throw_runtime_error bomb(throw: fail)
+    console_out after(data: "gate-after|")
+}
+
+console_out before(data: "before|")
+console_out consumer1(data: g.text)
+console_out consumer2(data: g.text)
+Gate g(fail: true)
+console_out after(data: "after|")
