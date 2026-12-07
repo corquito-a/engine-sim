@@ -116,7 +116,9 @@ pub fn cxx_parse_float(text: &str) -> f64 {
     let bytes = text.as_bytes();
     let mut index = 0;
 
-    while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+    // The classic C++ ctype facet includes vertical tab; Rust's
+    // is_ascii_whitespace does not. Match all six stream whitespace bytes.
+    while index < bytes.len() && matches!(bytes[index], b' ' | b'\t'..=b'\r') {
         index += 1;
     }
 
@@ -450,6 +452,22 @@ mod tests {
     use crate::resolve::load_graph;
     use crate::Rules;
     use std::path::Path;
+
+    /// End-to-end string_to_float probes confirmed classic-locale whitespace.
+    #[test]
+    fn cxx_parse_float_uses_all_six_classic_whitespace_characters() {
+        for text in [
+            "\u{b}42.5",
+            "\u{c}42.5",
+            " \t\n\r\u{b}\u{c}42.5",
+            "42.5\u{b}17",
+        ] {
+            assert_eq!(super::cxx_parse_float(text), 42.5, "{text:?}");
+        }
+        assert_eq!(super::cxx_parse_float("\u{b}-42.5"), -42.5);
+        assert_eq!(super::cxx_parse_float("\u{a0}42.5"), 0.0);
+        assert_eq!(super::cxx_parse_float("\u{2003}42.5"), 0.0);
+    }
 
     #[test]
     fn cxx_parse_int_matches_cpp_stringstream_behavior() {

@@ -113,3 +113,7 @@ console_out c23(data: "g-small=" + float_to_string(string_to_float("0.0000999999
 console_out c24(data: "g-small2=" + float_to_string(string_to_float("0.0000999999499")) + " | ")
 console_out c25(data: "g-round2=" + float_to_string(string_to_float("999.9999")) + " | ")
 console_out c26(data: "g-edge=" + float_to_string(string_to_float("0.0001")))
+
+// The next string begins with an actual vertical-tab byte (U+000B): the
+// scanner keeps it verbatim, and stringstream must skip it before the number.
+console_out c27(data: " | vt=" + float_to_string(string_to_float("42.5")))
