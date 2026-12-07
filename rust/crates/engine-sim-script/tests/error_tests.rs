@@ -127,3 +127,58 @@ fn negative_scripts_report_the_reference_errors() {
 
     assert_eq!(checked, 21, "every negative fixture is checked");
 }
+
+/// Bounded reference --errors probes reject these float expressions at an
+/// integer port under both active rule sets. Neither registers float -> int;
+/// the generic Value::int helper must not imply a script-level conversion.
+#[test]
+fn float_values_cannot_implicitly_convert_to_integer_ports() {
+    use engine_sim_script::{parser::parse_unit, Rules};
+
+    for (rules, prefix) in [
+        (Rules::Piranha, "__piranha__"),
+        (Rules::EngineSim, "__engine_sim__"),
+    ] {
+        for expression in [
+            "3.9",
+            "-3.9",
+            "2147483647.0",
+            "2147483648.0",
+            "-2147483648.0",
+            "-2147483649.0",
+            "float_divide(1.0, 0.0)",
+            "float_divide(0.0, 0.0)",
+        ] {
+            let source = format!(
+                "node int_channel => {prefix}int {{}}\n\
+                 node float_channel => {prefix}float {{}}\n\
+                 node float_literal => {prefix}literal_float {{ alias output __out [float_channel]; }}\n\
+                 node float_negate => {prefix}float_negate {{ input __in [float_channel]; alias output __out [float_channel]; }}\n\
+                 node float_divide => {prefix}float_divide {{ input __in0 [float_channel]; input __in1 [float_channel]; alias output __out [float_channel]; }}\n\
+                 node int_to_float => {prefix}int_to_float {{ input __in [int_channel]; alias output __out [float_channel]; }}\n\
+                 int_to_float result({expression})\n"
+            );
+            let unit = parse_unit("float_to_int.mr", &source).unwrap();
+            let mut arena = Arena::lower(&[unit]);
+            arena.set_rules(rules);
+            arena.resolve_all_definitions();
+            arena.check_circular_definitions_all();
+            arena.expand_all();
+            arena.check_references_all();
+            arena.check_types_all();
+            arena.validate_all();
+            let errors: Vec<_> = arena
+                .errors()
+                .iter()
+                .map(|error| {
+                    (
+                        error.code.stage,
+                        error.code.code,
+                        error.location.line_start(),
+                    )
+                })
+                .collect();
+            assert_eq!(errors, vec![("T", "0010", 7)], "{prefix}: {expression}");
+        }
+    }
+}
