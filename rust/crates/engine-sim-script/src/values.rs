@@ -111,7 +111,9 @@ impl Value {
 /// left unread. Two edges of `num_get` are not what Rust's parser does: a
 /// malformed exponent fails the *whole* conversion (`"1e"` reads as no number,
 /// not as `1`), and an overflow saturates to the largest finite value instead
-/// of running to infinity.
+/// of running to infinity. Empty/whitespace-only input deliberately returns
+/// zero: the reference's stream sentry can leave its uninitialized destination
+/// unchanged, which is not a value the port should reproduce.
 pub fn cxx_parse_float(text: &str) -> f64 {
     let bytes = text.as_bytes();
     let mut index = 0;
@@ -452,6 +454,55 @@ mod tests {
     use crate::resolve::load_graph;
     use crate::Rules;
     use std::path::Path;
+
+    /// Reference extraction results, bit-for-bit: signed zero, boundaries,
+    /// underflow, huge exponents, malformed numbers, and unread suffixes.
+    #[test]
+    fn cxx_parse_float_matches_reference_boundary_battery() {
+        let fixture = include_str!("../tests/fixtures/float_stream.tsv");
+        let mut checked = 0;
+        for line in fixture
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.is_empty())
+        {
+            let (hex, bits) = line.split_once('\t').expect("two fixture columns");
+            assert_eq!(hex.len() % 2, 0);
+            let bytes: Vec<u8> = (0..hex.len())
+                .step_by(2)
+                .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).unwrap())
+                .collect();
+            let text = String::from_utf8(bytes).unwrap();
+            let expected = u64::from_str_radix(bits, 16).unwrap();
+            assert_eq!(
+                super::cxx_parse_float(&text).to_bits(),
+                expected,
+                "{text:?}"
+            );
+            checked += 1;
+        }
+        assert_eq!(checked, 185);
+    }
+
+    #[test]
+    fn cxx_parse_float_matches_reference_for_long_inputs() {
+        // Generated here rather than storing thousands of repeated bytes.
+        for (text, expected) in [
+            ("9".repeat(4096), f64::MAX),
+            (format!("-{}", "9".repeat(4096)), -f64::MAX),
+            (format!("0.{}1", "0".repeat(4096)), 0.0),
+            (format!("1e{}", "9".repeat(4096)), f64::MAX),
+            (format!("1e-{}", "9".repeat(4096)), 0.0),
+        ] {
+            assert_eq!(super::cxx_parse_float(&text).to_bits(), expected.to_bits());
+        }
+    }
+
+    #[test]
+    fn cxx_parse_float_empty_input_has_a_deterministic_safe_fallback() {
+        for text in ["", " ", "\t\r\u{b}\u{c}"] {
+            assert_eq!(super::cxx_parse_float(text).to_bits(), 0.0f64.to_bits());
+        }
+    }
 
     /// End-to-end string_to_float probes confirmed classic-locale whitespace.
     #[test]
