@@ -100,7 +100,7 @@ fn every_execute_fixture_writes_what_the_reference_writes() {
         checked += 1;
     }
 
-    assert_eq!(checked, 23, "every execute fixture is checked");
+    assert_eq!(checked, 28, "every execute fixture is checked");
 }
 
 /// Probed end-to-end against script_reference --execute with the same reads.mr
