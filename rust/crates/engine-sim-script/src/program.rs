@@ -46,6 +46,8 @@ pub struct Program {
     enabled: Vec<bool>,
     checked_port_enabled: Vec<bool>,
     port_enabled: Vec<bool>,
+    evaluated_ports: Vec<bool>,
+    evaluating_ports: Vec<bool>,
     console: String,
     runtime_error: Option<String>,
     /// The samples `add_sample` pushed onto each `function` node. The node holds
@@ -78,6 +80,8 @@ impl Program {
             enabled: vec![true; count],
             checked_port_enabled: vec![false; ports],
             port_enabled: vec![true; ports],
+            evaluated_ports: vec![false; ports],
+            evaluating_ports: vec![false; ports],
             console: String::new(),
             runtime_error: None,
             samples: BTreeMap::new(),
@@ -212,9 +216,7 @@ impl Program {
             }
 
             if let Some(port) = input.connection {
-                if let Some(owner) = self.graph.port(port).owner {
-                    self.evaluate(owner)?;
-                }
+                self.evaluate_port(port)?;
             }
         }
 
@@ -222,6 +224,9 @@ impl Program {
 
         // `m_outputReferences`' `nodeOutput`s.
         for reference in self.graph.node(node).output_references.clone() {
+            if let Some(port) = reference.port {
+                self.evaluate_port(port)?;
+            }
             if let Some(node_output) = reference.node_output {
                 self.evaluate(node_output)?;
             }
@@ -230,6 +235,34 @@ impl Program {
         self.evaluated[node] = true;
         self.evaluating[node] = false;
 
+        Ok(())
+    }
+
+    /// `NodeOutput::evaluate`: an output has its own recursion/memoization
+    /// state. Its modify connections run before its producer, including when
+    /// a container reaches the output through an output reference.
+    fn evaluate_port(&mut self, port: usize) -> Result<(), String> {
+        if self.evaluated_ports[port] || self.evaluating_ports[port] {
+            return Ok(());
+        }
+        self.evaluating_ports[port] = true;
+        // Builtin output inputs mirror the producer's registered inputs.
+        if let Some(owner) = self.graph.port(port).owner {
+            if self.graph.node(owner).class == NodeClass::Builtin {
+                for input in self.graph.node(owner).inputs.clone() {
+                    if let Some(connection) = input.connection {
+                        self.evaluate_port(connection)?;
+                    }
+                }
+            }
+        }
+        for modifier in self.graph.port(port).modify_connections.clone() {
+            self.evaluate(modifier)?;
+        }
+        if let Some(owner) = self.graph.port(port).owner {
+            self.evaluate(owner)?;
+        }
+        self.evaluated_ports[port] = true;
         Ok(())
     }
 
@@ -262,9 +295,7 @@ impl Program {
             let dependency_disabled = input.dependency.is_some_and(|d| !self.enabled[d]);
             if !dependency_disabled {
                 if let Some(port) = input.connection {
-                    if let Some(owner) = self.graph.port(port).owner {
-                        self.evaluate(owner)?;
-                    }
+                    self.evaluate_port(port)?;
                     if matches!(self.graph.value_of(port), Some(Value::Bool(false))) {
                         self.enabled[node] = false;
                     }

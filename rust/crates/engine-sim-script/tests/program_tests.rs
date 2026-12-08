@@ -100,7 +100,7 @@ fn every_execute_fixture_writes_what_the_reference_writes() {
         checked += 1;
     }
 
-    assert_eq!(checked, 28, "every execute fixture is checked");
+    assert_eq!(checked, 32, "every execute fixture is checked");
 }
 
 /// Probed end-to-end against script_reference --execute with the same reads.mr
@@ -267,4 +267,15 @@ Disabled skipped()
         assert_eq!(program.execute(), Ok(()));
         assert_eq!(program.runtime_error(), None);
     }
+}
+
+/// Reference normal execution and optional optimization disagree here: a
+/// disabled modifier leaves the consumer enabled normally, but optimization
+/// suppresses it. Pin normal application behavior without blessing either
+/// result as optimizer-invariant.
+#[test]
+fn disabled_modifier_matches_unoptimized_reference() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/modify_disabled.mr");
+    let expected = recording(&script.with_extension("execute"));
+    assert_eq!(run(&script), expected);
 }
