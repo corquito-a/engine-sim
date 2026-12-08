@@ -193,3 +193,58 @@ fn typed_object_accessors_reject_unrelated_nodes_without_polluting_state() {
     assert!(program.fuel(fuel).is_some());
     assert_eq!(program.runtime_error(), None);
 }
+
+#[test]
+fn missing_impulse_response_can_be_fixed_and_simulator_setup_retried() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let source = std::fs::read_to_string(root.join("assets/engines/kohler/kohler_ch750.mr"))
+        .unwrap()
+        .replace(
+            "ir_lib.default_0",
+            "impulse_response(filename: \"recover.wav\", volume: 0.001)",
+        )
+        + "\nset_engine(kohler_ch750())\n";
+    let dir = std::env::temp_dir().join(format!("simulator-retry-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("engine.mr");
+    std::fs::write(&script, source).unwrap();
+    let mut program = compile(&script);
+    program.execute().unwrap();
+    let header = engine_dump::dump(&mut program);
+    let error = build::simulator(&mut program).err().unwrap();
+    assert!(error.contains("recover.wav"), "{error}");
+    assert_eq!(program.runtime_error(), None);
+    assert_eq!(build::simulator(&mut program).err(), Some(error));
+    std::fs::write(dir.join("recover.wav"), b"not a RIFF file").unwrap();
+    let malformed = build::simulator(&mut program).err().unwrap();
+    assert!(malformed.contains("recover.wav"));
+    assert!(!malformed.contains("already been consumed"));
+    // One mono signed-16-bit frame in a valid WAV.
+    let mut wav = b"RIFF".to_vec();
+    wav.extend_from_slice(&38u32.to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&44100u32.to_le_bytes());
+    wav.extend_from_slice(&88200u32.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&2u32.to_le_bytes());
+    wav.extend_from_slice(&1000i16.to_le_bytes());
+    std::fs::write(dir.join("recover.wav"), wav).unwrap();
+    let result = build::simulator(&mut program);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(
+        result.is_ok(),
+        "setup after repairing the file failed: {:?}",
+        result.err()
+    );
+    assert_eq!(engine_dump::dump(&mut program), header);
+    assert!(build::simulator(&mut program)
+        .err()
+        .unwrap()
+        .contains("already been consumed"));
+}

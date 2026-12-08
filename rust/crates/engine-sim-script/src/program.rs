@@ -1137,21 +1137,31 @@ impl Program {
         }
     }
 
-    /// Transfer the already constructed engine to its consumer. Runtime engines
-    /// are mutable/non-cloneable; a publication has a single owner.
-    pub(crate) fn take_published_engine(
-        &mut self,
-    ) -> Result<Option<crate::build::BuiltEngine>, String> {
+    /// Borrow the publication for fallible setup preflight without transferring
+    /// ownership. Failed execution and already-consumed state are checked here
+    /// and by the transfer path consistently.
+    pub(crate) fn pending_published_engine(
+        &self,
+    ) -> Result<Option<&crate::build::BuiltEngine>, String> {
         if let Some(error) = &self.execution_error {
             return Err(error.clone());
         }
-        if let Some(engine) = self.published_engine.take() {
+        if let Some(engine) = self.published_engine.as_ref() {
             Ok(Some(engine))
         } else if self.published_header.is_some() {
             Err("the published engine has already been consumed".to_string())
         } else {
             Ok(None)
         }
+    }
+
+    /// Transfer the already constructed engine to its consumer. Runtime engines
+    /// are mutable/non-cloneable; a publication has a single owner.
+    pub(crate) fn take_published_engine(
+        &mut self,
+    ) -> Result<Option<crate::build::BuiltEngine>, String> {
+        self.pending_published_engine()?;
+        Ok(self.published_engine.take())
     }
 
     /// The node an object input references: `InputTarget::Type::Object` reads
