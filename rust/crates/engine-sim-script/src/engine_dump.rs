@@ -30,6 +30,22 @@ pub fn dump(program: &mut Program) -> Vec<String> {
 /// the one line that differs between the two dumps is this one: everything else
 /// is a parameter. `frames` in [`crate::trace`] is what runs behind it.
 pub fn dump_with_displacement(program: &mut Program, displacement: f64) -> Vec<String> {
+    if let Some(header) = &program.published_header {
+        return header
+            .iter()
+            .map(|line| {
+                if line.starts_with("E,displacement,") {
+                    bits("displacement", displacement)
+                } else {
+                    line.clone()
+                }
+            })
+            .collect();
+    }
+    dump_live(program, displacement)
+}
+
+pub(crate) fn dump_live(program: &mut Program, displacement: f64) -> Vec<String> {
     let mut lines = Vec::new();
 
     let engine = match program.context.published_engine() {

@@ -50,6 +50,8 @@ pub struct Program {
     evaluating_ports: Vec<bool>,
     console: String,
     runtime_error: Option<String>,
+    published_engine: Option<crate::build::BuiltEngine>,
+    pub(crate) published_header: Option<Vec<String>>,
     /// The samples `add_sample` pushed onto each `function` node. The node holds
     /// them, the generated `Function` reads them, and the order they arrive in is
     /// the order the actions run in.
@@ -84,6 +86,8 @@ impl Program {
             evaluating_ports: vec![false; ports],
             console: String::new(),
             runtime_error: None,
+            published_engine: None,
+            published_header: None,
             samples: BTreeMap::new(),
             filter_radius: BTreeMap::new(),
             context: EngineContext::new(),
@@ -1080,6 +1084,29 @@ impl Program {
                     engine.published = true;
 
                     *self.context.engine_mut(target) = engine;
+                    // C++ allocates a new engine and generation context here.
+                    // Keep live source-node inspection caches independent.
+                    let isolated = self.context.for_publication(target);
+                    let live = std::mem::replace(&mut self.context, isolated);
+                    let result = crate::build::construct(self);
+                    let header = if result.is_ok() {
+                        Some(crate::engine_dump::dump_live(self, 0.0))
+                    } else {
+                        None
+                    };
+                    self.context = live;
+                    match result {
+                        Ok(Some(built)) => {
+                            self.context.select_engine(target);
+                            self.published_engine = Some(built);
+                            self.published_header = header;
+                        }
+                        Ok(None) => return Err("set_engine constructed no engine".to_string()),
+                        Err(message) => {
+                            self.runtime_error = Some(message.clone());
+                            return Err(message);
+                        }
+                    }
                 }
 
                 Ok(())
@@ -1094,6 +1121,20 @@ impl Program {
             c if is_pure_or_on_demand_builtin(c) => Ok(()),
 
             _ => Ok(()),
+        }
+    }
+
+    /// Transfer the already constructed engine to its consumer. Runtime engines
+    /// are mutable/non-cloneable; a publication has a single owner.
+    pub(crate) fn take_published_engine(
+        &mut self,
+    ) -> Result<Option<crate::build::BuiltEngine>, String> {
+        if let Some(engine) = self.published_engine.take() {
+            Ok(Some(engine))
+        } else if self.published_header.is_some() {
+            Err("the published engine has already been consumed".to_string())
+        } else {
+            Ok(None)
         }
     }
 
