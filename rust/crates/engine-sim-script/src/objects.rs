@@ -145,7 +145,7 @@ impl Default for EngineData {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct EngineContext {
     functions: BTreeMap<usize, Function>,
     fuels: BTreeMap<usize, Fuel>,
@@ -160,6 +160,7 @@ pub struct EngineContext {
     head_banks: BTreeMap<usize, usize>,
     banks: BTreeMap<usize, BankData>,
     engines: BTreeMap<usize, EngineData>,
+    published_engine_node: Option<usize>,
     intakes: BTreeMap<usize, IntakeData>,
     exhausts: BTreeMap<usize, ExhaustData>,
     heads: BTreeMap<usize, HeadData>,
@@ -726,7 +727,24 @@ impl EngineContext {
 
     /// The cylinder banks and crankshafts of the published engine, if any.
     pub fn published_engine(&self) -> Option<&EngineData> {
-        self.engines.values().find(|engine| engine.published)
+        self.published_engine_node
+            .and_then(|node| self.engines.get(&node))
+    }
+
+    /// A new engine build shares source descriptions, never generated objects
+    /// or lookup indices from a previous engine/context.
+    pub(crate) fn for_publication(&self, node: usize) -> Self {
+        let mut context = self.clone();
+        context.functions.clear();
+        context.fuels.clear();
+        context.cylinder_indices.clear();
+        context.rod_journal_indices.clear();
+        context.published_engine_node = Some(node);
+        context
+    }
+
+    pub(crate) fn select_engine(&mut self, node: usize) {
+        self.published_engine_node = Some(node);
     }
 
     /// The nodes that generated an object, in order.

@@ -63,9 +63,16 @@ pub struct BuiltEngine {
     pub impulse_responses: Vec<Option<ImpulseResponseData>>,
 }
 
-/// `EngineNode::buildEngine`. `Ok(None)` when the script built no engine, which
-/// is a complete answer rather than an error.
+/// Transfer the engine constructed by the most recent successful `set_engine`.
+/// `Ok(None)` means no engine was published. A publication can be transferred
+/// once; a second call returns an error rather than rebuilding live node data.
+/// Construction errors are reported by `Program::execute` at the action.
 pub fn build(program: &mut Program) -> Result<Option<BuiltEngine>, String> {
+    program.take_published_engine()
+}
+
+/// Construction is performed synchronously by set_engine, not by build callers.
+pub(crate) fn construct(program: &mut Program) -> Result<Option<BuiltEngine>, String> {
     let engine = match program.context.published_engine() {
         Some(engine) => engine.clone(),
         None => return Ok(None),
@@ -788,7 +795,7 @@ mod tests {
     use crate::Rules;
     use std::path::{Path, PathBuf};
 
-    fn compile_script(path: &Path) -> Program {
+    fn compile_unexecuted(path: &Path) -> Program {
         let es = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../es");
         let es = es.to_string_lossy().to_string();
         let graph = load_graph(&path.to_string_lossy(), &[es.as_str()]).expect("script loads");
@@ -800,7 +807,11 @@ mod tests {
         arena.check_circular_definitions_all();
         arena.expand_all();
 
-        let mut program = Program::new(arena.build_graph());
+        Program::new(arena.build_graph())
+    }
+
+    fn compile_script(path: &Path) -> Program {
+        let mut program = compile_unexecuted(path);
         program.execute().expect("script executes");
         program
     }
@@ -855,12 +866,11 @@ private node orphan {
 orphan()
 "#,
         );
-        let mut program = compile_script(&script);
+        let mut program = compile_unexecuted(&script);
         let _ = std::fs::remove_dir_all(script.parent().unwrap());
-        let err = match build(&mut program) {
-            Ok(_) => panic!("expected build error for connecting rod with orphan rod_journal"),
-            Err(err) => err,
-        };
+        let err = program
+            .execute()
+            .expect_err("construction fails during set_engine");
         assert!(err.contains("no crankshaft"), "unexpected error: {err}");
     }
 

@@ -1,0 +1,13 @@
+// Publication lifecycle probe; paired engine header recorded from C++.
+import "engine_sim.mr"
+engine e(name: "first")
+crankshaft c()
+e.add_crankshaft(c)
+function timing(filter_radius: 1.0)
+e.add_ignition_module(ignition_module(timing_curve: timing))
+engine second(name: "second")
+second.add_crankshaft(crankshaft())
+second.add_ignition_module(ignition_module(timing_curve: timing))
+timing.add_sample(0.0, 0.25)
+set_engine(second)
+set_engine(e)
