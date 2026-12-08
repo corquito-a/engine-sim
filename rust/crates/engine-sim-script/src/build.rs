@@ -691,8 +691,26 @@ impl CrankParams {
 /// wave file its `impulse_response` named, scaled by that node's volume, read the
 /// way `ysWindowsAudioWaveFile` reads it. An exhaust with no response falls back
 /// to the deterministic table `fn impulse_response` generates, which is what the
-/// core harness uses for the hand-built engine.
+/// core harness uses for the hand-built engine. Response-file errors are
+/// checked before engine transfer, so the caller can repair files and retry.
 pub fn simulator(program: &mut Program) -> Result<Simulator, String> {
+    // File failures must not consume the one-shot publication. Read each WAV
+    // exactly once before transfer, then use these buffers during setup.
+    let waves = {
+        let pending = program
+            .pending_published_engine()?
+            .ok_or_else(|| "the script builds no engine".to_string())?;
+        (0..pending.engine.get_exhaust_system_count())
+            .map(|index| {
+                pending
+                    .impulse_responses
+                    .get(index)
+                    .and_then(|response| response.as_ref())
+                    .map(|response| crate::wav::read(&response.filename))
+                    .transpose()
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    };
     let built = build(program)?.ok_or_else(|| "the script builds no engine".to_string())?;
     let impulse_responses = built.impulse_responses;
     let engine = built.engine;
@@ -753,7 +771,7 @@ pub fn simulator(program: &mut Program) -> Result<Simulator, String> {
                 .and_then(|response| response.as_ref())
             {
                 Some(response) => {
-                    let wave = crate::wav::read(&response.filename)?;
+                    let wave = waves[i].as_ref().expect("preflight loaded this response");
                     simulator.synthesizer.initialize_impulse_response(
                         &wave.samples,
                         response.volume as f32,
