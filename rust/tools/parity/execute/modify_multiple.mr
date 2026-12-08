@@ -1,0 +1,35 @@
+// Modifier evaluation regression, probed against the original runtime.
+// `throw_runtime_error` is the other side of `execute`: a node that fails the
+// run. Its `throw` input is read at evaluate time, so the nodes *before* it have
+// already written by the time `NodeProgram::execute` returns false, and the ones
+// after it never run.
+node string_channel => __piranha__string {}
+node bool_channel => __piranha__bool {}
+node string_literal => __piranha__literal_string {
+    alias output __out [string_channel];
+}
+node bool_literal => __piranha__literal_bool {
+    alias output __out [bool_channel];
+}
+node console_out => __piranha__console_out {
+    input data [string_channel];
+}
+node throw_runtime_error => __piranha__throw_runtime_error {
+    input throw [bool_channel];
+}
+
+private node Source { output text: "payload"; }
+private node Modifier {
+    modify data [string_channel];
+    toggle enable: true;
+    input fail: false;
+    console_out entered(data: "modifier|")
+    throw_runtime_error bomb(throw: fail)
+    console_out after(data: "modifier-after|")
+}
+console_out before(data: "before|")
+console_out consumer(data: s.text)
+Modifier first(data: s.text)
+Modifier second(data: s.text)
+Source s()
+console_out after(data: "after|")
