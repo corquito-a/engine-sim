@@ -45,8 +45,8 @@ fn parse(data: &[u8]) -> Result<Wave, String> {
     let mut format: Option<(u16, u32, u16, u16)> = None;
     let mut segment: Option<&[u8]> = None;
 
-    let mut offset = 12;
-    while offset + 8 <= data.len() {
+    let mut offset: usize = 12;
+    while offset.checked_add(8).is_some_and(|end| end <= data.len()) {
         let id = &data[offset..offset + 4];
         let size = u32::from_le_bytes([
             data[offset + 4],
@@ -58,7 +58,7 @@ fn parse(data: &[u8]) -> Result<Wave, String> {
         let end = body.saturating_add(size).min(data.len());
 
         if id == b"fmt " {
-            if size < 16 || end < body + 16 {
+            if size < 16 || end - body < 16 {
                 return Err("the format chunk is too short".to_string());
             }
 
@@ -77,7 +77,10 @@ fn parse(data: &[u8]) -> Result<Wave, String> {
         }
 
         // A chunk's size is padded to an even boundary.
-        offset = body + size + (size & 1);
+        offset = body
+            .checked_add(size)
+            .and_then(|end| end.checked_add(size & 1))
+            .ok_or("the chunk offset overflows the address space")?;
     }
 
     let (channels, sample_rate, block_align, _) = format.ok_or("no format chunk")?;
@@ -94,7 +97,9 @@ fn parse(data: &[u8]) -> Result<Wave, String> {
     let bits_per_sample = if channels == 0 {
         0
     } else {
-        (block_align / channels) * 8
+        (block_align / channels)
+            .checked_mul(8)
+            .ok_or("the sample width exceeds the supported range")?
     };
     let frames = segment.len() / block_align as usize;
 
@@ -233,6 +238,50 @@ mod tests {
         file[at..at + 4].copy_from_slice(b"junk");
 
         assert!(parse(&file).unwrap_err().contains("data"));
+    }
+
+    #[test]
+    fn extreme_block_alignment_reports_an_error_instead_of_overflowing() {
+        let mut file = wave(&[1, 2]);
+        file[32..34].copy_from_slice(&u16::MAX.to_le_bytes());
+        assert!(parse(&file).unwrap_err().contains("sample width"));
+    }
+
+    #[test]
+    fn sample_width_boundaries_are_checked_after_channel_division() {
+        for (alignment, channels, expected) in [
+            (8191u16, 1u16, Some(65528)),
+            (8192, 1, None),
+            (u16::MAX, 1, None),
+            (u16::MAX, 8, Some(65528)),
+        ] {
+            let mut file = wave(&[1, 2]);
+            file[22..24].copy_from_slice(&channels.to_le_bytes());
+            file[32..34].copy_from_slice(&alignment.to_le_bytes());
+            match expected {
+                Some(bits) => assert_eq!(parse(&file).unwrap().bits_per_sample, bits),
+                None => assert!(parse(&file).unwrap_err().contains("sample width")),
+            }
+        }
+    }
+
+    #[test]
+    fn bounded_header_mutations_never_panic() {
+        let original = wave(&[1, 2, 3, 4]);
+        for position in 0..original.len() {
+            for byte in [0, 1, 127, 128, 254, 255] {
+                let mut file = original.clone();
+                file[position] = byte;
+                let _ = parse(&file);
+            }
+        }
+        // Adversarial format/data chunk lengths, without allocating by the
+        // declared length. Arithmetic must be safe on 32-bit hosts too.
+        for offset in [16, 40] {
+            let mut file = original.clone();
+            file[offset..offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+            let _ = parse(&file);
+        }
     }
 
     #[test]

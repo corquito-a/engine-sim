@@ -22,6 +22,14 @@ Regression coverage includes planned errors, division errors, construction failu
 
 Fix: validate node existence and the actual builtin class before reading parameters or touching caches. Invalid requests return `None` without changing runtime error state. Valid function/fuel requests remain supported. Regression tests cover unrelated nodes, invalid IDs, cache cleanliness and valid controls.
 
+### 3. Malformed WAV arithmetic could panic or wrap — external-input robustness
+
+A regression using a mono WAV with `block_align = u16::MAX` reproduced a debug-build multiplication overflow while deriving bits per sample. Optimized builds could wrap that `u16` calculation instead. The parser now rejects an unrepresentable sample width with a returned error. This deliberately hardens malformed input; it is not a claim of C++ malformed-file parity.
+
+Chunk traversal also uses checked offset/padding arithmetic, including the loop-header check, to avoid `usize` overflow on 32-bit hosts; the format-size check no longer adds to a potentially large offset. Existing truncated-chunk and zero-channel semantics are unchanged. Tests cover sample-width boundaries, division before multiplication, bounded single-byte mutations and maximal declared chunk lengths. The 32-bit arithmetic paths are source-reviewed, not executed on a 32-bit host in this pass.
+
+Validation: the regression failed with a multiplication-overflow panic before the fix; all nine WAV tests, workspace all-target tests, release example build and full script-parity suite pass after it. Changed-file formatting, diff and plan checks also pass before commit. CI must be green before merge.
+
 ## Publication review checks
 
 - Construction happens synchronously during `set_engine`.
