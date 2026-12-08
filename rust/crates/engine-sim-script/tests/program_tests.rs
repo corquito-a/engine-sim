@@ -279,3 +279,72 @@ fn disabled_modifier_matches_unoptimized_reference() {
     let expected = recording(&script.with_extension("execute"));
     assert_eq!(run(&script), expected);
 }
+
+/// Generated object dumps matched the original in bounded end-to-end probes.
+/// Compare the final curve bit-for-bit and count writes independently, so
+/// duplicate mutations cannot hide behind interpolation of identical points.
+#[test]
+fn modifiers_mutate_function_samples_once_and_match_reference_curves() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/modifier_samples");
+    let es = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../es");
+    for (name, count) in [
+        ("shared", 3),
+        ("multiple", 4),
+        ("disabled", 0),
+        ("nested", 3),
+    ] {
+        let script = dir.join(format!("{name}.mr"));
+        let graph = load_graph(&script.to_string_lossy(), &[&es.to_string_lossy()]).unwrap();
+        let mut arena = Arena::lower(&graph.units);
+        arena.set_rules(Rules::EngineSim);
+        arena.link_imports(&graph.imports);
+        arena.resolve_all_definitions();
+        arena.check_circular_definitions_all();
+        arena.expand_all();
+        let built = arena.build_graph();
+        assert!(built.missing_builtins.is_empty());
+        let mut program = Program::new(built);
+        assert_eq!(program.execute(), Ok(()), "{name}");
+        let functions = program.function_nodes();
+        assert_eq!(functions.len(), 1);
+        assert_eq!(program.sample_count(functions[0]), count, "{name}");
+        let curve = program.function(functions[0]).expect("generated curve");
+        let recording = std::fs::read_to_string(script.with_extension("objects")).unwrap();
+        let bits = |text: &str| u64::from_str_radix(text, 16).unwrap();
+        let mut samples = 0;
+        for line in recording.lines() {
+            let fields: Vec<_> = line.split(',').collect();
+            match fields[2] {
+                "domain" => {
+                    let (a, b) = curve.domain();
+                    assert_eq!(
+                        (a.to_bits(), b.to_bits()),
+                        (bits(fields[3]), bits(fields[4])),
+                        "{name}"
+                    );
+                }
+                "range" => {
+                    let (a, b) = curve.range();
+                    assert_eq!(
+                        (a.to_bits(), b.to_bits()),
+                        (bits(fields[3]), bits(fields[4])),
+                        "{name}"
+                    );
+                }
+                "ordered" => assert_eq!(curve.is_ordered(), fields[3] == "1", "{name}"),
+                "sample" => {
+                    let x = f64::from_bits(bits(fields[4]));
+                    assert_eq!(
+                        curve.sample_triangle(x).to_bits(),
+                        bits(fields[5]),
+                        "{name}, x={x}"
+                    );
+                    samples += 1;
+                }
+                "selected_vehicle" | "selected_transmission" => {}
+                other => panic!("unexpected reference record {other}"),
+            }
+        }
+        assert_eq!(samples, 17);
+    }
+}

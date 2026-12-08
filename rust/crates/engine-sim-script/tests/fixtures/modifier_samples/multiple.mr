@@ -1,0 +1,20 @@
+// Stateful modifier probe: multiple; paired .objects recorded from C++.
+import "engine_sim.mr"
+private node Writer {
+    modify target [function_channel];
+    toggle enable: true;
+    input x: 2.0;
+    input y: 30.0;
+    add_sample(x: x, y: y, this: target)
+}
+private node Consumer {
+    input target [function_channel];
+    output curve: target;
+}
+function curve(filter_radius: 1.0)
+add_sample(x: 0.0, y: 10.0, this: curve)
+add_sample(x: 1.0, y: 20.0, this: curve)
+Consumer one(target: curve)
+Consumer two(target: curve)
+Writer first(target: curve)
+Writer second(target: curve, x: 3.0, y: 40.0)
