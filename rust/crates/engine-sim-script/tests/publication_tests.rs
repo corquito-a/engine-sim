@@ -165,3 +165,31 @@ set_engine(invalid)
     assert_eq!(build::simulator(&mut program).err(), Some(error.clone()));
     assert_eq!(program.execute(), Err(error));
 }
+
+#[test]
+fn typed_object_accessors_reject_unrelated_nodes_without_polluting_state() {
+    let mut program = compile(&fixtures().join("before.mr"));
+    program.execute().unwrap();
+    let engine = program.nodes_of_class("engine")[0];
+    assert!(
+        program.function(engine).is_none(),
+        "an engine is not a function"
+    );
+    assert!(
+        program.context.function_nodes().is_empty(),
+        "invalid requests must not populate caches"
+    );
+    assert!(program.fuel(engine).is_none(), "an engine is not fuel");
+    assert_eq!(
+        program.runtime_error(),
+        None,
+        "invalid inspection must not set a runtime error"
+    );
+    assert!(program.function(usize::MAX).is_none());
+    assert!(program.fuel(usize::MAX).is_none());
+    let function = program.function_nodes()[0];
+    assert!(program.function(function).is_some());
+    let fuel = program.nodes_of_class("fuel")[0];
+    assert!(program.fuel(fuel).is_some());
+    assert_eq!(program.runtime_error(), None);
+}
