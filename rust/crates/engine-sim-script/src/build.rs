@@ -67,6 +67,7 @@ pub struct BuiltEngine {
 /// `Ok(None)` means no engine was published. A publication can be transferred
 /// once; a second call returns an error rather than rebuilding live node data.
 /// Construction errors are reported by `Program::execute` at the action.
+/// A failed execution cannot transfer an earlier, otherwise valid publication.
 pub fn build(program: &mut Program) -> Result<Option<BuiltEngine>, String> {
     program.take_published_engine()
 }

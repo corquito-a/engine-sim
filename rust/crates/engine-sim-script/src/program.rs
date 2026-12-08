@@ -50,6 +50,9 @@ pub struct Program {
     evaluating_ports: Vec<bool>,
     console: String,
     runtime_error: Option<String>,
+    /// An execution attempt that failed cannot safely be resumed: node/port
+    /// recursion guards and partially applied actions are not rolled back.
+    execution_error: Option<String>,
     published_engine: Option<crate::build::BuiltEngine>,
     pub(crate) published_header: Option<Vec<String>>,
     /// The samples `add_sample` pushed onto each `function` node. The node holds
@@ -86,6 +89,7 @@ impl Program {
             evaluating_ports: vec![false; ports],
             console: String::new(),
             runtime_error: None,
+            execution_error: None,
             published_engine: None,
             published_header: None,
             samples: BTreeMap::new(),
@@ -177,7 +181,12 @@ impl Program {
 
     /// `NodeProgram::execute`: one pass over the top level, in order. `Err` is
     /// the original's `false`, with the message `throwError` recorded.
+    /// Failure is terminal for this Program: retry returns the same error
+    /// without resuming partially evaluated nodes or applying later actions.
     pub fn execute(&mut self) -> Result<(), String> {
+        if let Some(error) = &self.execution_error {
+            return Err(error.clone());
+        }
         self.initialize();
 
         let Some(root) = self.graph.root else {
@@ -189,7 +198,11 @@ impl Program {
         // reached through the *dependency* of an input, so this is the whole
         // walk -- there is no second pass over containers that "nothing ran".
         for node in self.graph.node(root).nodes.clone() {
-            self.evaluate(node)?;
+            if let Err(error) = self.evaluate(node) {
+                self.runtime_error = Some(error.clone());
+                self.execution_error = Some(error.clone());
+                return Err(error);
+            }
         }
 
         Ok(())
@@ -1129,6 +1142,9 @@ impl Program {
     pub(crate) fn take_published_engine(
         &mut self,
     ) -> Result<Option<crate::build::BuiltEngine>, String> {
+        if let Some(error) = &self.execution_error {
+            return Err(error.clone());
+        }
         if let Some(engine) = self.published_engine.take() {
             Ok(Some(engine))
         } else if self.published_header.is_some() {

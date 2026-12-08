@@ -129,5 +129,39 @@ witness.add_sample(1.0, 2.0)
         .collect();
     assert_eq!(counts.iter().filter(|&&n| n == 1).count(), 1);
     assert!(!counts.contains(&2));
-    assert!(build::build(&mut program).unwrap().is_none());
+    assert_eq!(build::build(&mut program).err(), Some(error.clone()));
+    assert_eq!(program.execute(), Err(error));
+    let retry_counts: Vec<_> = program
+        .function_nodes()
+        .into_iter()
+        .map(|n| program.sample_count(n))
+        .collect();
+    assert_eq!(retry_counts, counts);
+}
+
+#[test]
+fn later_execution_error_blocks_transfer_of_an_earlier_publication() {
+    let mut source = std::fs::read_to_string(fixtures().join("before.mr")).unwrap();
+    source.push_str(
+        r#"
+engine invalid(name: "invalid")
+cylinder_bank b(bore: 0.08, deck_height: 0.2)
+b.add_cylinder(piston: piston(), connecting_rod: connecting_rod(),
+    rod_journal: rod_journal(), intake: intake(), exhaust_system: exhaust_system(),
+    ignition_wire: ignition_wire())
+invalid.add_cylinder_bank(b)
+set_engine(invalid)
+"#,
+    );
+    let dir = std::env::temp_dir().join(format!("publication-later-error-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("error.mr");
+    std::fs::write(&script, source).unwrap();
+    let mut program = compile(&script);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let error = program.execute().unwrap_err();
+    assert!(error.contains("no crankshaft"));
+    assert_eq!(build::build(&mut program).err(), Some(error.clone()));
+    assert_eq!(build::simulator(&mut program).err(), Some(error.clone()));
+    assert_eq!(program.execute(), Err(error));
 }
