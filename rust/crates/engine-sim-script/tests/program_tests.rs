@@ -100,7 +100,7 @@ fn every_execute_fixture_writes_what_the_reference_writes() {
         checked += 1;
     }
 
-    assert_eq!(checked, 21, "every execute fixture is checked");
+    assert_eq!(checked, 23, "every execute fixture is checked");
 }
 
 /// Probed end-to-end against script_reference --execute with the same reads.mr
@@ -215,5 +215,56 @@ fn console_input_uses_classic_locale_word_boundaries() {
             ("status: ok".to_string(), expected.to_string()),
             "stdin {input:?}"
         );
+    }
+}
+
+#[test]
+fn disabled_group_does_not_mutate_function_samples() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/toggle_samples.mr");
+    let es = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../es");
+    let graph = load_graph(&script.to_string_lossy(), &[&es.to_string_lossy()]).unwrap();
+    let mut arena = Arena::lower(&graph.units);
+    arena.set_rules(Rules::EngineSim);
+    arena.link_imports(&graph.imports);
+    arena.resolve_all_definitions();
+    arena.check_circular_definitions_all();
+    arena.expand_all();
+    let mut program = Program::new(arena.build_graph());
+    assert_eq!(program.execute(), Ok(()));
+    let functions = program.function_nodes();
+    assert_eq!(functions.len(), 1);
+    assert_eq!(program.sample_count(functions[0]), 2);
+}
+
+#[test]
+fn disabled_group_suppresses_integer_division_errors() {
+    // Reference division for these operands is undefined. Test the deliberate
+    // port safety policy, not a reference recording of undefined behavior.
+    for (left, right) in [("7", "0"), ("0x80000000", "-1")] {
+        // Exercise parent-state propagation for an invalid division.
+        let unit = engine_sim_script::parser::parse_unit(
+            "disabled_division.mr",
+            &format!(r#"
+node bool_channel => __piranha__bool {{}}
+node int_channel => __piranha__int {{}}
+node bool_literal => __piranha__literal_bool {{ alias output __out [bool_channel]; }}
+node int_literal => __piranha__literal_int {{ alias output __out [int_channel]; }}
+node int_negate => __piranha__int_negate {{ input __in [int_channel]; alias output __out [int_channel]; }}
+node int_divide => __piranha__int_divide {{ input __in0 [int_channel]; input __in1 [int_channel]; alias output __out [int_channel]; }}
+private node Disabled {{
+    toggle enable: false;
+    int_divide bad({left}, {right})
+}}
+Disabled skipped()
+"#),
+        ).unwrap();
+        let mut arena = Arena::lower(&[unit]);
+        arena.set_rules(Rules::Piranha);
+        arena.resolve_all_definitions();
+        arena.check_circular_definitions_all();
+        arena.expand_all();
+        let mut program = Program::new(arena.build_graph());
+        assert_eq!(program.execute(), Ok(()));
+        assert_eq!(program.runtime_error(), None);
     }
 }

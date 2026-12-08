@@ -1,0 +1,11 @@
+// Disabled writer must not change the generated function domain or samples.
+import "engine_sim.mr"
+function curve(filter_radius: 1.0)
+add_sample(x: 0.0, y: 10.0, this: curve)
+private node Writer {
+    toggle enable: true;
+    input target [function_channel];
+    add_sample(x: 100.0, y: 999.0, this: target)
+}
+Writer skipped(enable: false, target: curve)
+add_sample(x: 1.0, y: 20.0, this: curve)
