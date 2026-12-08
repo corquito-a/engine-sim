@@ -1207,7 +1207,8 @@ impl Program {
     /// `FunctionNode::generate`: the curve this node's samples describe, built
     /// once. `None` for a node that is not a function.
     pub fn function(&mut self, node: usize) -> Option<&Function> {
-        if self.graph.node(node).builtin_name.is_empty() {
+        let data = self.graph.nodes.get(node)?;
+        if class_name(&data.builtin_name) != Some("function") {
             return None;
         }
 
@@ -1237,6 +1238,10 @@ impl Program {
     /// turbulence curve is another data node's object, so generating a fuel can
     /// generate a function.
     pub fn fuel(&mut self, node: usize) -> Option<&Fuel> {
+        let data = self.graph.nodes.get(node)?;
+        if class_name(&data.builtin_name) != Some("fuel") {
+            return None;
+        }
         if self.context.fuel(node).is_some() {
             return self.context.fuel(node);
         }

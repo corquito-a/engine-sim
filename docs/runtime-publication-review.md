@@ -1,0 +1,46 @@
+# Runtime/publication targeted code review
+
+## Scope
+
+Reviewed the recent execution, toggle/modifier, immediate engine publication, generation-context, diagnostic and ownership-transfer code. This is not an exhaustive repository or security audit.
+
+## Confirmed issues and fixes
+
+### 1. Failed execution could resume past the failure — high impact for library callers
+
+A bounded Rust probe of `throws.mr` returned `Err("Planned error")` on the first `execute`, then `Ok(())` on the second call while appending the supposedly unreachable `never written` output. `runtime_error()` still reported failure.
+
+Cause: error propagation leaves node/port recursion guards set. Re-entry interpreted those guards as successful in-progress evaluation, skipped the failed node, and continued with later actions.
+
+Fixed in PR #139: separately latch execution failure, return the original error on retries without further actions, and consistently record propagated errors. Also prevent `build`/`simulator` from transferring an earlier valid publication after a later execution failure. This is an explicit safe Rust API policy; no C++ retry-parity claim is made.
+
+Regression coverage includes planned errors, division errors, construction failures, repeated calls with unchanged output/sample counts, and a valid publication followed by a failing publication.
+
+### 2. Typed inspection accessors accepted unrelated nodes — medium impact for library callers
+
+`Program::function(engine_node)` returned a fabricated empty function and populated the generated-function cache, contradicting its documented `None` behavior for non-functions. `Program::fuel(engine_node)` returned `None` but set the misleading runtime error `fuel has no turbulence curve`. Out-of-range function node IDs could panic through indexed graph access.
+
+Fix: validate node existence and the actual builtin class before reading parameters or touching caches. Invalid requests return `None` without changing runtime error state. Valid function/fuel requests remain supported. Regression tests cover unrelated nodes, invalid IDs, cache cleanliness and valid controls.
+
+## Publication review checks
+
+- Construction happens synchronously during `set_engine`.
+- Per-publication generation discards live function/fuel caches and generation indices.
+- The live source context is restored on ordinary construction success/error paths.
+- Last-successful publication selection is explicit.
+- Constructed engine ownership and diagnostic headers are separate, so diagnostics survive transfer and later source writes.
+- Existing ten reference-recorded publication scenarios still pass, with real engine assertions rather than only header comparisons.
+
+These checks do not prove all possible object graphs or panic paths correct.
+
+## Remaining risks / follow-ups (not claimed fixed)
+
+1. **Publication copy cost:** `EngineContext::for_publication` clones the context, then clears generated function/fuel caches. Large live inspection caches may be copied only to be discarded. This is a concrete allocation pattern, but its practical cost has not been benchmarked. A source-description-only copy can avoid it; measure before prioritizing.
+2. **One-shot transfer remains intentional:** `build`/`simulator` consume the published engine. If simulator setup then fails while reading an impulse-response WAV, the engine has already been transferred and the same Program cannot retry. This follows the current ownership contract, but resource-loading preflight or a recoverable error API would improve embedding/reload ergonomics. It is not repaired by these PRs.
+3. **Panics are not transactional rollback:** publication restores live context for returned errors, not arbitrary unwinding panics. No panic-safety guarantee is established. Avoid adding unchecked generation assumptions; a future guard-based restoration would be useful if panic recovery is supported by embedders.
+4. **Separate C++ optimizer defects remain:** earlier probes found an unused nested-output crash and differing disabled-modifier behavior under optional optimization. Normal execution fixtures document the relevant behavior; these reference defects are not fixed here.
+5. **Broader validation still useful:** full script parity covers current fixtures/assets, not every script, platform, invalid graph or input size. No new performance benchmark, fuzzing campaign, sanitizer run or exhaustive concurrency review was performed in this pass.
+
+## Validation
+
+For both fix sets: workspace tests, release example build, full script-parity suite, formatting, diff checks and plan checks. PR #139 passed all four CI checks before merge. The accessor fix has also passed local validation; CI results for it are recorded on the associated PR. Both fixes require green CI before merge.
