@@ -348,3 +348,31 @@ fn modifiers_mutate_function_samples_once_and_match_reference_curves() {
         assert_eq!(samples, 17);
     }
 }
+
+/// Deliberate safe API policy: failure is terminal for a Program. Re-entering
+/// after an error must not mistake the failing node's recursion guard for
+/// successful completion and execute actions beyond the failure.
+#[test]
+fn execute_cannot_resume_past_a_runtime_error() {
+    let graph = load_graph(&execute_dir().join("throws.mr").to_string_lossy(), &[]).unwrap();
+    let mut arena = Arena::lower(&graph.units);
+    arena.set_rules(Rules::Piranha);
+    arena.link_imports(&graph.imports);
+    arena.resolve_all_definitions();
+    arena.check_circular_definitions_all();
+    arena.expand_all();
+    let mut program = Program::new(arena.build_graph());
+    for _ in 0..3 {
+        assert_eq!(program.execute(), Err("Planned error".to_string()));
+        assert_eq!(program.runtime_error(), Some("Planned error"));
+        assert_eq!(program.console(), "written before the failure");
+    }
+    let mut division = integer_division_program("7", "0");
+    for _ in 0..3 {
+        assert_eq!(
+            division.execute(),
+            Err("integer division by zero".to_string())
+        );
+        assert_eq!(division.console(), "before|");
+    }
+}
