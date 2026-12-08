@@ -734,13 +734,37 @@ impl EngineContext {
     /// A new engine build shares source descriptions, never generated objects
     /// or lookup indices from a previous engine/context.
     pub(crate) fn for_publication(&self, node: usize) -> Self {
-        let mut context = self.clone();
-        context.functions.clear();
-        context.fuels.clear();
-        context.cylinder_indices.clear();
-        context.rod_journal_indices.clear();
-        context.published_engine_node = Some(node);
-        context
+        // List every field explicitly: new fields must choose source-state
+        // copying or fresh generation state, rather than inheriting Clone.
+        Self {
+            functions: BTreeMap::new(),
+            fuels: BTreeMap::new(),
+            cylinder_indices: BTreeMap::new(),
+            rod_journal_indices: BTreeMap::new(),
+            published_engine_node: Some(node),
+            pistons: self.pistons.clone(),
+            rods: self.rods.clone(),
+            crankshafts: self.crankshafts.clone(),
+            vehicles: self.vehicles.clone(),
+            transmissions: self.transmissions.clone(),
+            rod_journals: self.rod_journals.clone(),
+            crankshaft_journals: self.crankshaft_journals.clone(),
+            head_banks: self.head_banks.clone(),
+            banks: self.banks.clone(),
+            engines: self.engines.clone(),
+            intakes: self.intakes.clone(),
+            exhausts: self.exhausts.clone(),
+            heads: self.heads.clone(),
+            ignition_modules: self.ignition_modules.clone(),
+            camshafts: self.camshafts.clone(),
+            valvetrains: self.valvetrains.clone(),
+            throttles: self.throttles.clone(),
+            impulse_responses: self.impulse_responses.clone(),
+            ignition_wires: self.ignition_wires.clone(),
+            rod_slave_journals: self.rod_slave_journals.clone(),
+            selected_vehicle: self.selected_vehicle,
+            selected_transmission: self.selected_transmission,
+        }
     }
 
     pub(crate) fn select_engine(&mut self, node: usize) {
@@ -750,5 +774,68 @@ impl EngineContext {
     /// The nodes that generated an object, in order.
     pub fn function_nodes(&self) -> Vec<usize> {
         self.functions.keys().copied().collect()
+    }
+}
+
+#[cfg(test)]
+mod publication_context_tests {
+    use super::*;
+
+    #[test]
+    fn publication_copies_source_state_but_not_generated_caches_or_indices() {
+        let mut source = EngineContext::new();
+        source.engine_mut(1).name = "first".to_string();
+        source.engine_mut(2).name = "second".to_string();
+        source.select_engine(1);
+        source.crankshaft_journals.insert(3, vec![4, 5]);
+        source.rod_slave_journals.insert(6, vec![7]);
+        source.ignition_wires.insert(8, vec![(9, 0)]);
+        source.head_banks.insert(10, 9);
+        source.selected_vehicle = Some(11);
+        source.selected_transmission = Some(12);
+        source.generate_function(13, &[(0.0, 1.0), (1.0, 2.0)], 1.0);
+        source.fuels.insert(
+            14,
+            Fuel::new(FuelParameters {
+                molecular_mass: 1.0,
+                energy_density: 1.0,
+                density: 1.0,
+                turbulence_to_flame_speed_ratio: std::sync::Arc::new(Function::new(0, 1.0)),
+                molecular_afr: 1.0,
+                burning_efficiency_randomness: 0.0,
+                max_burning_efficiency: 1.0,
+                max_dilution_effect: 1.0,
+                max_turbulence_effect: 1.0,
+                low_efficiency_attenuation: 1.0,
+            }),
+        );
+        source.cylinder_indices.insert((9, 0), 15);
+        source.rod_journal_indices.insert(4, 16);
+
+        let mut publication = source.for_publication(2);
+        assert_eq!(publication.published_engine().unwrap().name, "second");
+        assert!(publication.functions.is_empty());
+        assert!(publication.fuels.is_empty());
+        assert!(publication.cylinder_indices.is_empty());
+        assert!(publication.rod_journal_indices.is_empty());
+        assert_eq!(publication.crankshaft_journals, source.crankshaft_journals);
+        assert_eq!(publication.rod_slave_journals, source.rod_slave_journals);
+        assert_eq!(publication.ignition_wires, source.ignition_wires);
+        assert_eq!(publication.head_banks, source.head_banks);
+        assert_eq!(publication.selected_vehicle, Some(11));
+        assert_eq!(publication.selected_transmission, Some(12));
+        publication.engine_mut(2).name = "changed".to_string();
+        publication
+            .crankshaft_journals
+            .get_mut(&3)
+            .unwrap()
+            .push(99);
+        assert_eq!(source.engine(2).unwrap().name, "second");
+        assert_eq!(source.crankshaft_journals[&3], vec![4, 5]);
+        assert_eq!(source.published_engine().unwrap().name, "first");
+        assert_eq!(source.functions.len(), 1);
+        assert_eq!(source.fuels.len(), 1);
+        assert_eq!(source.cylinder_indices[&(9, 0)], 15);
+        assert_eq!(source.rod_journal_indices[&4], 16);
     }
 }
