@@ -1099,15 +1099,15 @@ impl Program {
                     *self.context.engine_mut(target) = engine;
                     // C++ allocates a new engine and generation context here.
                     // Keep live source-node inspection caches independent.
-                    let isolated = self.context.for_publication(target);
-                    let live = std::mem::replace(&mut self.context, isolated);
-                    let result = crate::build::construct(self);
-                    let header = if result.is_ok() {
-                        Some(crate::engine_dump::dump_live(self, 0.0))
-                    } else {
-                        None
-                    };
-                    self.context = live;
+                    let (result, header) = self.with_publication_context(target, |program| {
+                        let result = crate::build::construct(program);
+                        let header = if result.is_ok() {
+                            Some(crate::engine_dump::dump_live(program, 0.0))
+                        } else {
+                            None
+                        };
+                        (result, header)
+                    });
                     match result {
                         Ok(Some(built)) => {
                             self.context.select_engine(target);
@@ -1134,6 +1134,31 @@ impl Program {
             c if is_pure_or_on_demand_builtin(c) => Ok(()),
 
             _ => Ok(()),
+        }
+    }
+
+    /// Temporarily generate against isolated state, retaining live inspection
+    /// caches. This is not a transaction over the rest of Program.
+    fn with_publication_context<T>(
+        &mut self,
+        target: usize,
+        generate: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let isolated = self.context.for_publication(target);
+        let live = std::mem::replace(&mut self.context, isolated);
+        // The closure needs all of &mut Program, so a guard borrowing only
+        // context cannot span it. Catch solely to restore and poison; never
+        // suppress the panic or pretend the rest of Program was rolled back.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| generate(self)));
+        self.context = live;
+        match result {
+            Ok(value) => value,
+            Err(payload) => {
+                let message = "program panicked during engine publication".to_string();
+                self.runtime_error = Some(message.clone());
+                self.execution_error = Some(message);
+                std::panic::resume_unwind(payload)
+            }
         }
     }
 
@@ -1397,6 +1422,78 @@ mod tests {
     use super::*;
     use crate::builtin_types::{BUILTIN_NODE_TYPES, PIRANHA_BUILTIN_NODE_TYPES};
     use crate::graph::class_name;
+
+    fn publication_probe() -> Program {
+        let mut program = Program::new(Graph::default());
+        program.context.engine_mut(1).name = "live".into();
+        program.context.engine_mut(2).name = "target".into();
+        program.context.select_engine(1);
+        program.context.add_function(3, Function::new(1, 1.0));
+        program
+    }
+
+    fn assert_live_context(program: &Program) {
+        assert_eq!(program.context.published_engine().unwrap().name, "live");
+        assert_eq!(program.context.engine(2).unwrap().name, "target");
+        assert_eq!(program.context.function_nodes(), vec![3]);
+    }
+
+    #[test]
+    fn publication_context_restored_after_returned_results() {
+        let mut program = publication_probe();
+        for fail in [false, true] {
+            let result = program.with_publication_context(2, |program| {
+                assert!(program.context.function_nodes().is_empty());
+                assert_eq!(program.context.published_engine().unwrap().name, "target");
+                program.context.engine_mut(2).name = "isolated mutation".into();
+                if fail {
+                    Err("construction failed")
+                } else {
+                    Ok(42)
+                }
+            });
+            assert_eq!(
+                result,
+                if fail {
+                    Err("construction failed")
+                } else {
+                    Ok(42)
+                }
+            );
+            assert_live_context(&program);
+            assert!(program.execution_error.is_none());
+        }
+    }
+
+    #[test]
+    fn publication_unwind_restores_context_and_blocks_reuse() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        // Fault injection at the shared boundary used by construction and
+        // diagnostic snapshotting, not a naturally panicking engine fixture.
+        let mut program = publication_probe();
+        program.published_header = Some(vec!["prior publication".into()]);
+        let panic = catch_unwind(AssertUnwindSafe(|| {
+            program.with_publication_context(2, |program| {
+                assert!(program.context.function_nodes().is_empty());
+                program.context.engine_mut(2).name = "isolated mutation".into();
+                std::panic::panic_any(String::from("publication probe"));
+            });
+        }))
+        .unwrap_err();
+        assert_eq!(*panic.downcast::<String>().unwrap(), "publication probe");
+        assert_live_context(&program);
+        assert_eq!(
+            program.published_header.as_ref().unwrap(),
+            &["prior publication"]
+        );
+        let first = program.execute().unwrap_err();
+        assert!(first.contains("panicked during engine publication"));
+        assert_eq!(program.execute().unwrap_err(), first);
+        assert_eq!(program.pending_published_engine().err().unwrap(), first);
+        assert_eq!(program.take_published_engine().err().unwrap(), first);
+        assert_eq!(program.runtime_error(), Some(first.as_str()));
+    }
 
     const EXECUTED_BUILTINS: &[&str] = &[
         "int_divide",
