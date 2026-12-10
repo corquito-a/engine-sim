@@ -118,6 +118,27 @@ else
     echo "   restored: $(printf '%s' "$state" | grep -o 'echo icanon isig')"
 fi
 
+echo "== a post-run output error restores the terminal too"
+error_probe=$(mktemp)
+cat > "$error_probe" <<ERROR_PROBE
+$player --null-device --keys --seconds 0 --wav /dev/null/not-a-file $script_mr ${search[*]} > /dev/null 2>&1
+echo "exit=\$?"
+stty -a | tr ' ' '\n' | grep -E '^(icanon|-icanon|echo|-echo|isig|-isig)\$' | sort | tr '\n' ' '
+echo
+ERROR_PROBE
+chmod +x "$error_probe"
+state=$(script -qec "$error_probe" /dev/null < /dev/null 2>&1 | tr -d '\r')
+rm -f "$error_probe"
+if ! printf '%s' "$state" | grep -q 'exit=1'; then
+    echo "FAIL: output error did not fail the run ($state)"
+    failures=$((failures + 1))
+elif ! printf '%s' "$state" | grep -q 'echo icanon isig'; then
+    echo "FAIL: output error left terminal settings changed ($state)"
+    failures=$((failures + 1))
+else
+    echo "   restored after output failure: echo icanon isig"
+fi
+
 if [ "$failures" -ne 0 ]; then
     echo "FAIL: the keyboard does not behave"
     exit 1
