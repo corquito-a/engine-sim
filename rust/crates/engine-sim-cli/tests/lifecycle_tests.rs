@@ -138,3 +138,168 @@ fn stopping_drains_all_queued_output_before_closing_the_sink() {
         assert_eq!(sim.read_audio_output(&mut tail), 0);
     }
 }
+
+#[test]
+fn cooperative_stop_drains_and_closes_before_return_in_both_audio_modes() {
+    use engine_sim_cli::Controller;
+    struct Stop {
+        calls: usize,
+        at: usize,
+    }
+    impl Controller for Stop {
+        fn frame(&mut self, _: &mut Simulator, _: f64) {
+            self.calls += 1;
+        }
+        fn stop_requested(&self) -> bool {
+            self.calls >= self.at
+        }
+    }
+    for asynchronous in [false, true] {
+        // at=0 cancels before any callback; at=1 cancels in the first callback;
+        // at=4 leaves the preceding frame's worker render in flight.
+        for at in [0, 1, 4] {
+            let mut sim = simulator(asynchronous);
+            let options = Options {
+                seconds: 0.5,
+                async_audio: asynchronous,
+                ..Options::default()
+            };
+            let mut stop = Stop { calls: 0, at };
+            let mut sink = Sink::default();
+            let run = simulate(&mut sim, &options, &mut sink, &mut stop);
+            assert_eq!(stop.calls, at);
+            assert_eq!(run.rows.len(), at.saturating_sub(1));
+            assert_eq!(sink.closes, 1);
+            assert_eq!(sink.samples, sim.rendered_samples());
+            assert_eq!(run.written_samples, sink.samples);
+            let mut tail = [99; 16];
+            assert_eq!(sim.read_audio_output(&mut tail), 0);
+            assert_eq!(tail, [0; 16]);
+            // A stopped simulator remains usable, with no poisoned worker.
+            let run = simulate(&mut sim, &options, &mut Sink::default(), &mut NoController);
+            assert!(!run.rows.is_empty());
+        }
+    }
+}
+
+#[test]
+fn cancellation_before_first_frame_drains_existing_backlog_even_if_sink_refuses() {
+    struct AlreadyStopped;
+    impl engine_sim_cli::Controller for AlreadyStopped {
+        fn frame(&mut self, _: &mut Simulator, _: f64) {
+            panic!("must not start a frame");
+        }
+        fn stop_requested(&self) -> bool {
+            true
+        }
+    }
+    for asynchronous in [false, true] {
+        for refuse in [false, true] {
+            let mut sim = simulator(false);
+            sim.synthesizer.write_audio_output(&vec![123; 20_000]);
+            sim.set_async_audio(asynchronous);
+            let options = Options {
+                seconds: 1.0,
+                async_audio: asynchronous,
+                ..Options::default()
+            };
+            let mut sink = Sink {
+                refuse,
+                ..Sink::default()
+            };
+            let run = simulate(&mut sim, &options, &mut sink, &mut AlreadyStopped);
+            assert!(run.rows.is_empty());
+            assert_eq!(run.written_samples, if refuse { 0 } else { 20_000 });
+            assert_eq!(sink.closes, 1);
+            let mut tail = [99; 1];
+            assert_eq!(sim.read_audio_output(&mut tail), 0);
+        }
+    }
+}
+
+#[test]
+fn cancellation_restart_and_mode_switch_matrix_matches_inline_bytes_and_state() {
+    struct StopAt {
+        calls: usize,
+        limit: usize,
+    }
+    impl engine_sim_cli::Controller for StopAt {
+        fn frame(&mut self, _: &mut Simulator, _: f64) {
+            self.calls += 1;
+        }
+        fn stop_requested(&self) -> bool {
+            self.calls >= self.limit
+        }
+    }
+    #[derive(Default)]
+    struct Capture {
+        samples: Vec<i16>,
+        closes: usize,
+    }
+    impl AudioSink for Capture {
+        fn write(&mut self, samples: &[i16]) -> usize {
+            self.samples.extend_from_slice(samples);
+            samples.len()
+        }
+        fn latency_samples(&self) -> usize {
+            0
+        }
+        fn close(&mut self) {
+            self.closes += 1;
+        }
+    }
+    for stop_at in [0, 1, 2, 3, 5, 8] {
+        let mut reference = simulator(false);
+        let mut switched = simulator(true);
+        // A fresh cancelled run, a restart in the opposite mode, and a second
+        // restart back on the worker. This spans both pending-input ownership
+        // and output finalization without unbounded randomized execution.
+        for (phase, asynchronous) in [true, false, true].into_iter().enumerate() {
+            switched.set_async_audio(asynchronous);
+            let limit = if phase == 0 { stop_at } else { 5 };
+            let mut expected = Capture::default();
+            let mut actual = Capture::default();
+            let options = Options {
+                seconds: 0.25,
+                async_audio: false,
+                ..Options::default()
+            };
+            let baseline = simulate(
+                &mut reference,
+                &options,
+                &mut expected,
+                &mut StopAt { calls: 0, limit },
+            );
+            let options = Options {
+                async_audio: asynchronous,
+                ..options
+            };
+            let run = simulate(
+                &mut switched,
+                &options,
+                &mut actual,
+                &mut StopAt { calls: 0, limit },
+            );
+            assert_eq!(run.rows.len(), limit.saturating_sub(1));
+            assert_eq!(run.steps, baseline.steps, "stop {stop_at}, phase {phase}");
+            assert_eq!(run.engine_time.to_bits(), baseline.engine_time.to_bits());
+            assert_eq!(
+                actual.samples, expected.samples,
+                "stop {stop_at}, phase {phase}"
+            );
+            assert_eq!(actual.samples.len(), run.written_samples);
+            assert_eq!(actual.closes, 1);
+            assert_eq!(expected.closes, 1);
+            assert_eq!(switched.rendered_samples(), reference.rendered_samples());
+            for (a, b) in switched.solver.bodies.iter().zip(&reference.solver.bodies) {
+                assert_eq!(a.theta.to_bits(), b.theta.to_bits());
+            }
+            // Draw on both paths so divergence is caught at every phase while
+            // leaving identical continuation streams for the next phase.
+            assert_eq!(switched.rng.next_unit(), reference.rng.next_unit());
+            let mut tail = [99; 16];
+            assert_eq!(switched.read_audio_output(&mut tail), 0);
+            assert_eq!(tail, [0; 16]);
+        }
+    }
+}

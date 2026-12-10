@@ -582,8 +582,11 @@ application's *held* keys are latched here and `--throttle`, `--starter`,
 `--gear` and `--shift` remain the exact, scriptable way to set the same things.
 The terminal's settings are saved with `stty -g` and restored on the way out,
 including on an error and on Ctrl-C: `stty -isig` is off, so the interrupt arrives
-as byte 0x03 and the reader thread puts the settings back before exiting 130. The
-price of that choice is that Ctrl-Z and Ctrl-\ no longer suspend or quit from
+as byte 0x03 and the reader requests a cooperative stop. The runner finishes
+its current frame, collects any pending render, drains queued output and closes
+the sink; the main thread restores terminal settings and returns exit 130.
+Interrupted runs skip WAV/CSV export, leaving existing destinations untouched.
+Cancellation cannot interrupt a blocking device write or drain. The price of that choice is that Ctrl-Z and Ctrl-\ no longer suspend or quit from
 that terminal. `tools/parity/run_keys_pty.sh` checks it under a pty — `r` partway
 through a paced run has to end well above the idle run's rpm, and the settings
 have to read back on after an ordinary run *and* after Ctrl-C — so `--keys` is

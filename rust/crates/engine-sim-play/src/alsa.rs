@@ -442,6 +442,54 @@ mod fake {
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+    mod fixture {
+        include!("../../engine-sim-core/fixtures/trx520.rs");
+        pub(super) fn simulator() -> Simulator {
+            build_simulator()
+        }
+    }
+
+    #[test]
+    fn cooperative_cancellation_collects_pending_render_and_closes_device_once() {
+        struct StopAfterThree(usize);
+        impl engine_sim_cli::Controller for StopAfterThree {
+            fn frame(&mut self, _: &mut engine_sim_core::simulator::Simulator, _: f64) {
+                self.0 += 1;
+            }
+            fn stop_requested(&self) -> bool {
+                self.0 >= 4
+            }
+        }
+        for asynchronous in [false, true] {
+            reset();
+            let mut sim = fixture::simulator();
+            sim.synthesizer
+                .initialize_impulse_response(&[i16::MAX], 1.0, 0);
+            sim.set_async_audio(asynchronous);
+            let mut sink = AlsaSink::open("fake").unwrap();
+            let options = engine_sim_cli::Options {
+                seconds: 1.0,
+                async_audio: asynchronous,
+                ..Default::default()
+            };
+            let run =
+                engine_sim_cli::simulate(&mut sim, &options, &mut sink, &mut StopAfterThree(0));
+            assert_eq!(run.rows.len(), 3);
+            assert!(run.written_samples > 0);
+            assert_eq!(run.written_samples, sim.rendered_samples());
+            drop(sink);
+            STATE.with(|s| {
+                let s = s.borrow();
+                assert_eq!(
+                    s.offered.iter().map(Vec::len).sum::<usize>(),
+                    run.written_samples
+                );
+                assert_eq!(&s.calls[s.calls.len() - 2..], &["drain", "close"]);
+                assert_eq!(s.calls.iter().filter(|&&call| call == "close").count(), 1);
+            });
+        }
+    }
+
     fn reset() {
         STATE.with(|s| *s.borrow_mut() = State::default());
     }

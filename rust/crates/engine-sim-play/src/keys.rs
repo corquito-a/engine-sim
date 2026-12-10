@@ -29,7 +29,9 @@
 //! Ctrl-C is a *byte* here, not a signal (`stty -isig` is off), because a signal
 //! would kill the process before `RawMode::drop` could put the terminal back: the
 //! shell would then be left with echo off, which is the state this module exists
-//! to avoid. The reader thread restores the saved settings and exits instead. The
+//! to avoid. The reader requests cooperative cancellation; the frame loop drains
+//! audio and closes the sink, then the main thread restores the terminal and
+//! returns exit code 130 without writing WAV/CSV files. The
 //! price is that Ctrl-Z and Ctrl-\ no longer suspend or quit the process; a
 //! second terminal can still reach it.
 //!
@@ -40,6 +42,7 @@
 //! by; before it existed, this module was compiled and never run.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use engine_sim_cli::{Controller, Options};
@@ -134,6 +137,7 @@ fn stty(arguments: &[&str]) -> Result<String, String> {
 /// the same one-frame latency the application has.
 pub struct Keyboard {
     presses: Arc<Mutex<VecDeque<char>>>,
+    interrupted: Arc<AtomicBool>,
     map: BTreeMap<char, Action>,
     starter: bool,
     throttle: f64,
@@ -155,9 +159,8 @@ impl Keyboard {
 
         let queue = Arc::clone(&presses);
 
-        // The thread owns its own copy of the saved settings: it has to put them
-        // back itself, because the exit it takes does not unwind.
-        let restore = raw.saved.clone();
+        let interrupted = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&interrupted);
 
         std::thread::spawn(move || {
             use std::io::Read;
@@ -168,12 +171,11 @@ impl Keyboard {
             // A read error means the terminal went away; there is nothing left to
             // do, and the run keeps going without new keys.
             while let Ok(1) = stdin.read(&mut byte) {
-                // Ctrl-C, as a byte rather than a signal (see the module note).
-                // Exiting here skips the wave file, exactly as SIGINT did before.
+                // Signal the frame loop instead of exiting this thread's
+                // process: cleanup must run on the owning main thread.
                 if byte[0] == 0x03 {
-                    let _ = stty(&[restore.as_str()]);
-                    eprintln!("\nengine-sim-play: interrupted, terminal restored");
-                    std::process::exit(130);
+                    stop.store(true, Ordering::Release);
+                    break;
                 }
 
                 if byte[0].is_ascii() {
@@ -188,6 +190,7 @@ impl Keyboard {
 
         Ok(Keyboard {
             presses,
+            interrupted,
             map: map(),
             starter: options.starter_seconds > 0.0,
             throttle: options.throttle,
@@ -219,6 +222,10 @@ fn apply_action(action: Action, starter: &mut bool, throttle: &mut f64, simulato
 }
 
 impl Controller for Keyboard {
+    fn stop_requested(&self) -> bool {
+        self.interrupted.load(Ordering::Acquire)
+    }
+
     fn frame(&mut self, simulator: &mut Simulator, _engine_time: f64) {
         let queued: Vec<char> = match self.presses.lock() {
             Ok(mut queue) => queue.drain(..).collect(),

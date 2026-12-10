@@ -327,6 +327,13 @@ pub trait Controller {
     /// Called once per frame, before `start_frame`, with the engine time the
     /// frame is about to advance from.
     fn frame(&mut self, simulator: &mut Simulator, engine_time: f64);
+
+    /// Cooperative cancellation, checked before and after each frame callback.
+    /// The current frame/render may finish; pending output is drained and the
+    /// sink closed normally. This cannot interrupt a blocking sink call.
+    fn stop_requested(&self) -> bool {
+        false
+    }
 }
 
 /// The controller of a run nobody is touching, which is every run in CI.
@@ -463,7 +470,7 @@ pub fn simulate(
         .saturating_sub(rendered_at_start)
         < target_samples
     {
-        if frame >= max_frames {
+        if frame >= max_frames || controller.stop_requested() {
             break;
         }
 
@@ -502,6 +509,9 @@ pub fn simulate(
         // the keyboard. It runs before `start_frame`, so a control set here
         // takes effect in this frame.
         controller.frame(simulator, run.engine_time);
+        if controller.stop_requested() {
+            break;
+        }
 
         simulator.start_frame(frame_time);
 

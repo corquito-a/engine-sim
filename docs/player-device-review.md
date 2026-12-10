@@ -59,12 +59,10 @@ runs above; no prior source work was discarded.
 
 ## Remaining boundaries
 
-- Keyboard Ctrl-C is deliberately an immediate `process::exit(130)` after
-  restoring terminal settings. It skips Rust Drop, queued audio drain and file
-  export; the OS reclaims process handles. The PTY check proves terminal
-  restoration, not graceful audio-device shutdown. Changing this requires a
-  cooperative cancellation contract across the runner/controller, not an ALSA
-  cleanup assertion.
+- The immediate-exit Ctrl-C limitation found in this review is now addressed by
+  cooperative runner cancellation; see `docs/cooperative-shutdown-review.md`.
+  Interrupted runs close audio and restore terminal settings before returning
+  130, and skip WAV/CSV export. Blocking C calls still cannot be cancelled.
 - Normal completion and Rust unwinding invoke Drop; process abort/kill does not.
   Drop still calls blocking ALSA drain. Neither the fake nor the retry limit
   bounds time spent *inside* an ALSA C call. A hung driver requires a separate
