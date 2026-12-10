@@ -191,6 +191,15 @@ throttle,dyno_torque_nm,dyno_power_w,exhaust_pa,chamber0_pa,audio_samples`.
 Four things it does that are worth knowing, because they are the application's
 behaviour rather than the engine's:
 
+* **Exports publish complete individual files.** WAV/CSV serialization and flush
+  must succeed before a same-directory temporary file replaces the destination.
+  Handled failures preserve an existing regular file and attempt temporary-file
+  cleanup. Symlink, directory, device and read-only targets are rejected at
+  preflight. WAV/CSV publication is independent: a completed WAV is not rolled
+  back if CSV later fails. This is not a power-loss durability guarantee or a
+  hostile-directory security boundary. Replacement changes file identity and
+  may change ownership/ACL metadata; existing basic permissions are copied,
+  while new Unix output files are private (0600).
 * **The audio is rendered even without `--wav`.** The synthesizer and combustion
   draw from the same random sequence, so skipping it changes the physics.
 * **The starter is released after `--starter` seconds** (default 1). Its

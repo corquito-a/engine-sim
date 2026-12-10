@@ -368,3 +368,39 @@ fn async_and_inline_audio_produce_identical_wav_and_csv_matches_frame_count() {
     let _ = std::fs::remove_file(&wav_inline);
     let _ = std::fs::remove_file(&csv);
 }
+
+#[test]
+fn export_destination_errors_return_failure_without_destroying_other_outputs() {
+    let dir = scratch("export-errors");
+    std::fs::create_dir(&dir).unwrap();
+    let wav = dir.join("valid.wav");
+    let csv = dir.join("csv-directory");
+    std::fs::create_dir(&csv).unwrap();
+    let output = run(&[
+        "assets/main.mr",
+        "--seconds",
+        "0.01",
+        "--wav",
+        wav.to_str().unwrap(),
+        "--csv",
+        csv.to_str().unwrap(),
+    ]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("could not write"));
+    assert_eq!(&std::fs::read(&wav).unwrap()[..4], b"RIFF");
+    assert!(csv.is_dir());
+    // The successful WAV remains published even when the independent CSV fails.
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    let absent = dir.join("missing").join("output.wav");
+    let output = run(&[
+        "assets/main.mr",
+        "--seconds",
+        "0.01",
+        "--wav",
+        absent.to_str().unwrap(),
+    ]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("could not write"));
+    assert!(!absent.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}

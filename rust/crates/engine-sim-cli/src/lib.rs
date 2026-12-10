@@ -22,6 +22,7 @@ use engine_sim_core::units;
 use engine_sim_script::program::Program;
 use engine_sim_script::{build, resolve};
 
+mod export;
 pub mod wav;
 
 /// The flag list, with `program`'s name in the usage line. The flags are the
@@ -737,7 +738,13 @@ pub fn timing_line(options: &Options, run: &Run) -> Option<String> {
     ))
 }
 
+/// Publish a complete CSV, preserving an existing regular destination on
+/// serialization/flush failure. WAV and CSV are independent publications.
 pub fn write_csv(path: &str, run: &Run) -> Result<(), String> {
+    export::write(path, |writer| write_csv_to(writer, run))
+}
+
+fn write_csv_to(writer: &mut dyn std::io::Write, run: &Run) -> std::io::Result<()> {
     let mut csv = String::from(
         "frame,time_s,rpm,vehicle_kmh,crank_rad_s,throttle,dyno_torque_nm,dyno_power_w,exhaust_pa,chamber0_pa,audio_samples\n",
     );
@@ -759,7 +766,7 @@ pub fn write_csv(path: &str, run: &Run) -> Result<(), String> {
         ));
     }
 
-    std::fs::write(path, csv).map_err(|error| format!("could not write {}: {}", path, error))
+    writer.write_all(csv.as_bytes())
 }
 
 /// Writes to stdout without caring whether anything is reading: a closed pipe is
@@ -846,5 +853,95 @@ mod tests {
         assert!(parse(&["a.mr", "b.mr"])
             .unwrap_err()
             .contains("two scripts"));
+    }
+}
+
+#[cfg(test)]
+mod csv_export_tests {
+    use super::*;
+    use std::io::{self, Write};
+
+    #[test]
+    fn csv_bytes_survive_short_writes_and_report_failure_in_header_or_row() {
+        let run = Run {
+            written_samples: 3,
+            engine_time: 0.25,
+            steps: 1,
+            wall_seconds: 0.0,
+            rows: vec![Row {
+                frame: 2,
+                time: 0.25,
+                rpm: 1000.0,
+                vehicle_speed: 2.0,
+                crank_speed: -1.0,
+                throttle: 0.5,
+                torque: 3.0,
+                power: 4.0,
+                exhaust_pressure: 5.0,
+                chamber_pressure: 6.0,
+                audio_samples: 3,
+            }],
+        };
+        let mut reference = Vec::new();
+        write_csv_to(&mut reference, &run).unwrap();
+        assert_eq!(std::str::from_utf8(&reference).unwrap(), concat!(
+            "frame,time_s,rpm,vehicle_kmh,crank_rad_s,throttle,dyno_torque_nm,dyno_power_w,exhaust_pa,chamber0_pa,audio_samples\n",
+            "2,0.250000,1000.000,2.000,-1.000000,0.5000,3.0000,4.000,5.000,6.000,3\n"
+        ));
+        struct Short {
+            bytes: Vec<u8>,
+            limit: usize,
+            zero: bool,
+            interrupted: bool,
+        }
+        impl Write for Short {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.interrupted {
+                    self.interrupted = false;
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                if self.bytes.len() >= self.limit {
+                    return if self.zero {
+                        Ok(0)
+                    } else {
+                        Err(io::Error::new(io::ErrorKind::Other, "injected disk full"))
+                    };
+                }
+                let n = bytes.len().min(3).min(self.limit - self.bytes.len());
+                self.bytes.extend_from_slice(&bytes[..n]);
+                Ok(n)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut short = Short {
+            bytes: Vec::new(),
+            limit: usize::MAX,
+            zero: false,
+            interrupted: true,
+        };
+        write_csv_to(&mut short, &run).unwrap();
+        assert_eq!(short.bytes, reference);
+        for limit in [0, 12, reference.len() - 1] {
+            for zero in [false, true] {
+                let mut failed = Short {
+                    bytes: Vec::new(),
+                    limit,
+                    zero,
+                    interrupted: false,
+                };
+                let error = write_csv_to(&mut failed, &run).unwrap_err();
+                assert_eq!(
+                    error.kind(),
+                    if zero {
+                        io::ErrorKind::WriteZero
+                    } else {
+                        io::ErrorKind::Other
+                    }
+                );
+                assert_eq!(failed.bytes, reference[..limit]);
+            }
+        }
     }
 }
