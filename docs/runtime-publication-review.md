@@ -56,3 +56,13 @@ For both fix sets: workspace tests, release example build, full script-parity su
 ### Publication-unwind follow-up validation
 
 A fault injected into the extracted temporary-context boundary failed before the fix: the selected live engine was replaced by the mutated isolated target. After the fix, the focused tests, workspace all-target tests, release example build and full script-parity suite pass. Changed-file formatting uses locally available rustfmt 1.99; pinned formatting is verified by CI before merge. Diff and staged plan checks pass before commit. No general panic-recovery guarantee is made.
+
+## Subsequent three-area review
+
+See [runtime-follow-up-review.md](runtime-follow-up-review.md) for the next local
+review: simulator preflight structure/delay validation, optional value/object
+inspection bounds checks, stricter WAV container/frame validation, repeated debug
+and release rounds, and full script/audio/player/keyboard parity. In particular,
+that follow-up supersedes the earlier WAV note that zero-channel and truncated
+chunk behavior were unchanged. Work is committed locally without a PR/Actions run
+at the user's request; no global bug-free or arbitrary panic-recovery claim is made.

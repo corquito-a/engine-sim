@@ -7,6 +7,7 @@
 //! replaced by an explicit [`Simulator::render_audio_block`] call, which makes
 //! the audio output reproducible sample-for-sample.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -58,6 +59,9 @@ pub struct Simulator {
     /// default is inline: that is the reproducible path every trace and gate was
     /// recorded on, and the application opts in.
     audio_pipeline: Option<crate::audio::AudioPipeline>,
+    /// Output retained across renderer mode changes. It must not be copied
+    /// back through the fixed-size synthesizer ring (which can wrap/drop it).
+    pending_output: VecDeque<i16>,
 
     /// This frame's input samples, held back while a block is being rendered --
     /// the worker owns the synthesizer then, so nothing may write into it.
@@ -135,6 +139,7 @@ impl Simulator {
             exhaust_flow_staging_buffer: Vec::new(),
             chamber_volumes: Vec::new(),
             audio_pipeline: None,
+            pending_output: VecDeque::new(),
             rendered_samples: 0,
             pending_input: Vec::new(),
             pending_input_sample_rate: None,
@@ -860,12 +865,23 @@ impl Simulator {
         self.rendered_samples
     }
 
-    /// `Simulator::readAudioOutput`
+    /// `Simulator::readAudioOutput`: read FIFO output, zero-filling the unused
+    /// tail. Samples preserved by renderer mode changes precede newer output.
     pub fn read_audio_output(&mut self, buffer: &mut [i16]) -> usize {
-        match self.audio_pipeline.as_mut() {
-            Some(pipeline) => pipeline.read(buffer),
-            None => self.synthesizer.read_audio_output(buffer),
+        let preserved = buffer.len().min(self.pending_output.len());
+        for sample in &mut buffer[..preserved] {
+            *sample = self
+                .pending_output
+                .pop_front()
+                .expect("counted pending output");
         }
+        let read = match self.audio_pipeline.as_mut() {
+            Some(pipeline) => pipeline.read(&mut buffer[preserved..]),
+            None => self.synthesizer.read_audio_output(&mut buffer[preserved..]),
+        };
+        let total = preserved + read;
+        buffer[total..].fill(0);
+        total
     }
 
     /// `Simulator::getSynthesizerInputLatency`
@@ -884,7 +900,8 @@ impl Simulator {
     /// Render audio blocks on a worker thread, overlapping block `k` with frame
     /// `k + 1`. Off by default: every trace and gate in this port was recorded
     /// with the block rendered inline, and the two paths have to agree -- the
-    /// audio gate is what says they do.
+    /// audio gate is what says they do. Mode changes preserve unread output;
+    /// disabling collects an in-flight block and waits for its finite render.
     pub fn set_async_audio(&mut self, enabled: bool) {
         if enabled == self.async_audio() {
             return;
@@ -892,19 +909,19 @@ impl Simulator {
 
         if enabled {
             self.synthesizer_latency = self.synthesizer.get_latency();
+            // These samples predate the worker's next block. Preserve them
+            // before read_audio_output switches to the pipeline queue.
+            let mut unread = vec![0; self.synthesizer.audio_buffer.size()];
+            self.synthesizer.read_audio_output(&mut unread);
+            self.pending_output.extend(unread);
             self.audio_pipeline = Some(crate::audio::AudioPipeline::new());
         } else {
             self.collect_audio_block();
-            if let Some(mut pipeline) = self.audio_pipeline.take() {
-                // The spare synthesizer the pipeline held is blank; give the
-                // caller back the real one, with any samples still unread.
-                let pending: Vec<i16> = pipeline.pending().to_vec();
-                if !pending.is_empty() {
-                    let mut buffer = vec![0i16; pending.len()];
-                    let count = pipeline.read(&mut buffer);
-                    buffer.truncate(count);
-                    self.synthesizer.write_audio_output(&buffer);
-                }
+            if let Some(pipeline) = self.audio_pipeline.take() {
+                // Collected output may exceed the synthesizer ring capacity.
+                // Keep it in FIFO order, ahead of any newer inline output.
+                self.pending_output
+                    .extend(pipeline.pending().iter().copied());
             }
         }
     }

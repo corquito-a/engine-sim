@@ -415,7 +415,11 @@ pub fn build(program: &mut Program, options: &Options) -> Result<Simulator, Stri
 /// then scales it by 1.1 or 0.9 to steer the synthesizer's latency, so a frame is
 /// not exactly `1/fps` seconds of engine time. Asking for the duration in audio
 /// is the same as asking for it in engine time, and it is the number the wave file
-/// ends up with.
+/// ends up with. Each call requests additional audio relative to entry, so a
+/// simulator may be reused for successive runs. Engine/audio state continues;
+/// run telemetry and control-schedule times restart at zero. Initial build
+/// settings are not automatically reapplied. On normal return the sink has
+/// been closed once; this is not a panic-recovery boundary.
 pub fn simulate(
     simulator: &mut Simulator,
     options: &Options,
@@ -425,6 +429,7 @@ pub fn simulate(
     let started = std::time::Instant::now();
     let frame_time = 1.0 / options.fps;
     let target_samples = (options.seconds * 44100.0).round() as usize;
+    let rendered_at_start = simulator.rendered_samples();
 
     // A frame that renders nothing would otherwise spin: the guard is generous
     // (four times the frames the duration should need) but finite.
@@ -453,7 +458,11 @@ pub fn simulate(
     // Count samples handed to the renderer, not samples read back: with the
     // overlapping renderer the last block is always still in flight, and a loop
     // that waited for it would dispatch one block too many.
-    while simulator.rendered_samples() < target_samples {
+    while simulator
+        .rendered_samples()
+        .saturating_sub(rendered_at_start)
+        < target_samples
+    {
         if frame >= max_frames {
             break;
         }
@@ -504,7 +513,9 @@ pub fn simulate(
         // which consumes the input block that render read.
         simulator.collect_audio_block();
         let collected = simulator.read_audio_output(&mut buffer);
-        run.written_samples += sink.write(&buffer[..collected]);
+        // Match Recorder's defensive contract: a buggy sink cannot accept
+        // more samples than offered, even for an empty block.
+        run.written_samples += sink.write(&buffer[..collected]).min(collected);
 
         simulator.end_frame();
 
@@ -517,7 +528,7 @@ pub fn simulate(
         let produced = simulator.render_audio_block();
         if !options.async_audio {
             let read = simulator.read_audio_output(&mut buffer);
-            run.written_samples += sink.write(&buffer[..read]);
+            run.written_samples += sink.write(&buffer[..read]).min(read);
         }
 
         run.rows.push(Row {
@@ -550,8 +561,16 @@ pub fn simulate(
     // The last block was dispatched before the loop's condition ended the run; it
     // is part of that run, so join it and keep its samples.
     simulator.collect_audio_block();
-    let collected = simulator.read_audio_output(&mut buffer);
-    run.written_samples += sink.write(&buffer[..collected]);
+    // A reused simulator may have queued more than one scratch buffer. Drain
+    // all output before closing; a refusing sink still consumes each offered
+    // block here, so it cannot make this loop spin.
+    loop {
+        let collected = simulator.read_audio_output(&mut buffer);
+        if collected == 0 {
+            break;
+        }
+        run.written_samples += sink.write(&buffer[..collected]).min(collected);
+    }
 
     sink.close();
 

@@ -60,6 +60,26 @@ bookkeeping, choked and subcritical flow, momentum transfer, degrees of freedom
 
 ---
 
+## Script curve safety limits
+
+Harmonic-cam generation rejects invalid numeric inputs and unrepresentable
+geometry before applying points: finite positive duration/gamma, finite gamma
+reciprocal, lift above the core's numeric 50-thou threshold, and more than five
+steps are required. Errors are terminal for that Program; earlier successful
+actions remain, but later actions do not run.
+
+Each Program defaults to **10,000 cumulative script sample writes**, shared by
+all functions. `add_sample` costs one and a harmonic action costs `2 * steps - 1`.
+Actions are rejected rather than truncated when they exceed the remaining quota.
+Library callers may use `Program::set_sample_budget(limit)` before initialization
+or execution, and inspect `sample_budget()` / `sample_writes()`. Zero forbids
+writes; raising the limit permits more work. Existing command-line consumers use
+the default. Publication and inspection do not reset or spend additional quota.
+This is not a whole-process time/memory sandbox, and does not change raw
+`add_sample`'s numeric semantics. See
+[`docs/generated-curves-review.md`](../docs/generated-curves-review.md) for the
+policy, tests and remaining limitations.
+
 ## Fidelity rules
 
 The simulator's product is engine *audio*, which emerges from thousands of

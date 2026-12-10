@@ -128,3 +128,14 @@ fn function_edge_cases_and_gaussian_filter_bounds() {
     assert!(custom.evaluate(0.0) > custom.evaluate(1.0));
     assert_eq!(default_gaussian_filter().evaluate(3.0), 0.0);
 }
+
+#[test]
+fn first_nan_coordinate_does_not_index_an_empty_curve() {
+    let mut curve = Function::new(0, 1.0);
+    curve.add_sample(f64::NAN, 2.0);
+    assert_eq!(curve.len(), 1);
+    assert!(curve.domain().0.is_nan());
+    assert!(curve.domain().1.is_nan());
+    curve.add_sample(1.0, 3.0);
+    assert_eq!(curve.len(), 2);
+}

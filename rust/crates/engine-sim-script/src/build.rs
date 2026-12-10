@@ -693,6 +693,9 @@ impl CrankParams {
 /// to the deterministic table `fn impulse_response` generates, which is what the
 /// core harness uses for the hand-built engine. Response-file errors are
 /// checked before engine transfer, so the caller can repair files and retry.
+/// Simulator prerequisites (a crankshaft, connected cylinders, representable
+/// delays and a finite positive clock/timestep) are also checked before transfer.
+/// Rejection leaves the publication available to `build` for inspection.
 pub fn simulator(program: &mut Program) -> Result<Simulator, String> {
     // File failures must not consume the one-shot publication. Read each WAV
     // exactly once before transfer, then use these buffers during setup.
@@ -700,6 +703,37 @@ pub fn simulator(program: &mut Program) -> Result<Simulator, String> {
         let pending = program
             .pending_published_engine()?
             .ok_or_else(|| "the script builds no engine".to_string())?;
+        if pending.engine.crankshafts.is_empty() {
+            return Err("a simulator engine has no crankshaft".to_string());
+        }
+        validate_simulation_frequency(pending.engine.initial_simulation_frequency)?;
+        // A caller can supply an incomplete graph through Program::graph.
+        // Core assembly requires both connections and otherwise panics after
+        // taking ownership. Reject those structures while still borrowing.
+        for piston in &pending.engine.pistons {
+            let head = usize::try_from(piston.bank.index())
+                .ok()
+                .and_then(|index| pending.engine.heads.get(index))
+                .ok_or("a simulator cylinder has no head")?;
+            let local = usize::try_from(piston.cylinder_index)
+                .map_err(|_| "a simulator cylinder has an invalid local index")?;
+            let cylinder = head
+                .cylinders
+                .get(local)
+                .ok_or("a simulator cylinder has no head connection")?;
+            if cylinder
+                .intake
+                .and_then(|index| pending.engine.intakes.get(index))
+                .is_none()
+            {
+                return Err("a simulator cylinder has no intake".to_string());
+            }
+            let exhaust = cylinder
+                .exhaust_system
+                .and_then(|index| pending.engine.exhausts.get(index))
+                .ok_or("a simulator cylinder has no exhaust_system")?;
+            validate_simulator_delay(cylinder.header_primary_length + exhaust.length)?;
+        }
         (0..pending.engine.get_exhaust_system_count())
             .map(|index| {
                 pending
@@ -794,13 +828,39 @@ pub fn simulator(program: &mut Program) -> Result<Simulator, String> {
     Ok(simulator)
 }
 
+// Core stepping needs a finite, positive timestep as well as an input clock.
+// This checks representation, not whether a frequency is practical to run.
+fn validate_simulation_frequency(frequency: f64) -> Result<(), String> {
+    let timestep = 1.0 / frequency;
+    if !frequency.is_finite() || frequency <= 0.0 || !timestep.is_finite() || timestep <= 0.0 {
+        return Err("the simulation frequency must produce a finite positive timestep".to_string());
+    }
+    Ok(())
+}
+
+// Match DelayFilter's conversion and its 32-sample history margin before
+// transferring ownership. This checks representation, not available memory.
+fn validate_simulator_delay(length: f64) -> Result<(), String> {
+    let samples = (length / engine_sim_core::synth::SPEED_OF_SOUND * 10000.0).round();
+    if !length.is_finite()
+        || length < 0.0
+        || !samples.is_finite()
+        || samples > (i32::MAX - 32) as f64
+    {
+        return Err("the exhaust delay is negative or exceeds the supported range".to_string());
+    }
+    Ok(())
+}
+
 /// The deterministic impulse response the reference builds: integer arithmetic
 /// only, so every implementation gets the identical table.
 pub fn impulse_response(samples: usize) -> Vec<i16> {
     (0..samples)
         .map(|i| {
-            let value = ((i as i32 * 7919) % 4001) - 2000;
-            let envelope = 255 - (i as i32 % 256);
+            // Reduce before multiplication so long requests do not overflow
+            // or change sign when the index exceeds signed-32-bit range.
+            let value = (((i % 4001) * 7919) % 4001) as i32 - 2000;
+            let envelope = 255 - (i % 256) as i32;
             (value * envelope / 256) as i16
         })
         .collect()
@@ -845,6 +905,51 @@ mod tests {
         let path = dir.join("script.mr");
         std::fs::write(&path, source).expect("write temp script");
         path
+    }
+
+    #[test]
+    fn simulator_frequency_preflight_checks_reciprocal_and_sign() {
+        for frequency in [
+            0.0,
+            -0.0,
+            -1.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::from_bits(1),
+        ] {
+            assert!(validate_simulation_frequency(frequency).is_err());
+        }
+        for frequency in [1.0, 10000.0, 20000.0, f64::MIN_POSITIVE, f64::MAX] {
+            assert!(validate_simulation_frequency(frequency).is_ok());
+        }
+    }
+
+    #[test]
+    fn long_impulse_response_matches_wide_integer_formula() {
+        assert!(impulse_response(0).is_empty());
+        // Cross the first signed-32-bit i * 7919 overflow, using < 1 MB.
+        let response = impulse_response(300_000);
+        assert_eq!(response.len(), 300_000);
+        for (i, &sample) in response.iter().enumerate() {
+            let i = i as i64;
+            let expected = (((i * 7919) % 4001 - 2000) * (255 - i % 256) / 256) as i16;
+            assert_eq!(sample, expected, "sample {i}");
+        }
+        assert_eq!(&response[..512], impulse_response(512));
+    }
+
+    #[test]
+    fn simulator_delay_preflight_rejects_invalid_representation() {
+        for length in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, 1e30] {
+            assert!(validate_simulator_delay(length).is_err());
+        }
+        for length in [0.0, -0.0, 0.25, 100.0] {
+            assert!(validate_simulator_delay(length).is_ok());
+        }
+        let scale = engine_sim_core::synth::SPEED_OF_SOUND / 10000.0;
+        assert!(validate_simulator_delay((i32::MAX - 33) as f64 * scale).is_ok());
+        assert!(validate_simulator_delay((i32::MAX - 31) as f64 * scale).is_err());
     }
 
     #[test]

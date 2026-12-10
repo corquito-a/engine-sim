@@ -1,0 +1,3 @@
+// Bounded harmonic profile; paired dump recorded from the C++ oracle.
+import "engine_sim.mr"
+harmonic_cam_lobe curve(duration_at_50_thou: 3.0, gamma: 1.0, lift: 0.008, steps: 7)

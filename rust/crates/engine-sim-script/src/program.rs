@@ -35,6 +35,10 @@ use engine_sim_core::units::{G, KG, KJ, L};
 
 use std::collections::BTreeMap;
 
+/// Default cumulative script sample-write budget, shared across functions.
+/// Configure with [`Program::set_sample_budget`] before initialization/execution.
+pub const DEFAULT_SAMPLE_BUDGET: usize = 10_000;
+
 /// What `NodeProgram` owns that is not the graph: run state and the console's
 /// text. piranha writes to `std::cout` directly; a library returns it instead.
 pub struct Program {
@@ -59,6 +63,8 @@ pub struct Program {
     /// them, the generated `Function` reads them, and the order they arrive in is
     /// the order the actions run in.
     samples: BTreeMap<usize, Vec<(f64, f64)>>,
+    sample_budget: usize,
+    sample_writes: usize,
     /// `FunctionNode::setFilterRadius`, which a generator (`generate_harmonic_
     /// cam_lobe` does) calls after the node read its `filter_radius` input.
     filter_radius: BTreeMap<usize, f64>,
@@ -93,12 +99,47 @@ impl Program {
             published_engine: None,
             published_header: None,
             samples: BTreeMap::new(),
+            sample_budget: DEFAULT_SAMPLE_BUDGET,
+            sample_writes: 0,
             filter_radius: BTreeMap::new(),
             context: EngineContext::new(),
             settings: ApplicationSettings::default(),
             console_input: String::new(),
             console_position: 0,
         }
+    }
+
+    /// Set the cumulative sample-write limit before `initialize` or `execute`.
+    /// Zero forbids writes. Both add_sample and harmonic generation share it;
+    /// publication and cached inspection do not replenish or spend it.
+    /// Increasing it permits more work, including costly sorted materialization.
+    pub fn set_sample_budget(&mut self, max_samples: usize) -> Result<(), String> {
+        if self.initialized {
+            return Err("the sample budget must be set before initialization".to_string());
+        }
+        self.sample_budget = max_samples;
+        Ok(())
+    }
+
+    pub fn sample_budget(&self) -> usize {
+        self.sample_budget
+    }
+
+    /// Successful script sample writes, not cache copies or inspections.
+    pub fn sample_writes(&self) -> usize {
+        self.sample_writes
+    }
+
+    fn checked_sample_writes(&self, additional: usize) -> Result<usize, String> {
+        self.sample_writes
+            .checked_add(additional)
+            .filter(|&total| total <= self.sample_budget)
+            .ok_or_else(|| {
+                format!(
+                    "sample budget exceeded (limit {}, used {}, requested {})",
+                    self.sample_budget, self.sample_writes, additional
+                )
+            })
     }
 
     /// The standard input a `console_in` node reads from. The application leaves
@@ -439,7 +480,13 @@ impl Program {
                 if let (Some(x), Some(y), Some(function)) =
                     (x, y, self.object_source(node, "function"))
                 {
-                    self.samples.entry(function).or_default().push((x, y));
+                    let total = self.checked_sample_writes(1)?;
+                    let points = self.samples.entry(function).or_default();
+                    points
+                        .try_reserve(1)
+                        .map_err(|_| "could not reserve script samples")?;
+                    points.push((x, y));
+                    self.sample_writes = total;
                 }
 
                 Ok(())
@@ -452,19 +499,62 @@ impl Program {
                 let duration = self.number(node, "duration_at_50_thou").unwrap_or(0.0);
                 let gamma = self.number(node, "gamma").unwrap_or(1.0);
                 let lift = self.number(node, "lift").unwrap_or(300.0);
-                let steps = self.number(node, "steps").unwrap_or(100.0) as i32;
+                let steps = self.int(node, "steps").unwrap_or(100);
 
                 if let Some(target) = self.object_source(node, "function") {
+                    if !duration.is_finite() || duration <= 0.0 {
+                        return Err("harmonic cam duration must be finite and positive".to_string());
+                    }
+                    if !gamma.is_finite() || gamma <= 0.0 || !(1.0 / gamma).is_finite() {
+                        return Err("harmonic cam gamma must be finite and positive with a finite reciprocal".to_string());
+                    }
+                    if !lift.is_finite() || lift <= 50.0 * THOU {
+                        return Err(
+                            "harmonic cam lift must be finite and exceed 50 thou".to_string()
+                        );
+                    }
+                    if steps <= 5 {
+                        return Err("harmonic cam steps must exceed five".to_string());
+                    }
+                    let count = (steps as usize)
+                        .checked_mul(2)
+                        .and_then(|n| n.checked_sub(1))
+                        .ok_or("harmonic cam sample count overflows the address space")?;
+                    // Check before allocation or looping, including enormous i32 requests.
+                    let total = self.checked_sample_writes(count)?;
                     let angle = duration / 4.0;
                     let s = (2.0 * 50.0 * THOU / lift).powf(1.0 / gamma) - 1.0;
                     let k = s.acos() / angle;
                     let extents = PI / k;
                     let step = extents / (steps as f64 - 5.0);
 
-                    let points = self.samples.entry(target).or_default();
+                    let max_x = (steps - 1) as f64 * step;
+                    if !angle.is_finite()
+                        || angle <= 0.0
+                        || !s.is_finite()
+                        || !k.is_finite()
+                        || k <= 0.0
+                        || !extents.is_finite()
+                        || extents <= 0.0
+                        || !step.is_finite()
+                        || step <= 0.0
+                        || !(step * 3.0).is_finite()
+                        || !max_x.is_finite()
+                        || !(2.0 * max_x).is_finite()
+                    {
+                        return Err(
+                            "harmonic cam derived geometry must be finite and positive".to_string()
+                        );
+                    }
+                    // Stage points: even an unexpected non-finite evaluation must
+                    // not partially mutate the target curve or spend its budget.
+                    let mut generated = Vec::new();
+                    generated
+                        .try_reserve(count)
+                        .map_err(|_| "could not reserve harmonic cam samples")?;
                     for i in 0..steps {
                         if i == 0 {
-                            points.push((0.0, lift));
+                            generated.push((0.0, lift));
                         } else {
                             let x = i as f64 * step;
                             let value = if x >= extents {
@@ -473,12 +563,23 @@ impl Program {
                                 lift * (0.5 + 0.5 * (k * x).cos()).powf(gamma)
                             };
 
-                            points.push((x, value));
-                            points.push((-x, value));
+                            if !x.is_finite() || !value.is_finite() {
+                                return Err(
+                                    "harmonic cam generated a non-finite sample".to_string()
+                                );
+                            }
+                            generated.push((x, value));
+                            generated.push((-x, value));
                         }
                     }
 
+                    let points = self.samples.entry(target).or_default();
+                    points
+                        .try_reserve(generated.len())
+                        .map_err(|_| "could not reserve script samples")?;
+                    points.extend(generated);
                     self.filter_radius.insert(target, step);
+                    self.sample_writes = total;
                 }
 
                 Ok(())
@@ -1201,13 +1302,15 @@ impl Program {
             .find(|input| input.name == name)?
             .connection?;
 
-        let port = self.graph.port(port);
+        let port = self.graph.ports.get(port)?;
         let owner = port.owner?;
+        let owner_data = self.graph.nodes.get(owner)?;
 
         // An object input can be wired to an interface output, which forwards the
         // pointer the referenced node published; follow it to the node itself.
-        if self.graph.node(owner).builtin_name.is_empty() {
+        if owner_data.builtin_name.is_empty() {
             if let Some(interface) = port.interface {
+                self.graph.nodes.get(interface)?;
                 return Some(interface);
             }
         }
@@ -1493,6 +1596,19 @@ mod tests {
         assert_eq!(program.pending_published_engine().err().unwrap(), first);
         assert_eq!(program.take_published_engine().err().unwrap(), first);
         assert_eq!(program.runtime_error(), Some(first.as_str()));
+    }
+
+    #[test]
+    fn sample_budget_checks_do_not_wrap_or_iterate_large_requests() {
+        let mut program = Program::new(Graph::default());
+        let largest_harmonic_count = (i32::MAX as usize).checked_mul(2).unwrap() - 1;
+        assert!(program
+            .checked_sample_writes(largest_harmonic_count)
+            .is_err());
+        program.set_sample_budget(usize::MAX).unwrap();
+        program.sample_writes = usize::MAX;
+        assert!(program.checked_sample_writes(1).is_err());
+        assert_eq!(program.checked_sample_writes(0).unwrap(), usize::MAX);
     }
 
     const EXECUTED_BUILTINS: &[&str] = &[

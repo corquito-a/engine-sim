@@ -1710,3 +1710,16 @@ the gas path, FFT/Winograd convolution.
 
 Also out: `-C target-cpu=native` for release builds — the software ships on Linux
 and Windows x64, so codegen cannot assume the machine that built it.
+
+### Lifecycle follow-up (2026-11-23)
+
+The audio ownership review preserves unread output across worker mode changes
+without round-tripping an arbitrary backlog through the fixed synthesizer ring.
+It also bounds sink accounting, makes successive runner durations relative to
+entry, and drains all pending output before sink close. This changes lifecycle
+bookkeeping, not steps 5/6's convolution or gas arithmetic. Seven device-free
+core sequence regressions, worker teardown/fault probes and four CLI lifecycle
+tests pass in three debug/release rounds. Workspace debug/release, full script
+and audio parity (5,299,421 samples; 44 unchanged baselines), player parity and
+keys PTY all pass. See `docs/audio-lifecycle-review.md` for reproduced failures,
+method and limits; no physical-device or worker-panic recovery claim is made.

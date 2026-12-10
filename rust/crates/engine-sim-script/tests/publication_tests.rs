@@ -216,10 +216,121 @@ fn missing_impulse_response_can_be_fixed_and_simulator_setup_retried() {
     assert!(error.contains("recover.wav"), "{error}");
     assert_eq!(program.runtime_error(), None);
     assert_eq!(build::simulator(&mut program).err(), Some(error));
-    std::fs::write(dir.join("recover.wav"), b"not a RIFF file").unwrap();
-    let malformed = build::simulator(&mut program).err().unwrap();
-    assert!(malformed.contains("recover.wav"));
-    assert!(!malformed.contains("already been consumed"));
+    std::fs::create_dir(dir.join("recover.wav")).unwrap();
+    for _ in 0..3 {
+        let error = build::simulator(&mut program).err().unwrap();
+        assert!(error.contains("recover.wav"));
+        assert!(!error.contains("consumed"));
+        assert_eq!(engine_dump::dump(&mut program), header);
+        assert_eq!(program.runtime_error(), None);
+    }
+    std::fs::remove_dir(dir.join("recover.wav")).unwrap();
+    let mut zero_channels = mono_wave();
+    zero_channels[22..24].copy_from_slice(&0u16.to_le_bytes());
+    let mut truncated = mono_wave();
+    truncated.pop();
+    let mut unreadable_frames = mono_wave();
+    unreadable_frames[32..34].copy_from_slice(&1u16.to_le_bytes());
+    for invalid in [
+        b"not a RIFF file".to_vec(),
+        zero_channels,
+        truncated,
+        unreadable_frames,
+    ] {
+        std::fs::write(dir.join("recover.wav"), invalid).unwrap();
+        let malformed = build::simulator(&mut program).err().unwrap();
+        assert!(malformed.contains("recover.wav"));
+        assert!(!malformed.contains("already been consumed"));
+    }
+    let wav = mono_wave();
+    std::fs::write(dir.join("recover.wav"), wav).unwrap();
+    let result = build::simulator(&mut program);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(
+        result.is_ok(),
+        "setup after repairing the file failed: {:?}",
+        result.err()
+    );
+    assert_eq!(engine_dump::dump(&mut program), header);
+    assert!(build::simulator(&mut program)
+        .err()
+        .unwrap()
+        .contains("already been consumed"));
+}
+
+#[test]
+fn incomplete_cylinder_connections_fail_before_simulator_transfer() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    for input in ["intake", "exhaust_system"] {
+        // Use the same real engine source as the recovery test, but publish it
+        // explicitly and disconnect one runtime object input below.
+        let source = std::fs::read_to_string(root.join("assets/engines/kohler/kohler_ch750.mr"))
+            .unwrap()
+            + "\nset_engine(kohler_ch750())\n";
+        let dir = std::env::temp_dir().join(format!(
+            "simulator-connection-{}-{input}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("engine.mr");
+        std::fs::write(&script, source).unwrap();
+        let mut program = compile(&script);
+        let mut disconnected = 0;
+        for node in &mut program.graph.nodes {
+            if node.builtin_name.ends_with("__add_cylinder") {
+                for port in &mut node.inputs {
+                    if port.name == input {
+                        port.connection = None;
+                        disconnected += 1;
+                    }
+                }
+            }
+        }
+        assert!(disconnected > 0);
+        program.execute().unwrap();
+        let header = engine_dump::dump(&mut program);
+        for _ in 0..3 {
+            let error = build::simulator(&mut program).err().unwrap();
+            assert!(error.contains(input), "{error}");
+            assert_eq!(engine_dump::dump(&mut program), header);
+        }
+        // Setup rejection must not consume a structurally incomplete engine
+        // that a caller may still want for non-simulator inspection.
+        assert!(build::build(&mut program).unwrap().is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn publication_transfer_call_order_matrix() {
+    for first_simulator in [false, true] {
+        for retry_simulator in [false, true] {
+            for fixture in ["before.mr", "republish_same.mr"] {
+                let path = fixtures().join(fixture);
+                let mut program = compile(&path);
+                program.execute().unwrap();
+                let header = engine_dump::dump(&mut program);
+                if first_simulator {
+                    build::simulator(&mut program).unwrap();
+                } else {
+                    assert!(build::build(&mut program).unwrap().is_some());
+                }
+                for _ in 0..3 {
+                    let error = if retry_simulator {
+                        build::simulator(&mut program).err().unwrap()
+                    } else {
+                        build::build(&mut program).err().unwrap()
+                    };
+                    assert!(error.contains("already been consumed"));
+                    program.execute().unwrap();
+                    assert_eq!(engine_dump::dump(&mut program), header);
+                }
+            }
+        }
+    }
+}
+
+fn mono_wave() -> Vec<u8> {
     // One mono signed-16-bit frame in a valid WAV.
     let mut wav = b"RIFF".to_vec();
     wav.extend_from_slice(&38u32.to_le_bytes());
@@ -234,17 +345,199 @@ fn missing_impulse_response_can_be_fixed_and_simulator_setup_retried() {
     wav.extend_from_slice(b"data");
     wav.extend_from_slice(&2u32.to_le_bytes());
     wav.extend_from_slice(&1000i16.to_le_bytes());
-    std::fs::write(dir.join("recover.wav"), wav).unwrap();
-    let result = build::simulator(&mut program);
-    std::fs::remove_dir_all(&dir).unwrap();
-    assert!(
-        result.is_ok(),
-        "setup after repairing the file failed: {:?}",
-        result.err()
-    );
+    wav
+}
+
+#[test]
+fn later_response_failure_preserves_publication_after_earlier_file_loaded() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let source = std::fs::read_to_string(root.join("assets/engines/kohler/kohler_ch750.mr"))
+        .unwrap().replace("ir_lib.default_0", "impulse_response(filename: \"early.wav\", volume: 0.001)")
+        .replacen("exhaust_system: exhaust0", "exhaust_system: exhaust_system(impulse_response: impulse_response(filename: \"late.wav\", volume: 0.001))", 1)
+        + "\nset_engine(kohler_ch750())\n";
+    let dir = std::env::temp_dir().join(format!(
+        "simulator-multiple-responses-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("engine.mr");
+    std::fs::write(&script, source).unwrap();
+    std::fs::write(dir.join("early.wav"), mono_wave()).unwrap();
+    let mut program = compile(&script);
+    program.execute().unwrap();
+    let header = engine_dump::dump(&mut program);
+    for _ in 0..3 {
+        let error = build::simulator(&mut program).err().unwrap();
+        assert!(error.contains("late.wav"), "{error}");
+        assert_eq!(program.runtime_error(), None);
+    }
+    std::fs::write(dir.join("late.wav"), mono_wave()).unwrap();
+    let simulator = build::simulator(&mut program).unwrap();
+    assert_eq!(simulator.engine.exhausts.len(), 2);
     assert_eq!(engine_dump::dump(&mut program), header);
+    assert!(build::build(&mut program)
+        .err()
+        .unwrap()
+        .contains("consumed"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn unrepresentable_exhaust_delay_is_rejected_without_consuming_engine() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let source = std::fs::read_to_string(root.join("assets/engines/kohler/kohler_ch750.mr"))
+        .unwrap()
+        .replace(
+            "audio_volume: 1.0,",
+            "audio_volume: 1.0, length: 1000000000000000000000000000000.0,",
+        )
+        + "\nset_engine(kohler_ch750())\n";
+    let dir = std::env::temp_dir().join(format!("simulator-delay-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("engine.mr");
+    std::fs::write(&script, source).unwrap();
+    let mut program = compile(&script);
+    program.execute().unwrap();
+    for _ in 0..3 {
+        let error = build::simulator(&mut program).err().unwrap();
+        assert!(error.contains("delay"), "{error}");
+    }
+    assert!(build::build(&mut program).unwrap().is_some());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn crankless_engine_is_rejected_before_simulator_transfer() {
+    let dir = std::env::temp_dir().join(format!(
+        "crankless-engine-regression-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("engine.mr");
+    std::fs::write(
+        &path,
+        "import \"engine_sim.mr\"\nengine e()\nset_engine(e)\n",
+    )
+    .unwrap();
+    let mut program = compile(&path);
+    program.execute().unwrap();
+    let header = engine_dump::dump(&mut program);
+    for _ in 0..3 {
+        let error = build::simulator(&mut program).err().unwrap();
+        assert!(error.contains("crankshaft"), "{error}");
+        assert_eq!(program.runtime_error(), None);
+        assert_eq!(engine_dump::dump(&mut program), header);
+    }
+    assert!(build::build(&mut program).unwrap().is_some());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn invalid_simulation_clocks_are_rejected_before_transfer() {
+    let source = std::fs::read_to_string(fixtures().join("before.mr")).unwrap();
+    let dir = std::env::temp_dir().join(format!("invalid-simulation-clock-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for expression in ["0.0", "-1.0", "1.0 / 0.0", "0.0 / 0.0"] {
+        let path = dir.join("engine.mr");
+        std::fs::write(
+            &path,
+            source.replace(
+                "engine e(name: \"first\")",
+                &format!("engine e(name: \"first\", simulation_frequency: {expression})"),
+            ),
+        )
+        .unwrap();
+        let mut program = compile(&path);
+        program.execute().unwrap();
+        let header = engine_dump::dump(&mut program);
+        for _ in 0..3 {
+            let error = build::simulator(&mut program).err().unwrap();
+            assert!(
+                error.contains("simulation frequency"),
+                "{expression}: {error}"
+            );
+            assert_eq!(engine_dump::dump(&mut program), header);
+            assert_eq!(program.runtime_error(), None);
+        }
+        assert!(build::build(&mut program).unwrap().is_some());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn simulator_uses_publication_snapshot_despite_live_source_mutation() {
+    use engine_sim_script::objects::ImpulseResponseData;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let source = std::fs::read_to_string(root.join("assets/engines/kohler/kohler_ch750.mr"))
+        .unwrap()
+        .replace(
+            "ir_lib.default_0",
+            "impulse_response(filename: \"snapshot.wav\", volume: 0.001)",
+        )
+        + "\nset_engine(kohler_ch750())\n";
+    let dir =
+        std::env::temp_dir().join(format!("simulator-source-snapshot-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("engine.mr");
+    std::fs::write(&path, source).unwrap();
+    std::fs::write(dir.join("snapshot.wav"), mono_wave()).unwrap();
+    let mut program = compile(&path);
+    program.execute().unwrap();
+    let header = engine_dump::dump(&mut program);
+    let expected = program.context.published_engine().unwrap().clone();
+    for id in program.nodes_of_class("engine") {
+        let live = program.context.engine_mut(id);
+        live.name = "live mutation must not leak".into();
+        live.crankshafts.clear();
+        live.cylinder_banks.clear();
+        live.initial_simulation_frequency = 0.0;
+    }
+    for id in program.nodes_of_class("cylinder_bank") {
+        if let Some(mut bank) = program.context.bank(id).cloned() {
+            bank.cylinders.clear();
+            bank.head = None;
+            program.context.set_bank(id, bank);
+        }
+    }
+    for id in program.nodes_of_class("exhaust_system") {
+        let live = program.context.exhaust_mut(id);
+        live.length = f64::INFINITY;
+        live.impulse_response = None;
+    }
+    for id in program.nodes_of_class("impulse_response") {
+        program.context.set_impulse_response(
+            id,
+            ImpulseResponseData {
+                filename: dir.join("never-created.wav").to_string_lossy().into_owned(),
+                volume: 0.0,
+            },
+        );
+    }
+    let mut simulator = build::simulator(&mut program).unwrap();
+    assert_eq!(simulator.engine.name, expected.name);
+    assert_eq!(
+        simulator.engine.crankshafts.len(),
+        expected.crankshafts.len()
+    );
+    assert_eq!(
+        simulator.simulation_frequency,
+        expected.initial_simulation_frequency
+    );
+    assert!(simulator.engine.get_cylinder_count() > 0);
+    assert!(simulator
+        .engine
+        .exhausts
+        .iter()
+        .all(|exhaust| exhaust.length.is_finite()));
+    assert!(simulator.synthesizer.has_impulse_response());
+    simulator.step(1);
+    assert_eq!(engine_dump::dump(&mut program), header);
+    // Consumed-state validation must precede any further filesystem access.
+    std::fs::remove_file(dir.join("snapshot.wav")).unwrap();
     assert!(build::simulator(&mut program)
         .err()
         .unwrap()
-        .contains("already been consumed"));
+        .contains("consumed"));
+    std::fs::remove_dir_all(dir).unwrap();
 }
