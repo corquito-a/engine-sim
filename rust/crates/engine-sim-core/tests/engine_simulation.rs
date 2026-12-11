@@ -185,3 +185,24 @@ fn combustion_chamber_state_samples_stay_in_range() {
     assert!(chamber.calculate_firing_pressure().is_finite());
     assert!(chamber.calculate_mean_piston_speed().is_finite());
 }
+
+#[test]
+fn unrepresentable_frame_step_count_is_rejected_without_a_panic() {
+    let mut sim = build_simulator();
+    sim.simulation_frequency = 1.0e30;
+    let result =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sim.start_frame(1.0 / 60.0)));
+    assert!(
+        result.is_ok(),
+        "frame setup must reject before pacing arithmetic overflows"
+    );
+    assert!(!result.unwrap());
+    assert_eq!(sim.simulation_steps(), 0);
+    for dt in [f64::NAN, f64::INFINITY, -1.0] {
+        assert!(!sim.start_frame(dt));
+        assert_eq!(sim.simulation_steps(), 0);
+    }
+    sim.simulation_frequency = 10000.0;
+    assert!(sim.start_frame(1.0 / 60.0));
+    assert!(sim.simulation_steps() > 0);
+}

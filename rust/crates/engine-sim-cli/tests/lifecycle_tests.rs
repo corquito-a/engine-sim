@@ -472,3 +472,27 @@ fn low_input_rates_stop_and_close_instead_of_hanging_even_after_live_speed_chang
         }
     }
 }
+
+#[test]
+fn unrepresentable_frame_setup_stops_before_stepping_and_closes_the_sink() {
+    for asynchronous in [false, true] {
+        let mut sim = simulator(asynchronous);
+        sim.simulation_frequency = 1.0e30;
+        let options = Options {
+            seconds: 0.01,
+            async_audio: asynchronous,
+            ..Options::default()
+        };
+        let mut sink = Sink::default();
+        let run = simulate(&mut sim, &options, &mut sink, &mut NoController);
+        assert_eq!(
+            run.stop_reason,
+            engine_sim_cli::StopReason::InvalidFrameSetup
+        );
+        assert!(run.ensure_complete().unwrap_err().contains("step count"));
+        assert!(run.rows.is_empty());
+        assert_eq!(run.steps, 0);
+        assert_eq!(sink.closes, 1);
+        assert_eq!(sim.simulation_steps(), 0);
+    }
+}

@@ -27,18 +27,31 @@ pub fn steps_for_frame(
     synthesizer_latency: f64,
     target_latency: f64,
 ) -> usize {
-    if synthesizer_latency < target_latency {
-        ((rounded_steps + 1) as f64 * 1.1) as usize
-    } else if synthesizer_latency > target_latency {
-        let adjusted = ((rounded_steps as f64 - 1.0) * 0.9) as i64;
+    checked_steps_for_frame(rounded_steps, synthesizer_latency, target_latency)
+        .expect("frame step count exceeds the supported integer range")
+}
 
-        if adjusted < 0 {
-            0
-        } else {
-            adjusted as usize
+/// Checked form for frame setup. Preserve the reference arithmetic within its
+/// integer range, but reject overflowing addition or saturating float casts.
+pub fn checked_steps_for_frame(
+    rounded_steps: usize,
+    synthesizer_latency: f64,
+    target_latency: f64,
+) -> Option<usize> {
+    if synthesizer_latency < target_latency {
+        let adjusted = rounded_steps.checked_add(1)? as f64 * 1.1;
+        if !adjusted.is_finite() || adjusted >= usize::MAX as f64 {
+            return None;
         }
+        Some(adjusted as usize)
+    } else if synthesizer_latency > target_latency {
+        let adjusted = (rounded_steps as f64 - 1.0) * 0.9;
+        if !adjusted.is_finite() || adjusted >= i64::MAX as f64 {
+            return None;
+        }
+        Some((adjusted as i64).max(0) as usize)
     } else {
-        rounded_steps
+        Some(rounded_steps)
     }
 }
 
@@ -47,6 +60,28 @@ mod tests {
     use super::*;
 
     const TARGET: f64 = 0.1;
+
+    #[test]
+    fn checked_pacing_rejects_unrepresentable_work_without_wrapping() {
+        assert_eq!(checked_steps_for_frame(usize::MAX, 0.0, TARGET), None);
+        let large = (usize::MAX as f64 * 0.95) as usize;
+        assert_eq!(checked_steps_for_frame(large, 0.0, TARGET), None);
+        if usize::BITS == 64 {
+            assert_eq!(checked_steps_for_frame(usize::MAX, 1.0, TARGET), None);
+        }
+        assert_eq!(
+            checked_steps_for_frame(usize::MAX, TARGET, TARGET),
+            Some(usize::MAX)
+        );
+        for steps in [0, 1, 10, 367, 10000] {
+            for latency in [0.0, TARGET, 1.0] {
+                assert_eq!(
+                    checked_steps_for_frame(steps, latency, TARGET),
+                    Some(steps_for_frame(steps, latency, TARGET))
+                );
+            }
+        }
+    }
 
     #[test]
     fn a_frame_on_target_keeps_its_steps() {

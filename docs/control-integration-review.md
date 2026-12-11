@@ -345,3 +345,38 @@ per-frame physics work counts, buffer/data shape, or every extreme finite clock.
 The guard bounds this interpolation-loop hazard, not blocking OS/device calls.
 Actual Windows execution was not available. This follow-up is committed locally;
 the earlier PR description reflects the pushed state until the follow-up is pushed.
+
+## Follow-up: frame work-count overflow (2026-11-23)
+
+A finite 1e30 Hz clock passes f32 clock representation checks but its frame step
+count saturates when cast to usize. A bounded real-simulator setup regression
+reproduced a debug overflow in pacing's rounded_steps + 1, without executing any
+physics loop. In release that unchecked arithmetic could wrap instead. This is a
+separate high-clock failure from the resampling-span hang.
+
+Simulator::start_frame now returns a success boolean. It rejects invalid frame
+times, invalid speed/timestep representations, nonrepresentable rounded counts,
+and nonrepresentable latency-adjusted counts before installing the input clock.
+Failure leaves zero scheduled steps; direct core callers must check the return.
+Zero dt remains accepted with the existing latency-controller behavior.
+checked_steps_for_frame preserves the reference arithmetic in range and exposes
+failure before checked addition or saturating float casts. The existing unchecked
+pacing wrapper remains for callers requiring a value and explicitly panics on
+unsupported counts; production frame setup uses the checked form.
+
+The shared runner distinguishes InvalidFrameSetup, drains/closes audio and returns
+an error before exports. The native window path also checks frame setup. Tests
+cover overflowing setup, invalid frame times, recovery to a valid frame, latency
+branches, synchronous/asynchronous runner closure, zero executed physics steps,
+and a real CLI script preserving an existing WAV. These are representation bounds,
+not practical CPU-time limits: extremely large representable counts can still be
+impractical. The explicit Simulator::step count API and arbitrary mutable state
+are not made generally safe by this change. Low-rate unsupported-span failures
+continue to use their separate status.
+
+Validation: full workspace all-targets debug/release PASS; full audio parity
+135 runs / 5,299,421 samples / all 44 unchanged baselines, every trace row matched;
+core parity 89,640 checkpoints and DSP parity 21,375 outputs bit-identical.
+Windows code/tests host-typechecked in release; no real Windows execution.
+Formatter, whitespace, AGENTS and plan checks passed before commit. Logs:
+/tmp/frame-count-*. No baseline refresh, new performance claim, push or CI trigger.

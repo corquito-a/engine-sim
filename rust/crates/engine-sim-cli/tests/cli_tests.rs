@@ -486,3 +486,34 @@ fn low_rate_resampling_fails_without_replacing_existing_exports() {
     std::fs::remove_file(script).unwrap();
     std::fs::remove_file(wav).unwrap();
 }
+
+#[test]
+fn oversized_frame_count_fails_without_overwriting_audio() {
+    let script = scratch("oversized-frame.mr");
+    let wav = scratch("oversized-frame.wav");
+    let source = std::fs::read_to_string(
+        repo_root().join("rust/crates/engine-sim-script/tests/fixtures/publication/before.mr"),
+    )
+    .unwrap()
+    .replace(
+        "engine e(name: \"first\")",
+        "engine e(name: \"first\", simulation_frequency: 1000000000000000000000000000000.0)",
+    );
+    std::fs::write(&script, source).unwrap();
+    std::fs::write(&wav, b"existing output").unwrap();
+    let output = run(&[
+        script.to_str().unwrap(),
+        "--search",
+        "es",
+        "--seconds",
+        "0.001",
+        "--wav",
+        wav.to_str().unwrap(),
+    ]);
+    let bytes = std::fs::read(&wav).unwrap();
+    std::fs::remove_file(script).unwrap();
+    std::fs::remove_file(wav).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("step count"));
+    assert_eq!(bytes, b"existing output");
+}

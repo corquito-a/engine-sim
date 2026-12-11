@@ -486,10 +486,35 @@ impl Simulator {
         self.steps
     }
 
-    /// `Simulator::startFrame`
-    pub fn start_frame(&mut self, dt: f64) {
+    /// `Simulator::startFrame`. Returns false with zero steps if the frame
+    /// clock or latency-adjusted work count is not representable. No input clock
+    /// is installed on rejection; callers must not report a successful frame.
+    pub fn start_frame(&mut self, dt: f64) -> bool {
         self.simulation_start = Instant::now();
         self.current_iteration = 0;
+        self.steps = 0;
+        let timestep = self.get_timestep();
+        if !dt.is_finite()
+            || dt < 0.0
+            || !self.simulation_speed.is_finite()
+            || self.simulation_speed <= 0.0
+            || !timestep.is_finite()
+            || timestep <= 0.0
+        {
+            return false;
+        }
+        let rounded = ((dt * self.simulation_speed) / timestep).round();
+        if !rounded.is_finite() || rounded < 0.0 || rounded >= usize::MAX as f64 {
+            return false;
+        }
+        let Some(steps) = crate::pacing::checked_steps_for_frame(
+            rounded as usize,
+            self.get_synthesizer_latency(),
+            self.target_synthesizer_latency,
+        ) else {
+            return false;
+        };
+        self.steps = steps;
 
         let input_sample_rate = self.simulation_frequency * self.simulation_speed;
         if self.async_audio() {
@@ -498,19 +523,12 @@ impl Simulator {
             self.synthesizer.set_input_sample_rate(input_sample_rate);
         }
 
-        let timestep = self.get_timestep();
-        let rounded_steps = ((dt * self.simulation_speed) / timestep).round() as usize;
-        self.steps = crate::pacing::steps_for_frame(
-            rounded_steps,
-            self.get_synthesizer_latency(),
-            self.target_synthesizer_latency,
-        );
-
         if self.steps > 0 {
             for intake in self.engine.intakes.iter_mut() {
                 intake.flow_rate = 0.0;
             }
         }
+        true
     }
 
     /// Runs exactly `steps` simulation steps of the current timestep. This is

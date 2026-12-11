@@ -302,6 +302,7 @@ pub enum StopReason {
     Cancelled,
     FrameLimit,
     UnsupportedInputRate,
+    InvalidFrameSetup,
 }
 
 /// What one run produced: the per-frame numbers, the counts, and the wall time.
@@ -325,6 +326,9 @@ impl Run {
     /// Reject safety-guard exhaustion before exporting a misleading partial run.
     /// Cancellation is intentional and remains the front end's responsibility.
     pub fn ensure_complete(&self) -> Result<(), String> {
+        if self.stop_reason == StopReason::InvalidFrameSetup {
+            return Err("frame clock or step count is outside the supported range".to_string());
+        }
         if self.stop_reason == StopReason::UnsupportedInputRate {
             return Err("audio input rate requires an unsupported resampling span".to_string());
         }
@@ -589,7 +593,10 @@ pub fn simulate(
             break;
         }
 
-        simulator.start_frame(frame_time);
+        if !simulator.start_frame(frame_time) {
+            run.stop_reason = StopReason::InvalidFrameSetup;
+            break;
+        }
 
         let steps = simulator.simulation_steps();
         while simulator.simulate_step() {}

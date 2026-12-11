@@ -541,7 +541,9 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
 
         let started = std::time::Instant::now();
 
-        simulator.start_frame(frame_time);
+        if !simulator.start_frame(frame_time) {
+            return Err("frame clock or step count is outside the supported range".to_string());
+        }
         let steps = simulator.simulation_steps();
         while simulator.simulate_step() {}
 

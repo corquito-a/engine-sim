@@ -1735,3 +1735,14 @@ renders. DSP parity matched 21,375 outputs; core parity matched 89,640 checkpoin
 Debug/release workspace tests passed (release rerun after competing-build timeout).
 Details and boundaries: docs/control-integration-review.md, low-rate follow-up.
 This note does not alter the six-step performance table or its historical evidence.
+
+### Frame-count representation inspection (2026-11-23)
+
+Checked frame setup now rejects float-to-step-count saturation and pacing
+addition/conversion overflow before entering a physics loop. Supported-range
+arithmetic remains unchanged; this is not a practical work/time budget. Full
+workspace debug/release tests passed; audio parity matched 135 runs, 5,299,421
+samples and all 44 unchanged baselines. Core parity matched 89,640 checkpoints;
+DSP matched 21,375 outputs. See docs/control-integration-review.md for the bounded
+reproduction, caller-return contract and remaining limits. Historical performance
+table and evidence are unchanged.
