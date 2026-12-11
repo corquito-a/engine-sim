@@ -86,6 +86,7 @@ struct Msg {
     l_param: Lparam,
     time: u32,
     pt: Point,
+    private: u32,
 }
 
 /// `RECT`.
@@ -123,9 +124,12 @@ struct BitmapInfo {
     colours: [u32; 1],
 }
 
+#[cfg(not(test))]
 #[link(name = "user32")]
 extern "system" {
     fn RegisterClassW(class: *const WndClassW) -> u16;
+    fn UnregisterClassW(name: *const u16, instance: Hinstance) -> i32;
+    fn IsWindow(hwnd: Hwnd) -> i32;
     fn CreateWindowExW(
         ex_style: u32,
         class_name: *const u16,
@@ -146,7 +150,6 @@ extern "system" {
     fn PeekMessageW(msg: *mut Msg, hwnd: Hwnd, min: u32, max: u32, remove: u32) -> i32;
     fn TranslateMessage(msg: *const Msg) -> i32;
     fn DispatchMessageW(msg: *const Msg) -> Lresult;
-    fn PostQuitMessage(code: i32);
     fn DestroyWindow(hwnd: Hwnd) -> i32;
     fn ValidateRect(hwnd: Hwnd, rect: *const Rect) -> i32;
     fn GetDC(hwnd: Hwnd) -> Hdc;
@@ -161,6 +164,7 @@ extern "system" {
     fn SetProcessDPIAware() -> i32;
 }
 
+#[cfg(not(test))]
 #[link(name = "gdi32")]
 extern "system" {
     fn CreateDIBSection(
@@ -186,8 +190,10 @@ extern "system" {
     ) -> i32;
     fn DeleteObject(object: isize) -> i32;
     fn DeleteDC(dc: Hdc) -> i32;
+    fn GdiFlush() -> i32;
 }
 
+#[cfg(not(test))]
 #[link(name = "kernel32")]
 extern "system" {
     fn GetModuleHandleW(name: *const u16) -> Hinstance;
@@ -204,10 +210,9 @@ unsafe extern "system" fn wnd_proc(
             DestroyWindow(hwnd);
             0
         }
-        WM_DESTROY => {
-            PostQuitMessage(0);
-            0
-        }
+        // pump observes destruction with IsWindow. Do not leave a thread-wide
+        // WM_QUIT behind when a failed open or Drop destroys this window.
+        WM_DESTROY => 0,
         // The loop blits every frame, so a paint message only has to be
         // validated: drawing here as well would be a second, racy copy.
         WM_PAINT => {
@@ -221,6 +226,8 @@ unsafe extern "system" fn wnd_proc(
 /// An open window and the memory bitmap its frames are copied into.
 pub struct Window {
     hwnd: Hwnd,
+    instance: Hinstance,
+    class_name: Vec<u16>,
     memory_dc: Hdc,
     bitmap: Hbitmap,
     /// What `SelectObject` displaced -- the DC's stock 1x1 bitmap. Kept so the
@@ -235,14 +242,27 @@ pub struct Window {
     keys: &'static [Key],
 }
 
-// The window handle and the bitmap are process-wide resources, not thread-local
-// state; `Send` is what lets the shell run the loop on whatever thread main is.
-unsafe impl Send for Window {}
+// No unsafe Send/Sync implementation: HWND/message-pump ownership is tied to
+// the creating thread, as is destruction. The raw DIB pointer keeps this !Send.
 
 impl Window {
     /// Opens a window whose *client* area is `width` by `height` pixels, centred
     /// on the primary monitor.
     pub fn open(title: &str, width: usize, height: usize) -> Result<Self, String> {
+        if width == 0
+            || height == 0
+            || width > i32::MAX as usize
+            || height > i32::MAX as usize
+            || width
+                .checked_mul(height)
+                .and_then(|n| n.checked_mul(4))
+                .is_none_or(|n| n > isize::MAX as usize)
+        {
+            return Err("window dimensions are not representable".to_string());
+        }
+        if title.contains('\0') {
+            return Err("window title contains NUL".to_string());
+        }
         unsafe {
             // Without this, Windows treats the process as DPI-unaware on a display
             // set above 100 % and *stretches* the finished window: the frame is
@@ -261,7 +281,6 @@ impl Window {
             }
 
             let class = "EngineSimShell\0".encode_utf16().collect::<Vec<u16>>();
-            let class = Box::leak(class.into_boxed_slice());
 
             let window_class = WndClassW {
                 style: CS_HREDRAW | CS_VREDRAW,
@@ -280,6 +299,20 @@ impl Window {
                 return Err("RegisterClassW failed (is a window already open?)".to_string());
             }
 
+            // From registration onward, every acquired resource has one owner,
+            // including on early returns from any later setup step.
+            let mut window = Self {
+                hwnd: 0,
+                instance,
+                class_name: class,
+                memory_dc: 0,
+                bitmap: 0,
+                previous_bitmap: 0,
+                bits: ptr::null_mut(),
+                width,
+                height,
+                keys: crate::keymap::all_keys(),
+            };
             let title = format!("{title}\0").encode_utf16().collect::<Vec<u16>>();
 
             // The client area is what the framebuffer covers, so the window is
@@ -298,17 +331,25 @@ impl Window {
             if AdjustWindowRectEx(&mut client, style, 0, 0) == 0 {
                 return Err("AdjustWindowRectEx failed".to_string());
             }
-            let frame_width = client.right - client.left;
-            let frame_height = client.bottom - client.top;
+            let frame_width = client
+                .right
+                .checked_sub(client.left)
+                .filter(|&n| n > 0)
+                .ok_or_else(|| "invalid adjusted window width".to_string())?;
+            let frame_height = client
+                .bottom
+                .checked_sub(client.top)
+                .filter(|&n| n > 0)
+                .ok_or_else(|| "invalid adjusted window height".to_string())?;
 
             let screen_width = GetSystemMetrics(SM_CXSCREEN);
             let screen_height = GetSystemMetrics(SM_CYSCREEN);
-            let x = ((screen_width - frame_width) / 2).max(0);
-            let y = ((screen_height - frame_height) / 2).max(0);
+            let x = ((i64::from(screen_width) - i64::from(frame_width)) / 2).max(0) as i32;
+            let y = ((i64::from(screen_height) - i64::from(frame_height)) / 2).max(0) as i32;
 
             let hwnd = CreateWindowExW(
                 0,
-                class.as_ptr(),
+                window.class_name.as_ptr(),
                 title.as_ptr(),
                 style,
                 x,
@@ -323,6 +364,8 @@ impl Window {
             if hwnd == 0 {
                 return Err("CreateWindowExW failed".to_string());
             }
+
+            window.hwnd = hwnd;
 
             ShowWindow(hwnd, SW_SHOW);
             UpdateWindow(hwnd);
@@ -352,30 +395,29 @@ impl Window {
             };
 
             let screen_dc = GetDC(hwnd);
+            if screen_dc == 0 {
+                return Err("GetDC failed".to_string());
+            }
             let mut bits: *mut c_void = ptr::null_mut();
             let bitmap = CreateDIBSection(screen_dc, &info, DIB_RGB_COLORS, &mut bits, 0, 0);
             ReleaseDC(hwnd, screen_dc);
+            window.bitmap = bitmap;
             if bitmap == 0 || bits.is_null() {
                 return Err("CreateDIBSection failed".to_string());
             }
 
             let memory_dc = CreateCompatibleDC(0);
+            window.memory_dc = memory_dc;
             if memory_dc == 0 {
-                DeleteObject(bitmap);
                 return Err("CreateCompatibleDC failed".to_string());
             }
             let previous_bitmap = SelectObject(memory_dc, bitmap);
-
-            Ok(Self {
-                hwnd,
-                memory_dc,
-                bitmap,
-                previous_bitmap,
-                bits: bits as *mut u8,
-                width,
-                height,
-                keys: crate::keymap::all_keys(),
-            })
+            if previous_bitmap == 0 || previous_bitmap == -1 {
+                return Err("SelectObject failed".to_string());
+            }
+            window.previous_bitmap = previous_bitmap;
+            window.bits = bits.cast();
+            Ok(window)
         }
     }
 
@@ -383,6 +425,10 @@ impl Window {
     /// been destroyed, which is what ends the frame loop.
     pub fn pump(&mut self) -> bool {
         unsafe {
+            if self.hwnd == 0 || IsWindow(self.hwnd) == 0 {
+                self.hwnd = 0;
+                return false;
+            }
             let mut msg = Msg {
                 hwnd: 0,
                 message: 0,
@@ -390,16 +436,21 @@ impl Window {
                 l_param: 0,
                 time: 0,
                 pt: Point { x: 0, y: 0 },
+                private: 0,
             };
 
             while PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) != 0 {
                 if msg.message == WM_QUIT {
-                    // `PostQuitMessage` from `WM_DESTROY`: the window is gone and
-                    // the loop that called this is over.
+                    // Respect an external thread quit, but retain the live HWND
+                    // so Drop can still destroy it.
                     return false;
                 }
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
+                if IsWindow(self.hwnd) == 0 {
+                    self.hwnd = 0;
+                    return false;
+                }
             }
 
             true
@@ -412,7 +463,7 @@ impl Window {
     /// frame loop is a window that vanishes, and a display with an unusual DPI
     /// setting is not a bug worth crashing over.
     pub fn present(&mut self, frame: &Framebuffer) {
-        if (frame.width(), frame.height()) != (self.width, self.height) {
+        if self.hwnd == 0 || (frame.width(), frame.height()) != (self.width, self.height) {
             return;
         }
 
@@ -441,6 +492,9 @@ impl Window {
             }
 
             let dc = GetDC(self.hwnd);
+            if dc == 0 {
+                return;
+            }
             BitBlt(
                 dc,
                 0,
@@ -452,6 +506,10 @@ impl Window {
                 0,
                 SRCCOPY,
             );
+            // GDI may batch the blit and retain access to the DIB. Complete
+            // this thread's batch before a later frame overwrites its pixels.
+            // A zero result reports a batch error, not an unexecuted batch.
+            GdiFlush();
             ReleaseDC(self.hwnd, dc);
         }
     }
@@ -498,10 +556,24 @@ impl Drop for Window {
             // The bitmap is still selected into the memory DC, and `DeleteObject`
             // fails on a selected object -- which would leak it along with the DC.
             // Hand the DC its own bitmap back first, in the order GDI requires.
-            SelectObject(self.memory_dc, self.previous_bitmap);
-            DeleteObject(self.bitmap);
-            DeleteDC(self.memory_dc);
-            DestroyWindow(self.hwnd);
+            if self.bitmap != 0 {
+                GdiFlush();
+            }
+            if self.memory_dc != 0 {
+                if self.previous_bitmap != 0 {
+                    SelectObject(self.memory_dc, self.previous_bitmap);
+                }
+                // Destroy the DC before the bitmap even if restoring selection
+                // failed, so it cannot still own the bitmap we are deleting.
+                DeleteDC(self.memory_dc);
+            }
+            if self.bitmap != 0 {
+                DeleteObject(self.bitmap);
+            }
+            if self.hwnd != 0 {
+                DestroyWindow(self.hwnd);
+            }
+            UnregisterClassW(self.class_name.as_ptr(), self.instance);
         }
     }
 }
@@ -532,6 +604,7 @@ mod tests {
         assert_eq!(offset_of!(Msg, l_param), 24);
         assert_eq!(offset_of!(Msg, time), 32);
         assert_eq!(offset_of!(Msg, pt), 36);
+        assert_eq!(offset_of!(Msg, private), 44);
 
         assert_eq!(size_of::<WndClassW>(), 72);
         assert_eq!(offset_of!(WndClassW, style), 0);
@@ -551,6 +624,13 @@ mod tests {
         assert_eq!(offset_of!(BitmapInfo, colours), 40);
     }
 
+    #[cfg(target_pointer_width = "32")]
+    #[test]
+    fn msg_layout_includes_reserved_dword_on_32_bit_targets() {
+        assert_eq!(size_of::<Msg>(), 32);
+        assert_eq!(offset_of!(Msg, private), 28);
+    }
+
     #[test]
     fn win32_window_and_gdi_constants_match_sdk() {
         assert_eq!(WS_OVERLAPPEDWINDOW, 0x00CA_0000);
@@ -562,5 +642,453 @@ mod tests {
         assert_eq!(SRCCOPY, 0x00CC_0020);
         assert_eq!(IDC_ARROW, 32512);
         assert_eq!(PLACE_BY_WINDOWS, -2147483648);
+    }
+}
+
+#[cfg(test)]
+use fake::*;
+#[cfg(test)]
+#[allow(non_snake_case, dead_code)]
+mod fake {
+    use super::*;
+    use std::cell::RefCell;
+    #[derive(Default)]
+    pub struct State {
+        pub fail: &'static str,
+        pub calls: Vec<&'static str>,
+        pub registered: bool,
+        pub alive: bool,
+        pub bitmap: bool,
+        pub dc: bool,
+        pub selected: bool,
+        pub screen_dcs: usize,
+        pub pixels: Vec<u8>,
+        pub messages: std::collections::VecDeque<u32>,
+        pub pending_blits: usize,
+        pub displayed: Vec<Vec<u8>>,
+    }
+    thread_local! { pub static STATE: RefCell<State> = RefCell::new(State::default()); }
+    fn call(name: &'static str) -> bool {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.calls.push(name);
+            s.fail != name
+        })
+    }
+    pub unsafe fn SetProcessDPIAware() -> i32 {
+        1
+    }
+    pub unsafe fn GetModuleHandleW(_: *const u16) -> Hinstance {
+        if call("module") {
+            1
+        } else {
+            0
+        }
+    }
+    pub unsafe fn LoadCursorW(_: Hinstance, _: usize) -> isize {
+        1
+    }
+    pub unsafe fn RegisterClassW(_: *const WndClassW) -> u16 {
+        if !call("register") {
+            return 0;
+        }
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.registered {
+                0
+            } else {
+                s.registered = true;
+                1
+            }
+        })
+    }
+    pub unsafe fn UnregisterClassW(_: *const u16, _: Hinstance) -> i32 {
+        call("unregister");
+        STATE.with(|s| s.borrow_mut().registered = false);
+        1
+    }
+    pub unsafe fn AdjustWindowRectEx(rect: *mut Rect, _: u32, _: i32, _: u32) -> i32 {
+        if STATE.with(|s| s.borrow().fail == "adjust_overflow") {
+            (*rect).left = i32::MIN;
+            (*rect).right = i32::MAX;
+        }
+        i32::from(call("adjust"))
+    }
+    pub unsafe fn GetSystemMetrics(_: i32) -> i32 {
+        1920
+    }
+    pub unsafe fn CreateWindowExW(
+        _: u32,
+        _: *const u16,
+        _: *const u16,
+        _: u32,
+        _: i32,
+        _: i32,
+        _: i32,
+        _: i32,
+        _: Hwnd,
+        _: isize,
+        _: Hinstance,
+        _: *mut c_void,
+    ) -> Hwnd {
+        if !call("window") {
+            return 0;
+        }
+        STATE.with(|s| s.borrow_mut().alive = true);
+        10
+    }
+    pub unsafe fn ShowWindow(_: Hwnd, _: i32) -> i32 {
+        1
+    }
+    pub unsafe fn UpdateWindow(_: Hwnd) -> i32 {
+        1
+    }
+    pub unsafe fn SetFocus(_: Hwnd) -> Hwnd {
+        10
+    }
+    pub unsafe fn GetDC(_: Hwnd) -> Hdc {
+        if !call("getdc") {
+            return 0;
+        }
+        STATE.with(|s| s.borrow_mut().screen_dcs += 1);
+        40
+    }
+    pub unsafe fn ReleaseDC(_: Hwnd, _: Hdc) -> i32 {
+        call("release");
+        STATE.with(|s| s.borrow_mut().screen_dcs -= 1);
+        1
+    }
+    pub unsafe fn CreateDIBSection(
+        _: Hdc,
+        info: *const BitmapInfo,
+        _: u32,
+        bits: *mut *mut c_void,
+        _: isize,
+        _: u32,
+    ) -> Hbitmap {
+        if !call("bitmap") {
+            return 0;
+        }
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.bitmap = true;
+            s.pixels.resize(
+                (*info).header.width as usize * (-(*info).header.height) as usize * 4,
+                0,
+            );
+            if s.fail != "null_bits" {
+                *bits = s.pixels.as_mut_ptr().cast();
+            }
+        });
+        20
+    }
+    pub unsafe fn CreateCompatibleDC(_: Hdc) -> Hdc {
+        if !call("dc") {
+            return 0;
+        }
+        STATE.with(|s| s.borrow_mut().dc = true);
+        30
+    }
+    pub unsafe fn SelectObject(_: Hdc, object: isize) -> isize {
+        if !call("select") {
+            return 0;
+        }
+        STATE.with(|s| s.borrow_mut().selected = object == 20);
+        50
+    }
+    pub unsafe fn DeleteObject(_: isize) -> i32 {
+        call("delete_bitmap");
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.selected {
+                0
+            } else {
+                s.bitmap = false;
+                1
+            }
+        })
+    }
+    pub unsafe fn DeleteDC(_: Hdc) -> i32 {
+        call("delete_dc");
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.dc = false;
+            s.selected = false;
+        });
+        1
+    }
+    pub unsafe fn DestroyWindow(_: Hwnd) -> i32 {
+        call("destroy");
+        let alive = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            std::mem::replace(&mut s.alive, false)
+        });
+        if alive {
+            wnd_proc(10, WM_DESTROY, 0, 0);
+        }
+        i32::from(alive)
+    }
+    pub unsafe fn IsWindow(_: Hwnd) -> i32 {
+        STATE.with(|s| i32::from(s.borrow().alive))
+    }
+    pub unsafe fn PostQuitMessage(_: i32) {
+        STATE.with(|s| s.borrow_mut().messages.push_back(WM_QUIT));
+    }
+    pub unsafe fn PeekMessageW(msg: *mut Msg, _: Hwnd, min: u32, max: u32, _: u32) -> i32 {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            let pos = s
+                .messages
+                .iter()
+                .position(|&m| (min == 0 && max == 0) || (m >= min && m <= max));
+            if let Some(pos) = pos {
+                (*msg).message = s.messages.remove(pos).unwrap();
+                1
+            } else {
+                0
+            }
+        })
+    }
+    pub unsafe fn TranslateMessage(_: *const Msg) -> i32 {
+        1
+    }
+    pub unsafe fn DispatchMessageW(msg: *const Msg) -> Lresult {
+        wnd_proc(10, (*msg).message, 0, 0)
+    }
+    pub unsafe fn DefWindowProcW(_: Hwnd, _: u32, _: Wparam, _: Lparam) -> Lresult {
+        0
+    }
+    pub unsafe fn ValidateRect(_: Hwnd, _: *const Rect) -> i32 {
+        1
+    }
+    pub unsafe fn GetClientRect(_: Hwnd, rect: *mut Rect) -> i32 {
+        (*rect).right = 32;
+        (*rect).bottom = 24;
+        1
+    }
+    pub unsafe fn BitBlt(
+        _: Hdc,
+        _: i32,
+        _: i32,
+        _: i32,
+        _: i32,
+        _: Hdc,
+        _: i32,
+        _: i32,
+        _: u32,
+    ) -> i32 {
+        let success = call("blit");
+        if success {
+            STATE.with(|s| s.borrow_mut().pending_blits += 1);
+        }
+        i32::from(success)
+    }
+    pub unsafe fn GdiFlush() -> i32 {
+        let success = call("flush");
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            let count = std::mem::take(&mut s.pending_blits);
+            let pixels = s.pixels.clone();
+            for _ in 0..count {
+                s.displayed.push(pixels.clone());
+            }
+        });
+        i32::from(success)
+    }
+    pub unsafe fn GetActiveWindow() -> Hwnd {
+        10
+    }
+    pub unsafe fn GetAsyncKeyState(_: i32) -> i16 {
+        0
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    fn reset() {
+        STATE.with(|s| *s.borrow_mut() = State::default());
+    }
+    fn assert_released() {
+        STATE.with(|s| {
+            let s = s.borrow();
+            assert!(!s.alive, "window leaked: {:?}", s.calls);
+            assert!(!s.registered, "class leaked: {:?}", s.calls);
+            assert!(!s.bitmap, "bitmap leaked: {:?}", s.calls);
+            assert!(!s.dc, "memory DC leaked: {:?}", s.calls);
+            assert_eq!(s.screen_dcs, 0);
+        });
+    }
+    #[test]
+    fn deferred_blits_finish_before_the_dib_is_rewritten() {
+        reset();
+        let mut window = Window::open("test", 32, 24).unwrap();
+        let mut frame = Framebuffer::new(32, 24);
+        frame.clear(crate::framebuffer::Rgba8::rgb(11, 22, 33));
+        window.present(&frame);
+        frame.clear(crate::framebuffer::Rgba8::rgb(44, 55, 66));
+        window.present(&frame);
+        // Force any leftover fake batch to execute. Without synchronization,
+        // both operations read the second frame's overwritten DIB storage.
+        unsafe {
+            GdiFlush();
+        }
+        STATE.with(|s| {
+            let s = s.borrow();
+            assert_eq!(s.displayed.len(), 2);
+            assert_eq!(&s.displayed[0][..4], &[33, 22, 11, 255]);
+            assert_eq!(&s.displayed[1][..4], &[66, 55, 44, 255]);
+            assert_eq!(s.pending_blits, 0);
+        });
+    }
+    #[test]
+    fn drop_finishes_pending_gdi_access_before_destroying_bitmap() {
+        reset();
+        let window = Window::open("test", 32, 24).unwrap();
+        // Queue a raw fake GDI operation without present's normal flush so the
+        // destructor's synchronization is independently exercised.
+        unsafe {
+            let dc = GetDC(window.hwnd);
+            BitBlt(dc, 0, 0, 32, 24, window.memory_dc, 0, 0, SRCCOPY);
+            ReleaseDC(window.hwnd, dc);
+        }
+        STATE.with(|s| assert_eq!(s.borrow().pending_blits, 1));
+        drop(window);
+        STATE.with(|s| {
+            let s = s.borrow();
+            assert_eq!(s.pending_blits, 0);
+            assert_eq!(s.displayed.len(), 1);
+            let flush = s.calls.iter().position(|&c| c == "flush").unwrap();
+            let deleted = s.calls.iter().position(|&c| c == "delete_bitmap").unwrap();
+            assert!(flush < deleted);
+        });
+        assert_released();
+    }
+
+    #[test]
+    fn failed_blit_or_flush_releases_dc_and_allows_a_later_frame() {
+        for failure in ["blit", "flush"] {
+            reset();
+            let mut window = Window::open("test", 32, 24).unwrap();
+            let mut frame = Framebuffer::new(32, 24);
+            frame.clear(crate::framebuffer::Rgba8::rgb(1, 2, 3));
+            STATE.with(|s| s.borrow_mut().fail = failure);
+            window.present(&frame);
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                assert_eq!(s.screen_dcs, 0);
+                assert_eq!(s.pending_blits, 0);
+                s.fail = "";
+            });
+            frame.clear(crate::framebuffer::Rgba8::rgb(4, 5, 6));
+            window.present(&frame);
+            STATE.with(|s| {
+                let s = s.borrow();
+                assert_eq!(&s.displayed.last().unwrap()[..4], &[6, 5, 4, 255]);
+                assert_eq!(s.screen_dcs, 0);
+            });
+            drop(window);
+            assert_released();
+        }
+    }
+
+    #[test]
+    fn presentation_getdc_failure_does_not_blit_or_release_an_unowned_dc() {
+        reset();
+        let mut window = Window::open("test", 32, 24).unwrap();
+        STATE.with(|s| s.borrow_mut().fail = "getdc");
+        window.present(&Framebuffer::new(32, 24));
+        STATE.with(|s| assert!(!s.borrow().calls.contains(&"blit")));
+        drop(window);
+        assert_released();
+    }
+    #[test]
+    fn successful_presentation_converts_rgba_and_releases_screen_dc() {
+        reset();
+        let mut window = Window::open("test", 32, 24).unwrap();
+        let mut frame = Framebuffer::new(32, 24);
+        frame.clear(crate::framebuffer::Rgba8::rgb(11, 22, 33));
+        window.present(&frame);
+        STATE.with(|s| {
+            let s = s.borrow();
+            assert!(s
+                .pixels
+                .chunks_exact(4)
+                .all(|pixel| pixel == [33, 22, 11, 255]));
+            assert_eq!(s.screen_dcs, 0);
+        });
+    }
+    #[test]
+    fn invalid_dimensions_and_nul_title_are_rejected_before_platform_calls() {
+        for (width, height) in [(0, 24), (32, 0), (usize::MAX, 24), (32, usize::MAX)] {
+            reset();
+            assert!(Window::open("test", width, height).is_err());
+            STATE.with(|s| assert!(s.borrow().calls.is_empty()));
+        }
+        reset();
+        assert!(Window::open("bad\0title", 32, 24).is_err());
+        STATE.with(|s| assert!(s.borrow().calls.is_empty()));
+    }
+    #[test]
+    fn external_quit_still_destroys_the_live_window_on_drop() {
+        reset();
+        let mut window = Window::open("test", 32, 24).unwrap();
+        STATE.with(|s| s.borrow_mut().messages.push_back(WM_QUIT));
+        assert!(!window.pump());
+        drop(window);
+        assert_released();
+    }
+    #[test]
+    fn window_is_not_send_or_sync() {
+        // These infer the unit implementation only if the auto-trait is absent;
+        // adding an unsafe Send/Sync impl makes the expression ambiguous.
+        trait NotSend<A> {
+            fn check() {}
+        }
+        impl<T: ?Sized> NotSend<()> for T {}
+        impl<T: ?Sized + Send> NotSend<u8> for T {}
+        let _ = <Window as NotSend<_>>::check;
+        trait NotSync<A> {
+            fn check() {}
+        }
+        impl<T: ?Sized> NotSync<()> for T {}
+        impl<T: ?Sized + Sync> NotSync<u8> for T {}
+        let _ = <Window as NotSync<_>>::check;
+    }
+
+    #[test]
+    fn every_partial_open_failure_releases_owned_resources() {
+        for failure in [
+            "module",
+            "register",
+            "adjust",
+            "adjust_overflow",
+            "window",
+            "getdc",
+            "bitmap",
+            "null_bits",
+            "dc",
+            "select",
+        ] {
+            reset();
+            STATE.with(|s| s.borrow_mut().fail = failure);
+            assert!(Window::open("test", 32, 24).is_err(), "{failure} must fail");
+            assert_released();
+        }
+    }
+    #[test]
+    fn repeated_open_drop_and_message_close_do_not_poison_next_window() {
+        reset();
+        for close_message in [false, true, false] {
+            let mut window = Window::open("test", 32, 24).unwrap();
+            assert!(window.pump());
+            if close_message {
+                STATE.with(|s| s.borrow_mut().messages.push_back(WM_CLOSE));
+                assert!(!window.pump());
+                assert!(!window.pump());
+            }
+            drop(window);
+            assert_released();
+        }
     }
 }

@@ -242,3 +242,95 @@ fn invalid_shell_option_combinations_fail_with_context() {
     assert!(!tiny.status.success());
     assert!(stderr(&tiny).contains("64x64"));
 }
+
+#[test]
+fn image_limit_does_not_freeze_the_held_key_schedule_for_the_rest_of_the_run() {
+    let frame = scratch("control-cap.ppm");
+    let csv = scratch("control-cap.csv");
+    let output = run(&[
+        "--frames",
+        "1",
+        "--hold",
+        "S@0:0.02,R@0:0.02",
+        "--out",
+        frame.to_str().unwrap(),
+        "--csv",
+        csv.to_str().unwrap(),
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("rendered 1 frame(s)"));
+    let text = std::fs::read_to_string(&csv).unwrap();
+    let throttle: Vec<f64> = text
+        .lines()
+        .skip(1)
+        .map(|line| line.split(',').nth(5).unwrap().parse().unwrap())
+        .collect();
+    assert!(throttle.len() > 3);
+    assert!(throttle[0] < 1.0);
+    // CSV reports the plate, where 1 is closed, not the speed-control target.
+    assert!(
+        *throttle.last().unwrap() > 0.99,
+        "schedule release must outlive image budget: {throttle:?}"
+    );
+    std::fs::remove_file(frame).unwrap();
+    std::fs::remove_file(csv).unwrap();
+}
+
+/// Invalid dimensions must fail before a script is loaded or an output is opened.
+#[test]
+fn invalid_dimensions_report_an_error_without_creating_output() {
+    let path = scratch("invalid-dimensions.ppm");
+    for mode in ["--still", "--headless", "--selftest"] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_engine-sim-shell"));
+        command.args(["--width", &usize::MAX.to_string(), "--height", "64", mode]);
+        match mode {
+            "--still" => {
+                command.arg(&path);
+            }
+            "--headless" => {
+                command.args(["--frames", "1", "--out"]).arg(&path);
+            }
+            _ => {}
+        }
+        let output = command.output().expect("binary runs");
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        assert!(stderr(&output).contains("frame dimensions are not representable"));
+        assert!(!path.exists());
+    }
+}
+
+#[test]
+fn failed_headless_images_fail_the_run_once_without_success_report() {
+    // A regular file cannot be used as an output directory, on any host.
+    let parent = scratch("not-a-directory");
+    std::fs::write(&parent, b"sentinel").unwrap();
+    let path = parent.join("frame.ppm");
+    let wav = scratch("image-failure.wav");
+    let csv = scratch("image-failure.csv");
+    std::fs::write(&wav, b"existing wav").unwrap();
+    std::fs::write(&csv, b"existing csv").unwrap();
+    for every in [false, true] {
+        let mut arguments = vec![
+            "--out",
+            path.to_str().unwrap(),
+            "--wav",
+            wav.to_str().unwrap(),
+            "--csv",
+            csv.to_str().unwrap(),
+        ];
+        if every {
+            arguments.push("--every");
+        }
+        let output = run(&arguments);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        assert_eq!(stderr(&output).matches("engine-sim-shell:").count(), 1);
+        assert!(stderr(&output).contains(parent.to_str().unwrap()));
+        assert!(!stdout(&output).contains("rendered 12 frame(s)"));
+    }
+    assert_eq!(std::fs::read(&parent).unwrap(), b"sentinel");
+    assert_eq!(std::fs::read(&wav).unwrap(), b"existing wav");
+    assert_eq!(std::fs::read(&csv).unwrap(), b"existing csv");
+    std::fs::remove_file(parent).unwrap();
+    std::fs::remove_file(wav).unwrap();
+    std::fs::remove_file(csv).unwrap();
+}

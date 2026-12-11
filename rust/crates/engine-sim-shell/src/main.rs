@@ -189,6 +189,18 @@ impl ShellOptions {
         if shell.width < 64 || shell.height < 64 {
             return Err("a frame smaller than 64x64 cannot hold the dashboard".to_string());
         }
+        // Drawing uses signed 32-bit coordinates and Vec byte offsets must fit
+        // isize. Check before any still/headless allocation, not only Window::open.
+        let frame_bytes = shell
+            .width
+            .checked_mul(shell.height)
+            .and_then(|n| n.checked_mul(4));
+        if shell.width > i32::MAX as usize
+            || shell.height > i32::MAX as usize
+            || frame_bytes.map_or(true, |bytes| bytes > isize::MAX as usize)
+        {
+            return Err("frame dimensions are not representable".to_string());
+        }
         if shell.headless && shell.frames == 0 {
             return Err("--headless needs --frames <n>".to_string());
         }
@@ -280,6 +292,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         every: shell.every,
         out: shell.out.clone().unwrap_or_else(|| "out.ppm".to_string()),
         written: 0,
+        output_error: None,
         held: shell.hold.clone(),
         controls: controls_for(&options),
         frame_time: 1.0 / options.fps,
@@ -295,6 +308,11 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     }
 
     let run = simulate(&mut simulator, &options, &mut sink, &mut renderer);
+    // Controller cannot return errors. Preserve the first image failure until
+    // simulation completes, then fail before exports or a success summary.
+    if let Some(error) = renderer.output_error {
+        return Err(error);
+    }
     // The dyno line is the driver's, not the command line's: `--hold D` engages it
     // without `--dyno`, and then the summary's own guess would be wrong.
     let dyno_rpm = engine_sim_core::units::to_rpm(renderer.controls.dyno_speed);
@@ -348,6 +366,7 @@ struct HeadlessRenderer {
     every: bool,
     out: String,
     written: usize,
+    output_error: Option<String>,
     /// Keys to hold, when `--hold` was given. `Some` means the control path runs at
     /// all: without it, a headless run is the command line's, with the shell only
     /// drawing.
@@ -359,10 +378,6 @@ struct HeadlessRenderer {
 
 impl Controller for HeadlessRenderer {
     fn frame(&mut self, simulator: &mut Simulator, engine_time: f64) {
-        if self.remaining == 0 {
-            return;
-        }
-
         // The same control path the window uses, driven by a fixed set of keys --
         // which is how the throttle, the starter and the gearbox are tested on a
         // machine that has no keyboard to press them on.
@@ -389,6 +404,12 @@ impl Controller for HeadlessRenderer {
             }
         }
 
+        // --frames caps image production, not the run's key schedule. Releases
+        // must still reach the engine when no more screenshots are requested.
+        if self.remaining == 0 || self.output_error.is_some() {
+            return;
+        }
+
         let readout =
             Readout::from_simulator(simulator, engine_time).driven(Driven::from(&self.controls));
         self.history.push(&readout);
@@ -402,7 +423,8 @@ impl Controller for HeadlessRenderer {
             self.out.clone()
         };
         if let Err(error) = std::fs::write(&path, self.frame.to_ppm()) {
-            eprintln!("engine-sim-shell: {path}: {error}");
+            self.output_error = Some(format!("{path}: {error}"));
+            return;
         }
 
         self.written += 1;
@@ -487,7 +509,6 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
 
     let frame_time = 1.0 / options.fps;
     let mut engine_time = 0.0;
-    let mut buffer = [0i16; 8192];
     let opened = std::time::Instant::now();
     let mut frames = 0usize;
     let mut audio_samples = 0usize;
@@ -524,20 +545,22 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
         while simulator.simulate_step() {}
 
         simulator.collect_audio_block();
-        let collected = simulator.read_audio_output(&mut buffer);
-        audio_samples += collected;
-        if let Some(sink) = audio.as_mut() {
-            audio_queued += sink.write(&buffer[..collected]);
-        }
+        let (read, queued) = engine_sim_shell::audio_output::drain_audio(
+            &mut simulator,
+            audio.as_mut().map(|sink| sink as &mut dyn AudioSink),
+        );
+        audio_samples += read;
+        audio_queued += queued;
         simulator.end_frame();
 
         let produced = simulator.render_audio_block();
         if !options.async_audio {
-            let read = simulator.read_audio_output(&mut buffer);
+            let (read, queued) = engine_sim_shell::audio_output::drain_audio(
+                &mut simulator,
+                audio.as_mut().map(|sink| sink as &mut dyn AudioSink),
+            );
             audio_samples += read;
-            if let Some(sink) = audio.as_mut() {
-                audio_queued += sink.write(&buffer[..read]);
-            }
+            audio_queued += queued;
         }
         let _ = produced;
 
@@ -574,11 +597,12 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     // it is collected and played rather than cut off: `engine_sim_cli::simulate`
     // ends the same way.
     simulator.collect_audio_block();
-    let collected = simulator.read_audio_output(&mut buffer);
-    audio_samples += collected;
-    if let Some(sink) = audio.as_mut() {
-        audio_queued += sink.write(&buffer[..collected]);
-    }
+    let (read, queued) = engine_sim_shell::audio_output::drain_audio(
+        &mut simulator,
+        audio.as_mut().map(|sink| sink as &mut dyn AudioSink),
+    );
+    audio_samples += read;
+    audio_queued += queued;
 
     // How the loop kept up, said at the point the window closes. It is the number
     // a report about stuttering needs, and the loop is the only thing that can
@@ -883,6 +907,82 @@ fn parse_key(name: &str) -> Result<engine_sim_app::input::Key, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod fixture {
+        include!("../../engine-sim-core/fixtures/trx520.rs");
+        pub(super) fn simulator() -> Simulator {
+            build_simulator()
+        }
+    }
+
+    #[test]
+    fn headless_key_schedule_keeps_updating_after_render_budget_is_spent() {
+        let options = Options::default();
+        let path = std::env::temp_dir().join(format!(
+            "engine-sim-controls-cap-{}.ppm",
+            std::process::id()
+        ));
+        let mut renderer = HeadlessRenderer {
+            dashboard: Dashboard::new(128, 96, Colours::default_palette()),
+            frame: Framebuffer::new(128, 96),
+            history: History::new(8),
+            remaining: 1,
+            every: false,
+            out: path.to_str().unwrap().to_string(),
+            written: 0,
+            output_error: None,
+            held: Some(vec![
+                HeldKey {
+                    key: engine_sim_app::input::Key::S,
+                    start: 0.0,
+                    end: 0.05,
+                },
+                HeldKey {
+                    key: engine_sim_app::input::Key::R,
+                    start: 0.0,
+                    end: 0.05,
+                },
+            ]),
+            controls: controls_for(&options),
+            frame_time: 1.0 / 60.0,
+            ignored: Vec::new(),
+        };
+        let mut sim = fixture::simulator();
+        renderer.frame(&mut sim, 0.0);
+        assert!(renderer.controls.starter_enabled);
+        assert_eq!(renderer.controls.target_control, 1.0);
+        assert_eq!(renderer.remaining, 0);
+        let original = std::fs::read(&path).unwrap();
+        renderer.frame(&mut sim, 0.1);
+        let after = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(after, original, "render budget must still cap image writes");
+        assert!(
+            !renderer.controls.starter_enabled,
+            "render cap must not latch starter"
+        );
+        assert_eq!(renderer.controls.target_control, 0.0);
+        assert_eq!(renderer.controls.control, 0.25);
+        assert_eq!(renderer.written, 1);
+        assert!(original.starts_with(b"P6"));
+
+        // A failed output must neither count as written nor stop input releases.
+        // Once the destination is repaired there is still no retry: preserve the
+        // first error rather than silently producing a partial image sequence.
+        std::fs::create_dir(&path).unwrap();
+        renderer.remaining = 2;
+        renderer.frame(&mut sim, 0.0);
+        assert!(renderer.controls.starter_enabled);
+        assert_eq!(renderer.written, 1);
+        assert_eq!(renderer.remaining, 2);
+        let error = renderer.output_error.clone().expect("image error captured");
+        std::fs::remove_dir(&path).unwrap();
+        renderer.frame(&mut sim, 0.1);
+        assert!(!renderer.controls.starter_enabled);
+        assert_eq!(renderer.controls.target_control, 0.0);
+        assert_eq!(renderer.output_error.as_ref(), Some(&error));
+        assert_eq!(renderer.written, 1);
+        assert!(!path.exists(), "image writes stop after the first failure");
+    }
 
     /// A double-click finds the script the zip ships, and nothing else.
     #[test]
@@ -974,6 +1074,37 @@ mod tests {
         assert_eq!(schedule[0].start, 0.0);
         assert_eq!(schedule[0].end, 0.25);
         assert_eq!(schedule[0].describe(), "T for 0.25 s");
+    }
+
+    #[test]
+    fn unrepresentable_frame_dimensions_are_rejected_before_rendering() {
+        for (width, height) in [
+            (usize::MAX, 64),
+            (64, usize::MAX),
+            (i32::MAX as usize + 1, 64),
+            (64, i32::MAX as usize + 1),
+            (i32::MAX as usize, i32::MAX as usize),
+        ] {
+            let arguments = vec![
+                "--width".to_string(),
+                width.to_string(),
+                "--height".to_string(),
+                height.to_string(),
+                "--still".to_string(),
+                "unused.ppm".to_string(),
+            ];
+            assert!(
+                ShellOptions::parse(&arguments).is_err(),
+                "accepted {width}x{height}"
+            );
+        }
+        assert!(ShellOptions::parse(&[
+            "--width".into(),
+            "1920".into(),
+            "--height".into(),
+            "1080".into()
+        ])
+        .is_ok());
     }
 
     /// A schedule that cannot be run is refused when it is parsed, not silently

@@ -541,3 +541,35 @@ fn simulator_uses_publication_snapshot_despite_live_source_mutation() {
         .contains("consumed"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn invalid_dyno_clamp_bounds_are_rejected_without_consuming_publication() {
+    let source = std::fs::read_to_string(fixtures().join("before.mr")).unwrap();
+    let dir = std::env::temp_dir().join(format!("invalid-dyno-bounds-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (minimum, maximum) in [
+        ("2.0", "1.0"),
+        ("0.0 / 0.0", "1.0"),
+        ("0.0", "0.0 / 0.0"),
+        ("0.0", "1.0 / 0.0"),
+    ] {
+        let path = dir.join("engine.mr");
+        std::fs::write(&path, source.replace(
+            "engine e(name: \"first\")",
+            &format!("engine e(name: \"first\", dyno_min_speed: {minimum}, dyno_max_speed: {maximum})"),
+        )).unwrap();
+        let mut program = compile(&path);
+        program.execute().unwrap();
+        let header = engine_dump::dump(&mut program);
+        for _ in 0..2 {
+            let error = build::simulator(&mut program)
+                .err()
+                .expect("unsafe dyno bounds must fail preflight");
+            assert!(error.contains("dyno speed bounds"), "{error}");
+            assert_eq!(engine_dump::dump(&mut program), header);
+            assert_eq!(program.runtime_error(), None);
+        }
+        assert!(build::build(&mut program).unwrap().is_some());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

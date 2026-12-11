@@ -553,6 +553,15 @@ A tag pushes a zip with the executable, the asset tree and `RUNNING.txt`
 (`.github/workflows/shell-release.yml`), and the release notes carry what
 `--selftest` reported on the runner that built it.
 
+In headless mode, `--frames` caps image production, not simulation duration or
+input scheduling. `--hold` schedules continue through the full run even after
+that image budget is spent, so later starter/throttle releases still apply.
+A headless image-write failure stops further image attempts; controls and the
+simulation still complete, then the command exits unsuccessfully before WAV/CSV
+exports or a success summary. Already-written images are not rolled back.
+Simulator construction rejects nonfinite or reversed dyno speed bounds before
+consuming the published engine; finite equal bounds remain valid.
+
 `--hold` is how the input path is tested rather than argued about: the release
 job runs the binary in the zip three times — cranked and left to idle, cranked
 and then a tenth of throttle, cranked and then wide open — reads the rpm each run

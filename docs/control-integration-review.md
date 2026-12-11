@@ -1,0 +1,128 @@
+# Shell control integration inspection
+
+2026-11-23; Linux sandbox, pinned Rust 1.100.0. Bounded, device-free tests.
+
+## Findings
+
+### Image budget froze input schedules
+
+HeadlessRenderer returned immediately after its --frames budget reached zero,
+before applying its --hold schedule. The CLI runner can keep simulating beyond
+that point because duration is measured in rendered audio. Starter/throttle keys
+scheduled to release later instead remained latched in the simulator.
+
+A callback test with one requested image and S/R held only for the initial
+interval reproduced starter_enabled remaining true after the interval. The
+control callback now continues for the entire run; only screenshot production
+stops at the image cap. The regression checks starter release, throttle target
+and smoothing, and that the image is not rewritten. An executable test with
+--frames 1 confirms the CSV continues beyond the first frame and the plate
+returns toward closed after scheduled release. CSV reports plate position
+(1 = closed), not the speed-control target.
+
+### Invalid dyno bounds reached a panicking clamp
+
+Scripts could construct simulators with reversed or NaN dyno bounds. Shell input
+processing calls f64::clamp every frame even when the dyno is not engaged.
+A bounded inspection probe reproduced the control-path panic with bounds [2,1].
+A publication regression also reproduced simulator construction accepting those
+unsafe bounds. The temporary expected-panic probe was not retained as a desired
+API contract; its captured log is /tmp/control-dyno-panic-probe.log.
+
+Simulator preflight now rejects nonfinite or reversed bounds while still
+borrowing the pending publication, before WAV setup or one-shot transfer.
+Tests cover reversed/NaN/infinite script bounds, repeated rejection, unchanged
+inspection headers, no terminal script runtime error, and subsequent engine
+inspection/build availability. A unit matrix verifies that finite ordered,
+equal and negative ordered bounds retain their existing acceptance semantics.
+This is simulator validation, not a change to publication/reference headers.
+
+## Additional control coverage
+
+Two real-simulator sequence tests exercise the public apply path: held starter,
+throttle, clutch, slow-motion and edge-triggered ignition/dyno actions, followed
+by an empty input snapshot and a subsequent press. Held actions release; explicit
+toggles retain state until another press. A separate sequence holds fine control
+and throttle, then loses the modifier, verifying the target is no longer latched.
+These simulate the empty key list Window.keys supplies without focus; no actual
+focus changes or OS keyboard events were generated. No change to the C++ control
+arithmetic or trigger precedence was needed.
+
+## Validation
+
+Three debug and three release targeted rounds passed: 81 shell tests per round
+(62 library, seven binary, two control integration, nine options integration,
+one doctest) plus 130 script library and 14 publication tests, 225 total.
+A release round initially exhausted its timeout waiting for Cargo's build lock;
+remaining release rounds passed when retried after competing builds completed.
+Full workspace --locked --offline --all-targets passed debug/release. Windows
+sources/tests host-typechecked in release with guarded files backed up/restored.
+Full script parity passed. Audio parity matched 5,299,421 samples and all 44
+unchanged baseline renders. Player parity and keys PTY passed. Logs: /tmp/control-*.
+No baselines, dependencies, physical-device tests, PRs, pushes or Actions changed.
+
+## Boundaries
+
+Engine and Controls fields remain publicly mutable. Direct callers can still
+inject invalid bounds or control state after preflight; this pass does not make
+arbitrary live mutation safe. Frame times supplied by the validated command-line
+path were reviewed; no new general invalid-f64 policy was added to apply.
+Polling key snapshots cannot recover key transitions between frames. Reacquiring
+focus with a physically held toggle key can appear as a new press under the
+existing snapshot semantics; no new focus/key-event policy was introduced.
+Headless Escape handling and PPM write-error reporting were not redesigned here.
+Actual Windows focus behavior, driver calls and display output remain unverified.
+
+## Follow-up: shell frame dimensions (2026-11-23)
+
+The shared shell parser enforced only a 64x64 minimum. Window::open separately
+checks native dimensions, but --still/--selftest/headless allocate a Framebuffer
+without that boundary. A bounded debug binary probe with width usize::MAX and
+height 64 panicked on framebuffer byte-size multiplication (exit 101); no large
+allocation was attempted. A parser regression independently failed because it
+accepted that value.
+
+The shell now rejects dimensions above signed 32-bit drawing coordinates and
+frame byte counts that overflow usize or exceed isize::MAX, before selecting a
+mode, opening output or loading a script. This does not introduce a practical
+resolution cap or guarantee allocation success: large representable images can
+still exhaust memory. Framebuffer::new's public infallible API is unchanged;
+direct library callers remain responsible for dimensions and allocation costs.
+
+Tests cover each oversized axis, usize overflow, the Vec byte-length limit, and
+normal 1920x1080 acceptance. Executable regressions check still/headless/selftest
+return exit 1 with a useful diagnostic and do not create output. All 83 shell
+tests passed debug and release, full workspace all-targets passed both profiles,
+and Windows code/tests host-typechecked in release with source backups restored.
+Logs: /tmp/dimensions-*. No engine/control arithmetic or render pixels changed;
+full audio/script parity from the preceding inspection was not rerun for this
+parser-only change. Actual Windows execution and 32-bit compilation remain untested.
+
+## Follow-up: headless output errors (2026-11-23)
+
+An executable regression used a regular file as the parent of --out, making
+writes fail deterministically without permissions assumptions. Before the fix,
+a 12-frame run emitted 12 write errors and exited 0, and its summary counted
+attempts as rendered images. --every shared the same unchecked error path.
+
+HeadlessRenderer now retains the first image error and stops further rendering/
+write attempts. Input processing remains before that guard so scheduled releases
+continue. After simulate finishes, run returns the saved error before WAV/CSV
+exports or success summaries. Only successful image writes increment written or
+consume the image budget. This is delayed error propagation, not cancellation:
+the configured simulation still completes and already-written images are not
+rolled back. Controller's public interface and simulation arithmetic are unchanged.
+
+The executable test verifies normal and --every failure, exit 1, a single error
+naming the destination, no success report, unchanged parent sentinel and unchanged
+pre-existing WAV/CSV exports. A callback test repairs a failed destination between
+frames and confirms no retries, stable first error, no success-count increment,
+and starter/throttle release despite output failure. The successful image-budget
+case remains covered by the same callback test.
+
+All 84 shell tests passed debug/release; the final strengthened export-sentinel
+regression also passed in the full workspace all-targets run in both profiles.
+Windows code/tests host-typechecked in release. Formatter, whitespace, AGENTS
+and plan checks passed before commit. Logs: /tmp/image-error-*. Full audio/script
+parity was not repeated for this output-error-only change. No device execution,
+atomic file replacement, output rollback or bounded filesystem latency is claimed.

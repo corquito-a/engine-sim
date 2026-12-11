@@ -15,7 +15,8 @@
 /// How many samples each buffer of a sink is holding.
 ///
 /// One slot per buffer, indexed the way the sink indexes them. `depth` is the sum
-/// of the slots, which is the number `AudioSink::latency_samples` promises: samples between `write` and the ear.
+/// of the slots until completion is released. `depth_where` additionally filters
+/// device-reported completion for an `AudioSink::latency_samples` query.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InFlight {
     slots: Vec<usize>,
@@ -29,9 +30,20 @@ impl InFlight {
         }
     }
 
-    /// The samples in the device right now.
+    /// Samples tracked until their slots are explicitly released. Use
+    /// `depth_where` to exclude completed slots before they are reused.
     pub fn depth(&self) -> usize {
         self.slots.iter().sum()
+    }
+
+    /// Sum tracked buffers still pending according to the device. Completed
+    /// slots need not wait until reuse to disappear from a latency query.
+    pub fn depth_where(&self, mut pending: impl FnMut(usize) -> bool) -> usize {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &samples)| (samples != 0 && pending(index)).then_some(samples))
+            .sum()
     }
 
     /// Buffer `index` was handed to the device carrying `samples`.
@@ -58,6 +70,19 @@ impl InFlight {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completion_filter_counts_only_pending_accepted_slots_without_mutation() {
+        let mut queue = InFlight::new(4);
+        queue.queue(0, 100);
+        queue.queue(2, 300);
+        assert_eq!(queue.depth_where(|index| index == 2), 300);
+        assert_eq!(queue.depth_where(|_| false), 0);
+        assert_eq!(queue.depth_where(|_| true), 400);
+        assert_eq!(queue.depth(), 400);
+        queue.release(2);
+        assert_eq!(queue.depth_where(|index| index == 2), 0);
+    }
 
     #[test]
     fn the_depth_is_what_is_in_the_device_not_what_was_written() {

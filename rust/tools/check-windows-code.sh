@@ -42,7 +42,7 @@ lib = shell / "lib.rs"
 text = lib.read_text()
 before = text
 text = text.replace(
-    "#[cfg(windows)]\npub mod waveout;\n#[cfg(windows)]\npub mod win32;",
+    "#[cfg(any(windows, test))]\npub mod waveout;\n#[cfg(any(windows, test))]\npub mod win32;",
     "pub mod waveout;\npub mod win32;",
 )
 assert text != before, "lib.rs: the cfg(windows) module declarations moved"

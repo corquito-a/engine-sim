@@ -694,7 +694,8 @@ impl CrankParams {
 /// core harness uses for the hand-built engine. Response-file errors are
 /// checked before engine transfer, so the caller can repair files and retry.
 /// Simulator prerequisites (a crankshaft, connected cylinders, representable
-/// delays and a finite positive clock/timestep) are also checked before transfer.
+/// delays, a finite positive clock/timestep and finite ordered dyno bounds) are
+/// also checked before transfer.
 /// Rejection leaves the publication available to `build` for inspection.
 pub fn simulator(program: &mut Program) -> Result<Simulator, String> {
     // File failures must not consume the one-shot publication. Read each WAV
@@ -707,6 +708,7 @@ pub fn simulator(program: &mut Program) -> Result<Simulator, String> {
             return Err("a simulator engine has no crankshaft".to_string());
         }
         validate_simulation_frequency(pending.engine.initial_simulation_frequency)?;
+        validate_dyno_bounds(pending.engine.dyno_min_speed, pending.engine.dyno_max_speed)?;
         // A caller can supply an incomplete graph through Program::graph.
         // Core assembly requires both connections and otherwise panics after
         // taking ownership. Reject those structures while still borrowing.
@@ -828,6 +830,16 @@ pub fn simulator(program: &mut Program) -> Result<Simulator, String> {
     Ok(simulator)
 }
 
+// The shell's control path applies f64::clamp every frame, even with the dyno
+// disengaged. Invalid script bounds would otherwise panic after publication was
+// consumed. Equal or negative ordered bounds retain their existing semantics.
+fn validate_dyno_bounds(minimum: f64, maximum: f64) -> Result<(), String> {
+    if !minimum.is_finite() || !maximum.is_finite() || minimum > maximum {
+        return Err("dyno speed bounds must be finite and ordered".to_string());
+    }
+    Ok(())
+}
+
 // Core stepping needs a finite, positive timestep as well as an input clock.
 // This checks representation, not whether a frequency is practical to run.
 fn validate_simulation_frequency(frequency: f64) -> Result<(), String> {
@@ -905,6 +917,28 @@ mod tests {
         let path = dir.join("script.mr");
         std::fs::write(&path, source).expect("write temp script");
         path
+    }
+
+    #[test]
+    fn dyno_bounds_preflight_rejects_only_nonfinite_or_reversed_intervals() {
+        for (minimum, maximum) in [
+            (1.0, 0.0),
+            (f64::NAN, 1.0),
+            (0.0, f64::NAN),
+            (f64::NEG_INFINITY, 1.0),
+            (0.0, f64::INFINITY),
+        ] {
+            assert!(validate_dyno_bounds(minimum, maximum).is_err());
+        }
+        for (minimum, maximum) in [
+            (0.0, 0.0),
+            (-2.0, -1.0),
+            (-1.0, 1.0),
+            (1.0, 1.0),
+            (1.0, 10000.0),
+        ] {
+            assert!(validate_dyno_bounds(minimum, maximum).is_ok());
+        }
     }
 
     #[test]
