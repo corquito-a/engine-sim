@@ -201,3 +201,30 @@ workspace all-targets passed debug/release, and Windows code/tests host-typechec
 in release. Formatting, whitespace, AGENTS and plan checks passed before commit.
 Logs: /tmp/finite-controls-*. Full audio/script parity was not repeated; simulation
 and callback arithmetic did not change in this parser-only follow-up.
+
+## Follow-up: invalid CLI gear consumed publication (2026-11-23)
+
+CLI build checked --gear only after script simulator construction transferred
+the one-shot published engine and installed its simulator/audio state. A bounded
+real-program regression reproduced this: the first invalid-gear call returned the
+range error, but the second returned 'already been consumed', preventing a
+corrected retry.
+
+CLI gear-range validation now precedes simulator construction, using the selected
+transmission's ratio count or the application fallback. The fallback ratio array
+is a shared script-build constant, avoiding a separately maintained CLI range.
+No ratios, gear numbering, or successful-run arithmetic changed. Invalid gear
+can now take diagnostic precedence over simulator prerequisites/WAV errors; this
+is deliberate so the front-end rejection cannot consume the publication.
+
+The regression loads both the minimal publication fixture (fallback transmission)
+and assets/main.mr (script-selected transmission), rejects usize::MAX and one past
+the available gear count, verifies unchanged inspection headers, then retries
+successfully with the highest valid gear. A subsequent valid build still reports
+consumption, preserving single-owner semantics. Public Options mutation is not
+generally validated here; this change covers the existing fallible gear setup.
+
+Full workspace all-targets passed debug/release and Windows code/tests
+host-typechecked in release. Formatter, whitespace, AGENTS and plan checks passed
+before commit. Logs: /tmp/gear-preflight-*. Full audio/script parity and device
+execution were not repeated; the fallback ratios are byte-for-byte unchanged.

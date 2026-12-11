@@ -357,3 +357,44 @@ fn scheduled_gear_selection_runs_once_and_does_not_override_later_input() {
         }
     }
 }
+
+#[test]
+fn invalid_gear_does_not_consume_the_published_engine_before_retry() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    for script in [
+        "rust/crates/engine-sim-script/tests/fixtures/publication/before.mr",
+        "assets/main.mr",
+    ] {
+        let mut options = Options {
+            script: root.join(script).to_string_lossy().into_owned(),
+            search: vec![
+                root.join("es").to_string_lossy().into_owned(),
+                root.join("assets").to_string_lossy().into_owned(),
+            ],
+            gear: Some(usize::MAX),
+            ..Options::default()
+        };
+        let mut program =
+            engine_sim_cli::load(&options, &engine_sim_cli::search_paths(&options)).unwrap();
+        let gears = program.context.selected_transmission().map_or(
+            engine_sim_script::build::DEFAULT_GEAR_RATIOS.len(),
+            |transmission| transmission.gear_ratios.len(),
+        );
+        let header = engine_sim_script::engine_dump::dump(&mut program);
+        for invalid in [usize::MAX, gears + 1] {
+            options.gear = Some(invalid);
+            let error = engine_sim_cli::build(&mut program, &options)
+                .err()
+                .expect("invalid gear");
+            assert!(error.contains("--gear is 0 to"), "{script}: {error}");
+        }
+        assert_eq!(engine_sim_script::engine_dump::dump(&mut program), header);
+        options.gear = Some(gears);
+        let sim = engine_sim_cli::build(&mut program, &options).expect("corrected retry");
+        assert_eq!(sim.transmission.lock().unwrap().gear_ratios.len(), gears);
+        assert!(engine_sim_cli::build(&mut program, &options)
+            .err()
+            .unwrap()
+            .contains("already been consumed"));
+    }
+}

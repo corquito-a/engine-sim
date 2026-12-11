@@ -394,6 +394,19 @@ pub fn load(options: &Options, search: &[&str]) -> Result<Program, String> {
 
 /// `buildEngine` plus the state the application installs before its first frame.
 pub fn build(program: &mut Program, options: &Options) -> Result<Simulator, String> {
+    // Reject front-end setup errors while the one-shot publication is still
+    // available, including before fallible WAV setup or simulator allocation.
+    if let Some(gear) = options.gear {
+        let gears = program
+            .context
+            .selected_transmission()
+            .map_or(build::DEFAULT_GEAR_RATIOS.len(), |transmission| {
+                transmission.gear_ratios.len()
+            });
+        if gear > gears {
+            return Err(format!("--gear is 0 to {}, not {}", gears, gear));
+        }
+    }
     let mut simulator = build::simulator(program)?;
 
     // The starter is a velocity constraint: while it is enabled it holds the
@@ -411,14 +424,6 @@ pub fn build(program: &mut Program, options: &Options) -> Result<Simulator, Stri
         simulator.set_dyno_enabled(true);
         simulator.set_dyno_hold(true);
         simulator.set_dyno_rotation_speed(units::rpm(rpm));
-    }
-
-    if let Some(gear) = options.gear {
-        let gears = simulator.transmission.lock().unwrap().gear_ratios.len();
-
-        if gear > gears {
-            return Err(format!("--gear is 0 to {}, not {}", gears, gear));
-        }
     }
 
     // The application sets the clutch pressure every frame, ramping to one within

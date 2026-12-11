@@ -63,6 +63,10 @@ pub struct BuiltEngine {
     pub impulse_responses: Vec<Option<ImpulseResponseData>>,
 }
 
+/// Application fallback when a script selects no transmission. Shared with
+/// front-end option preflight so its valid gear range matches simulator setup.
+pub const DEFAULT_GEAR_RATIOS: [f64; 6] = [2.97, 2.07, 1.43, 1.00, 0.84, 0.56];
+
 /// Transfer the engine constructed by the most recent successful `set_engine`.
 /// `Ok(None)` means no engine was published. A publication can be transferred
 /// once; a second call returns an error rather than rebuilding live node data.
@@ -778,7 +782,7 @@ pub fn simulator(program: &mut Program) -> Result<Simulator, String> {
             Transmission::new(transmission.gear_ratios, transmission.max_clutch_torque)
         }
         None => Transmission::new(
-            vec![2.97, 2.07, 1.43, 1.00, 0.84, 0.56],
+            DEFAULT_GEAR_RATIOS.to_vec(),
             units::torque(1000.0, units::FT_LB),
         ),
     };
