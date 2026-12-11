@@ -303,3 +303,57 @@ fn cancellation_restart_and_mode_switch_matrix_matches_inline_bytes_and_state() 
         }
     }
 }
+
+#[test]
+fn scheduled_gear_selection_runs_once_and_does_not_override_later_input() {
+    struct Driver {
+        selected_at: Option<f64>,
+        changed: bool,
+        verified: bool,
+    }
+    impl engine_sim_cli::Controller for Driver {
+        fn frame(&mut self, sim: &mut Simulator, time: f64) {
+            let gear = sim.transmission.lock().unwrap().gear;
+            if self.changed {
+                assert_eq!(
+                    gear, -1,
+                    "scheduled gear must not overwrite later driver input"
+                );
+                self.verified = true;
+            } else if gear == 0 {
+                self.selected_at = Some(time);
+                sim.change_gear(-1);
+                self.changed = true;
+            } else {
+                assert_eq!(gear, -1);
+            }
+        }
+    }
+    for asynchronous in [false, true] {
+        for shift_seconds in [0.0, 0.04] {
+            let options = Options {
+                seconds: 0.15,
+                gear: Some(1),
+                shift_seconds,
+                async_audio: asynchronous,
+                ..Options::default()
+            };
+            let mut sim = simulator(asynchronous);
+            let mut driver = Driver {
+                selected_at: None,
+                changed: false,
+                verified: false,
+            };
+            simulate(&mut sim, &options, &mut Sink::default(), &mut driver);
+            let selected_at = driver.selected_at.expect("scheduled shift must occur");
+            assert!(selected_at >= shift_seconds);
+            if shift_seconds == 0.0 {
+                assert_eq!(selected_at, 0.0);
+            }
+            assert!(
+                driver.verified,
+                "a subsequent frame must preserve driver input"
+            );
+        }
+    }
+}

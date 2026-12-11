@@ -154,3 +154,26 @@ HEAD at the original base. The last pushed history through 88f233b was fetched,
 then preserved local lifecycle/control fixes were recovered as 100b7b9 after
 fresh tests, formatting and plan checks. Previous local commit IDs in this
 review are historical; recovery does not recreate their original objects.
+
+## Follow-up: scheduled gear selection (2026-11-23)
+
+The shared runner described --gear/--shift as selecting a gear once, but took a
+frame-local gear Option and repopulated it from options.gear on the next frame.
+After the shift time it therefore called change_gear with the requested gear on
+every frame. A device-free real-simulator controller selected neutral after the
+scheduled first gear; the next callback saw first gear again. The retained
+regression failed before the fix with actual gear 0 versus expected -1.
+
+The pending selection now starts from options.gear once per simulate call and is
+consumed only after the engine-time shift threshold. Later controller shifts
+remain effective. CLI one-based gear numbering and neutral conversion are
+unchanged, as is controller callback order (scheduled actions precede callbacks).
+The separate Windows native loop already selected its initial gear once and did
+not need changing. Repeated simulate calls each create their own pending action.
+
+The regression covers immediate and delayed selection, synchronous/asynchronous
+audio, observed selection time, and a subsequent frame preserving the controller's
+change. Full CLI tests and workspace all-targets tests passed debug/release.
+Windows code/tests host-typechecked in release. Formatter, whitespace, AGENTS and
+plan checks passed before commit. Logs: /tmp/gear-once-*. Full audio/script parity
+and actual keyboard/device execution were not repeated for this scheduling fix.

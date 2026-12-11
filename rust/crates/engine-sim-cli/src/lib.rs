@@ -476,11 +476,9 @@ pub fn simulate(
 
     // `--shift 0` engages before the first frame; a later shift waits for the
     // engine's own clock, which is not the frame count.
-    let mut gear = if options.shift_seconds <= 0.0 {
-        options.gear
-    } else {
-        None
-    };
+    // Taking this consumes the scheduled selection, not merely this frame's
+    // copy. Later controller shifts must remain in effect.
+    let mut pending_gear = options.gear;
 
     // Count samples handed to the renderer, not samples read back: with the
     // overlapping renderer the last block is always still in flight, and a loop
@@ -515,13 +513,11 @@ pub fn simulate(
         // the first frame leaves the starter turning the whole car, which is why
         // the application's user starts in neutral and shifts after the engine is
         // running; `--shift` is that wait.
-        if gear.is_none() && run.engine_time >= options.shift_seconds {
-            gear = options.gear;
-        }
-
-        if let Some(gear) = gear.take() {
-            // `change_gear(-1)` is neutral; the command line counts gears from one.
-            simulator.change_gear(gear as i32 - 1);
+        if run.engine_time >= options.shift_seconds {
+            if let Some(gear) = pending_gear.take() {
+                // `change_gear(-1)` is neutral; the command line counts gears from one.
+                simulator.change_gear(gear as i32 - 1);
+            }
         }
 
         // Anything the front end wants to do to the engine before the frame,
