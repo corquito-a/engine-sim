@@ -228,7 +228,8 @@ pub fn cxx_parse_int(text: &str) -> i32 {
 }
 
 impl Graph {
-    /// `NodeOutput::fullCompute` on one port.
+    /// `NodeOutput::fullCompute` on one port. Invalid IDs or dangling
+    /// references return `None`, like an unconnected or unsupported value.
     pub fn value_of(&self, port: PortId) -> Option<Value> {
         self.value_of_guarded(port, 0)
     }
@@ -240,7 +241,7 @@ impl Graph {
             return None;
         }
 
-        let owner = self.port(port).owner?;
+        let owner = self.ports.get(port)?.owner?;
         self.node_value(owner, depth + 1)
     }
 
@@ -263,14 +264,14 @@ impl Graph {
     }
 
     fn node_value(&self, node: usize, depth: usize) -> Option<Value> {
+        // Cached outputs do not validate an owner removed from the public graph.
+        let data = self.nodes.get(node)?;
         // What the node's `_evaluate` wrote into its own output, if anything has
         // run: `fullCompute` reads an output's data, and `console_in`'s data comes
         // from standard input rather than from the graph.
         if let Some(value) = self.outputs.get(&node) {
             return Some(value.clone());
         }
-
-        let data = self.node(node);
 
         match data.class {
             // `IrLiteralNode<T>::_generateNode` injected the value and

@@ -279,3 +279,41 @@ fn null_device_csv_matches_cli_csv() {
     let _ = std::fs::remove_file(&cli_csv);
     let _ = std::fs::remove_file(&play_csv);
 }
+
+#[test]
+fn export_failure_returns_failure_after_a_null_device_run_without_partial_files() {
+    let dir = std::env::temp_dir().join(format!(
+        "engine-sim-play-export-error-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let target = dir.join("directory.wav");
+    std::fs::create_dir(&target).unwrap();
+    let output = play(&[
+        "assets/main.mr",
+        "--null-device",
+        "--seconds",
+        "0.01",
+        "--wav",
+        target.to_str().unwrap(),
+    ]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("could not write"));
+    assert!(target.is_dir());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn frame_guard_exhaustion_is_not_a_successful_run() {
+    let output = play(&[
+        "--null-device",
+        "rust/crates/engine-sim-script/tests/fixtures/publication/before.mr",
+        "--search",
+        "es",
+        "--seconds",
+        "0.001",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("frame limit"));
+}

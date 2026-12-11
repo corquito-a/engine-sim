@@ -156,7 +156,7 @@ fn make_sink(device: Device, dropped: &Arc<AtomicUsize>) -> Result<Box<dyn Audio
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(message) => {
             eprintln!("error: {}", message);
             ExitCode::FAILURE
@@ -164,14 +164,14 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(arguments: Vec<String>) -> Result<(), String> {
+fn run(arguments: Vec<String>) -> Result<ExitCode, String> {
     // `--app-state` is a question about the script, not a run: every front end
     // answers it the same way and exits. It is answered before `Play::parse`,
     // which refuses to go on without a sink.
     if arguments.iter().any(|argument| argument == "--app-state") {
         let options = Options::parse(arguments)?;
         print(&engine_sim_cli::app_state(&options)?);
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
 
     let play = Play::parse(arguments)?;
@@ -190,6 +190,15 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     };
 
     let run = simulate(&mut simulator, &options, &mut recorder, &mut *controller);
+    let interrupted = controller.stop_requested();
+    // Restore raw terminal settings before diagnostics/file I/O, on both paths.
+    drop(controller);
+    if interrupted {
+        eprintln!("\nengine-sim-play: interrupted, audio closed and terminal restored");
+        return Ok(ExitCode::from(130));
+    }
+
+    run.ensure_complete()?;
 
     if let Some(path) = &options.wav {
         engine_sim_cli::wav::write(path, recorder.samples(), 44100)?;
@@ -233,7 +242,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         print(&text);
     }
 
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 /// `--pacing`: what the machine did, not what it should do.

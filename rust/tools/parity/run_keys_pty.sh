@@ -14,8 +14,9 @@
 #
 #   2. the settings come back. After an ordinary run, and after Ctrl-C, the pty
 #      must read `echo`, `icanon` and `isig` all on. `stty -isig` is off, so the
-#      interrupt arrives as byte 0x03 and the reader thread restores the settings
-#      itself, which is checked by reading them back afterwards. Without that, a
+#      interrupt arrives as byte 0x03 and requests cooperative shutdown. The
+#      owning thread closes audio and restores settings before returning 130,
+#      which is checked by reading the terminal state back afterwards. Without that, a
 #      terminal is left with echo off and `-icanon`, which is what the first
 #      version of this did.
 #
@@ -69,30 +70,41 @@ else
     echo "   idle ${idle} rpm, with 'r' ${open} rpm"
 fi
 
-echo "== Ctrl-C leaves the terminal as it found it"
+echo "== Ctrl-C cooperatively closes audio, restores terminal, and skips exports"
 probe=$(mktemp)
-trap 'rm -f "$probe"' EXIT
+exports=$(mktemp -d)
+trap 'rm -f "$probe"; rm -rf "$exports"' EXIT
 
-cat > "$probe" <<PROBE
+for audio_mode in worker inline; do
+    flag=""
+    if [ "$audio_mode" = inline ]; then flag="--no-async-audio"; fi
+    printf 'existing wav\n' > "$exports/existing.wav"
+    printf 'existing csv\n' > "$exports/existing.csv"
+    cat > "$probe" <<PROBE
 trap : INT
-$player --pacing --keys --seconds 3 $script_mr ${search[*]} > /dev/null 2>&1
+$player --pacing --keys --seconds 10 $flag --wav "$exports/existing.wav" --csv "$exports/existing.csv" $script_mr ${search[*]} > "$exports/output" 2>&1
 echo "exit=\$?"
 stty -a | tr ' ' '\n' | grep -E '^(icanon|-icanon|echo|-echo|isig|-isig)\$' | sort | tr '\n' ' '
 echo
 PROBE
-chmod +x "$probe"
-
-state=$( ( sleep 1.2; printf '\003'; sleep 2 ) | script -qec "$probe" /dev/null 2>&1 | tr -d '\r')
-
-if ! printf '%s' "$state" | grep -q 'exit=130'; then
-    echo "FAIL: Ctrl-C did not exit 130 ($state)"
-    failures=$((failures + 1))
-elif ! printf '%s' "$state" | grep -q 'echo icanon isig'; then
-    echo "FAIL: the terminal was not restored ($state)"
-    failures=$((failures + 1))
-else
-    echo "   restored: $(printf '%s' "$state" | grep -o 'echo icanon isig')"
-fi
+    chmod +x "$probe"
+    state=$( ( sleep 1.2; printf '\003'; sleep 0.5 ) | timeout 20 script -qec "$probe" /dev/null 2>&1 | tr -d '\r')
+    if ! printf '%s' "$state" | grep -q 'exit=130'; then
+        echo "FAIL: $audio_mode Ctrl-C did not exit 130 ($state)"
+        failures=$((failures + 1))
+    elif ! printf '%s' "$state" | grep -q 'echo icanon isig'; then
+        echo "FAIL: $audio_mode terminal was not restored ($state)"
+        failures=$((failures + 1))
+    elif ! grep -q 'interrupted, audio closed and terminal restored' "$exports/output"; then
+        echo "FAIL: $audio_mode did not return through cooperative cleanup"
+        failures=$((failures + 1))
+    elif [ "$(cat "$exports/existing.wav")" != 'existing wav' ] || [ "$(cat "$exports/existing.csv")" != 'existing csv' ]; then
+        echo "FAIL: $audio_mode interruption overwrote export destinations"
+        failures=$((failures + 1))
+    else
+        echo "   $audio_mode: closed, restored, exit 130; export destinations unchanged"
+    fi
+done
 
 echo "== an ordinary run puts them back too"
 normal=$(mktemp)
@@ -116,6 +128,27 @@ elif ! printf '%s' "$state" | grep -q 'echo icanon isig'; then
     failures=$((failures + 1))
 else
     echo "   restored: $(printf '%s' "$state" | grep -o 'echo icanon isig')"
+fi
+
+echo "== a post-run output error restores the terminal too"
+error_probe=$(mktemp)
+cat > "$error_probe" <<ERROR_PROBE
+$player --null-device --keys --seconds 0 --wav /dev/null/not-a-file $script_mr ${search[*]} > /dev/null 2>&1
+echo "exit=\$?"
+stty -a | tr ' ' '\n' | grep -E '^(icanon|-icanon|echo|-echo|isig|-isig)\$' | sort | tr '\n' ' '
+echo
+ERROR_PROBE
+chmod +x "$error_probe"
+state=$(script -qec "$error_probe" /dev/null < /dev/null 2>&1 | tr -d '\r')
+rm -f "$error_probe"
+if ! printf '%s' "$state" | grep -q 'exit=1'; then
+    echo "FAIL: output error did not fail the run ($state)"
+    failures=$((failures + 1))
+elif ! printf '%s' "$state" | grep -q 'echo icanon isig'; then
+    echo "FAIL: output error left terminal settings changed ($state)"
+    failures=$((failures + 1))
+else
+    echo "   restored after output failure: echo icanon isig"
 fi
 
 if [ "$failures" -ne 0 ]; then

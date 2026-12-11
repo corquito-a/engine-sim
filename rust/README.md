@@ -60,6 +60,26 @@ bookkeeping, choked and subcritical flow, momentum transfer, degrees of freedom
 
 ---
 
+## Script curve safety limits
+
+Harmonic-cam generation rejects invalid numeric inputs and unrepresentable
+geometry before applying points: finite positive duration/gamma, finite gamma
+reciprocal, lift above the core's numeric 50-thou threshold, and more than five
+steps are required. Errors are terminal for that Program; earlier successful
+actions remain, but later actions do not run.
+
+Each Program defaults to **10,000 cumulative script sample writes**, shared by
+all functions. `add_sample` costs one and a harmonic action costs `2 * steps - 1`.
+Actions are rejected rather than truncated when they exceed the remaining quota.
+Library callers may use `Program::set_sample_budget(limit)` before initialization
+or execution, and inspect `sample_budget()` / `sample_writes()`. Zero forbids
+writes; raising the limit permits more work. Existing command-line consumers use
+the default. Publication and inspection do not reset or spend additional quota.
+This is not a whole-process time/memory sandbox, and does not change raw
+`add_sample`'s numeric semantics. See
+[`docs/generated-curves-review.md`](../docs/generated-curves-review.md) for the
+policy, tests and remaining limitations.
+
 ## Fidelity rules
 
 The simulator's product is engine *audio*, which emerges from thousands of
@@ -171,6 +191,15 @@ throttle,dyno_torque_nm,dyno_power_w,exhaust_pa,chamber0_pa,audio_samples`.
 Four things it does that are worth knowing, because they are the application's
 behaviour rather than the engine's:
 
+* **Exports publish complete individual files.** WAV/CSV serialization and flush
+  must succeed before a same-directory temporary file replaces the destination.
+  Handled failures preserve an existing regular file and attempt temporary-file
+  cleanup. Symlink, directory, device and read-only targets are rejected at
+  preflight. WAV/CSV publication is independent: a completed WAV is not rolled
+  back if CSV later fails. This is not a power-loss durability guarantee or a
+  hostile-directory security boundary. Replacement changes file identity and
+  may change ownership/ACL metadata; existing basic permissions are copied,
+  while new Unix output files are private (0600).
 * **The audio is rendered even without `--wav`.** The synthesizer and combustion
   draw from the same random sequence, so skipping it changes the physics.
 * **The starter is released after `--starter` seconds** (default 1). Its
@@ -524,6 +553,18 @@ A tag pushes a zip with the executable, the asset tree and `RUNNING.txt`
 (`.github/workflows/shell-release.yml`), and the release notes carry what
 `--selftest` reported on the runner that built it.
 
+In headless mode, `--frames` caps image production, not simulation duration or
+input scheduling. `--hold` schedules continue through the full run even after
+that image budget is spent, so later starter/throttle releases still apply.
+A headless image-write failure stops further image attempts; controls and the
+simulation still complete, then the command exits unsuccessfully before WAV/CSV
+exports or a success summary. Already-written images are not rolled back.
+Likewise, exhausting the simulation's frame safety guard before the requested
+audio duration is an error in the CLI, player and headless shell, not a successful
+partial export. Cooperative keyboard cancellation retains its separate exit path.
+Simulator construction rejects nonfinite or reversed dyno speed bounds before
+consuming the published engine; finite equal bounds remain valid.
+
 `--hold` is how the input path is tested rather than argued about: the release
 job runs the binary in the zip three times — cranked and left to idle, cranked
 and then a tenth of throttle, cranked and then wide open — reads the rpm each run
@@ -562,8 +603,11 @@ application's *held* keys are latched here and `--throttle`, `--starter`,
 `--gear` and `--shift` remain the exact, scriptable way to set the same things.
 The terminal's settings are saved with `stty -g` and restored on the way out,
 including on an error and on Ctrl-C: `stty -isig` is off, so the interrupt arrives
-as byte 0x03 and the reader thread puts the settings back before exiting 130. The
-price of that choice is that Ctrl-Z and Ctrl-\ no longer suspend or quit from
+as byte 0x03 and the reader requests a cooperative stop. The runner finishes
+its current frame, collects any pending render, drains queued output and closes
+the sink; the main thread restores terminal settings and returns exit 130.
+Interrupted runs skip WAV/CSV export, leaving existing destinations untouched.
+Cancellation cannot interrupt a blocking device write or drain. The price of that choice is that Ctrl-Z and Ctrl-\ no longer suspend or quit from
 that terminal. `tools/parity/run_keys_pty.sh` checks it under a pty — `r` partway
 through a paced run has to end well above the idle run's rpm, and the settings
 have to read back on after an ordinary run *and* after Ctrl-C — so `--keys` is

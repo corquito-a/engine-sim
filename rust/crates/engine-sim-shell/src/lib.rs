@@ -34,15 +34,16 @@
 //! `--features` to remember. They compile on the Windows CI job, which is the
 //! only place in this project where a Windows binary is built.
 
+pub mod audio_output;
 pub mod audio_queue;
 pub mod controls;
 pub mod dashboard;
 pub mod font;
 pub mod framebuffer;
 pub mod keymap;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 pub mod waveout;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 pub mod win32;
 
 pub use controls::{apply, Controls, KeyTracker};

@@ -22,6 +22,7 @@ use engine_sim_core::units;
 use engine_sim_script::program::Program;
 use engine_sim_script::{build, resolve};
 
+mod export;
 pub mod wav;
 
 /// The flag list, with `program`'s name in the usage line. The flags are the
@@ -217,6 +218,25 @@ impl Options {
             return Err("--fps must be at least 1".to_string());
         }
 
+        // Float-to-integer casts saturate. Reject counts before they can become
+        // usize::MAX and overflow the frame guard's +16 (or silently truncate
+        // the requested audio duration). A strict float bound also avoids the
+        // upward rounding of usize::MAX on 64-bit targets.
+        let samples = (options.seconds * 44100.0).round();
+        let frames = (options.seconds * options.fps) * 4.0;
+        if !options.seconds.is_finite()
+            || !options.fps.is_finite()
+            || !samples.is_finite()
+            || samples >= usize::MAX as f64
+            || !frames.is_finite()
+            || frames >= (usize::MAX - 16) as f64
+        {
+            return Err(
+                "--seconds and --fps must produce finite representable sample and frame counts"
+                    .to_string(),
+            );
+        }
+
         if !(0.0..=1.0).contains(&options.throttle) {
             return Err(format!(
                 "--throttle is a position from 0 to 1, not {}",
@@ -229,6 +249,17 @@ impl Options {
                 "--clutch is a pressure from 0 to 1, not {}",
                 options.clutch
             ));
+        }
+
+        for (flag, value) in [
+            ("--shift", Some(options.shift_seconds)),
+            ("--starter", Some(options.starter_seconds)),
+            ("--lift", options.lift_seconds),
+            ("--dyno", options.dyno),
+        ] {
+            if value.is_some_and(|value| !value.is_finite()) {
+                return Err(format!("{flag} must be finite"));
+            }
         }
 
         if options.shift_seconds < 0.0 {
@@ -264,11 +295,23 @@ pub struct Row {
     pub audio_samples: usize,
 }
 
+/// Why the frame loop ended. Output draining and sink close occur for all cases.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopReason {
+    DurationReached,
+    Cancelled,
+    FrameLimit,
+    UnsupportedInputRate,
+    InvalidFrameSetup,
+}
+
 /// What one run produced: the per-frame numbers, the counts, and the wall time.
 pub struct Run {
+    pub stop_reason: StopReason,
     /// Samples the sink accepted, in the order the synthesizer produced them.
-    /// This is what `--seconds` is measured in, and for a collector it is exactly
-    /// the length of the wave file.
+    /// For a collector this is exactly the wave file length. Duration completion
+    /// uses samples dispatched to rendering, not sink acceptance, so a refusing
+    /// device cannot prolong the simulation.
     pub written_samples: usize,
     pub rows: Vec<Row>,
     pub engine_time: f64,
@@ -277,6 +320,27 @@ pub struct Run {
     /// the engine and recording the impulse responses happen before it and are
     /// not rendering.
     pub wall_seconds: f64,
+}
+
+impl Run {
+    /// Reject safety-guard exhaustion before exporting a misleading partial run.
+    /// Cancellation is intentional and remains the front end's responsibility.
+    pub fn ensure_complete(&self) -> Result<(), String> {
+        if self.stop_reason == StopReason::InvalidFrameSetup {
+            return Err("frame clock or step count is outside the supported range".to_string());
+        }
+        if self.stop_reason == StopReason::UnsupportedInputRate {
+            return Err("audio input rate requires an unsupported resampling span".to_string());
+        }
+        if self.stop_reason == StopReason::FrameLimit {
+            Err(
+                "simulation reached the frame limit before producing the requested audio duration"
+                    .to_string(),
+            )
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// Where a run's samples go, in the order the synthesizer produced them.
@@ -327,6 +391,13 @@ pub trait Controller {
     /// Called once per frame, before `start_frame`, with the engine time the
     /// frame is about to advance from.
     fn frame(&mut self, simulator: &mut Simulator, engine_time: f64);
+
+    /// Cooperative cancellation, checked before and after each frame callback.
+    /// The current frame/render may finish; pending output is drained and the
+    /// sink closed normally. This cannot interrupt a blocking sink call.
+    fn stop_requested(&self) -> bool {
+        false
+    }
 }
 
 /// The controller of a run nobody is touching, which is every run in CI.
@@ -356,6 +427,19 @@ pub fn load(options: &Options, search: &[&str]) -> Result<Program, String> {
 
 /// `buildEngine` plus the state the application installs before its first frame.
 pub fn build(program: &mut Program, options: &Options) -> Result<Simulator, String> {
+    // Reject front-end setup errors while the one-shot publication is still
+    // available, including before fallible WAV setup or simulator allocation.
+    if let Some(gear) = options.gear {
+        let gears = program
+            .context
+            .selected_transmission()
+            .map_or(build::DEFAULT_GEAR_RATIOS.len(), |transmission| {
+                transmission.gear_ratios.len()
+            });
+        if gear > gears {
+            return Err(format!("--gear is 0 to {}, not {}", gears, gear));
+        }
+    }
     let mut simulator = build::simulator(program)?;
 
     // The starter is a velocity constraint: while it is enabled it holds the
@@ -373,14 +457,6 @@ pub fn build(program: &mut Program, options: &Options) -> Result<Simulator, Stri
         simulator.set_dyno_enabled(true);
         simulator.set_dyno_hold(true);
         simulator.set_dyno_rotation_speed(units::rpm(rpm));
-    }
-
-    if let Some(gear) = options.gear {
-        let gears = simulator.transmission.lock().unwrap().gear_ratios.len();
-
-        if gear > gears {
-            return Err(format!("--gear is 0 to {}, not {}", gears, gear));
-        }
     }
 
     // The application sets the clutch pressure every frame, ramping to one within
@@ -415,7 +491,11 @@ pub fn build(program: &mut Program, options: &Options) -> Result<Simulator, Stri
 /// then scales it by 1.1 or 0.9 to steer the synthesizer's latency, so a frame is
 /// not exactly `1/fps` seconds of engine time. Asking for the duration in audio
 /// is the same as asking for it in engine time, and it is the number the wave file
-/// ends up with.
+/// ends up with. Each call requests additional audio relative to entry, so a
+/// simulator may be reused for successive runs. Engine/audio state continues;
+/// run telemetry and control-schedule times restart at zero. Initial build
+/// settings are not automatically reapplied. On normal return the sink has
+/// been closed once; this is not a panic-recovery boundary.
 pub fn simulate(
     simulator: &mut Simulator,
     options: &Options,
@@ -425,12 +505,18 @@ pub fn simulate(
     let started = std::time::Instant::now();
     let frame_time = 1.0 / options.fps;
     let target_samples = (options.seconds * 44100.0).round() as usize;
+    let rendered_at_start = simulator.rendered_samples();
 
     // A frame that renders nothing would otherwise spin: the guard is generous
     // (four times the frames the duration should need) but finite.
     let max_frames = ((options.seconds * options.fps) * 4.0) as usize + 16;
 
     let mut run = Run {
+        stop_reason: if simulator.audio_input_failed() {
+            StopReason::UnsupportedInputRate
+        } else {
+            StopReason::DurationReached
+        },
         written_samples: 0,
         rows: Vec::new(),
         engine_time: 0.0,
@@ -444,17 +530,28 @@ pub fn simulate(
 
     // `--shift 0` engages before the first frame; a later shift waits for the
     // engine's own clock, which is not the frame count.
-    let mut gear = if options.shift_seconds <= 0.0 {
-        options.gear
-    } else {
-        None
-    };
+    // Taking this consumes the scheduled selection, not merely this frame's
+    // copy. Later controller shifts must remain in effect.
+    let mut pending_gear = options.gear;
 
     // Count samples handed to the renderer, not samples read back: with the
     // overlapping renderer the last block is always still in flight, and a loop
     // that waited for it would dispatch one block too many.
-    while simulator.rendered_samples() < target_samples {
+    while simulator
+        .rendered_samples()
+        .saturating_sub(rendered_at_start)
+        < target_samples
+    {
+        if simulator.audio_input_failed() {
+            run.stop_reason = StopReason::UnsupportedInputRate;
+            break;
+        }
+        if controller.stop_requested() {
+            run.stop_reason = StopReason::Cancelled;
+            break;
+        }
         if frame >= max_frames {
+            run.stop_reason = StopReason::FrameLimit;
             break;
         }
 
@@ -479,13 +576,11 @@ pub fn simulate(
         // the first frame leaves the starter turning the whole car, which is why
         // the application's user starts in neutral and shifts after the engine is
         // running; `--shift` is that wait.
-        if gear.is_none() && run.engine_time >= options.shift_seconds {
-            gear = options.gear;
-        }
-
-        if let Some(gear) = gear.take() {
-            // `change_gear(-1)` is neutral; the command line counts gears from one.
-            simulator.change_gear(gear as i32 - 1);
+        if run.engine_time >= options.shift_seconds {
+            if let Some(gear) = pending_gear.take() {
+                // `change_gear(-1)` is neutral; the command line counts gears from one.
+                simulator.change_gear(gear as i32 - 1);
+            }
         }
 
         // Anything the front end wants to do to the engine before the frame,
@@ -493,8 +588,15 @@ pub fn simulate(
         // the keyboard. It runs before `start_frame`, so a control set here
         // takes effect in this frame.
         controller.frame(simulator, run.engine_time);
+        if controller.stop_requested() {
+            run.stop_reason = StopReason::Cancelled;
+            break;
+        }
 
-        simulator.start_frame(frame_time);
+        if !simulator.start_frame(frame_time) {
+            run.stop_reason = StopReason::InvalidFrameSetup;
+            break;
+        }
 
         let steps = simulator.simulation_steps();
         while simulator.simulate_step() {}
@@ -504,7 +606,9 @@ pub fn simulate(
         // which consumes the input block that render read.
         simulator.collect_audio_block();
         let collected = simulator.read_audio_output(&mut buffer);
-        run.written_samples += sink.write(&buffer[..collected]);
+        // Match Recorder's defensive contract: a buggy sink cannot accept
+        // more samples than offered, even for an empty block.
+        run.written_samples += sink.write(&buffer[..collected]).min(collected);
 
         simulator.end_frame();
 
@@ -517,7 +621,7 @@ pub fn simulate(
         let produced = simulator.render_audio_block();
         if !options.async_audio {
             let read = simulator.read_audio_output(&mut buffer);
-            run.written_samples += sink.write(&buffer[..read]);
+            run.written_samples += sink.write(&buffer[..read]).min(read);
         }
 
         run.rows.push(Row {
@@ -545,13 +649,25 @@ pub fn simulate(
         });
 
         frame += 1;
+        if simulator.audio_input_failed() {
+            run.stop_reason = StopReason::UnsupportedInputRate;
+            break;
+        }
     }
 
     // The last block was dispatched before the loop's condition ended the run; it
     // is part of that run, so join it and keep its samples.
     simulator.collect_audio_block();
-    let collected = simulator.read_audio_output(&mut buffer);
-    run.written_samples += sink.write(&buffer[..collected]);
+    // A reused simulator may have queued more than one scratch buffer. Drain
+    // all output before closing; a refusing sink still consumes each offered
+    // block here, so it cannot make this loop spin.
+    loop {
+        let collected = simulator.read_audio_output(&mut buffer);
+        if collected == 0 {
+            break;
+        }
+        run.written_samples += sink.write(&buffer[..collected]).min(collected);
+    }
 
     sink.close();
 
@@ -708,7 +824,13 @@ pub fn timing_line(options: &Options, run: &Run) -> Option<String> {
     ))
 }
 
+/// Publish a complete CSV, preserving an existing regular destination on
+/// serialization/flush failure. WAV and CSV are independent publications.
 pub fn write_csv(path: &str, run: &Run) -> Result<(), String> {
+    export::write(path, |writer| write_csv_to(writer, run))
+}
+
+fn write_csv_to(writer: &mut dyn std::io::Write, run: &Run) -> std::io::Result<()> {
     let mut csv = String::from(
         "frame,time_s,rpm,vehicle_kmh,crank_rad_s,throttle,dyno_torque_nm,dyno_power_w,exhaust_pa,chamber0_pa,audio_samples\n",
     );
@@ -730,7 +852,7 @@ pub fn write_csv(path: &str, run: &Run) -> Result<(), String> {
         ));
     }
 
-    std::fs::write(path, csv).map_err(|error| format!("could not write {}: {}", path, error))
+    writer.write_all(csv.as_bytes())
 }
 
 /// Writes to stdout without caring whether anything is reading: a closed pipe is
@@ -751,6 +873,22 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Options, String> {
         Options::parse(args.iter().map(|s| s.to_string()).collect())
+    }
+
+    #[test]
+    fn timing_counts_must_be_representable_before_simulation() {
+        for (flag, value) in [
+            ("--seconds", "inf"),
+            ("--fps", "inf"),
+            ("--seconds", "1e300"),
+            ("--fps", "1e300"),
+        ] {
+            assert!(
+                parse(&["assets/main.mr", flag, value]).is_err(),
+                "accepted {flag} {value}"
+            );
+        }
+        assert!(parse(&["assets/main.mr", "--seconds", "1e10", "--fps", "1e10"]).is_err());
     }
 
     #[test]
@@ -786,6 +924,19 @@ mod tests {
     }
 
     #[test]
+    fn scheduled_controls_require_finite_numeric_values() {
+        for flag in ["--shift", "--starter", "--lift", "--dyno"] {
+            for value in ["NaN", "inf", "-inf"] {
+                let result = parse(&["a.mr", flag, value]);
+                assert!(result.is_err(), "accepted {flag} {value}");
+                assert!(result.unwrap_err().contains(flag));
+            }
+        }
+        // Preserve existing finite timing semantics, including an immediate lift.
+        assert!(parse(&["a.mr", "--shift", "0", "--starter", "0", "--lift", "-1"]).is_ok());
+    }
+
+    #[test]
     fn options_parse_rejects_out_of_range_and_malformed_inputs() {
         assert!(parse(&["a.mr", "--seconds", "0"])
             .unwrap_err()
@@ -817,5 +968,96 @@ mod tests {
         assert!(parse(&["a.mr", "b.mr"])
             .unwrap_err()
             .contains("two scripts"));
+    }
+}
+
+#[cfg(test)]
+mod csv_export_tests {
+    use super::*;
+    use std::io::{self, Write};
+
+    #[test]
+    fn csv_bytes_survive_short_writes_and_report_failure_in_header_or_row() {
+        let run = Run {
+            stop_reason: StopReason::DurationReached,
+            written_samples: 3,
+            engine_time: 0.25,
+            steps: 1,
+            wall_seconds: 0.0,
+            rows: vec![Row {
+                frame: 2,
+                time: 0.25,
+                rpm: 1000.0,
+                vehicle_speed: 2.0,
+                crank_speed: -1.0,
+                throttle: 0.5,
+                torque: 3.0,
+                power: 4.0,
+                exhaust_pressure: 5.0,
+                chamber_pressure: 6.0,
+                audio_samples: 3,
+            }],
+        };
+        let mut reference = Vec::new();
+        write_csv_to(&mut reference, &run).unwrap();
+        assert_eq!(std::str::from_utf8(&reference).unwrap(), concat!(
+            "frame,time_s,rpm,vehicle_kmh,crank_rad_s,throttle,dyno_torque_nm,dyno_power_w,exhaust_pa,chamber0_pa,audio_samples\n",
+            "2,0.250000,1000.000,2.000,-1.000000,0.5000,3.0000,4.000,5.000,6.000,3\n"
+        ));
+        struct Short {
+            bytes: Vec<u8>,
+            limit: usize,
+            zero: bool,
+            interrupted: bool,
+        }
+        impl Write for Short {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.interrupted {
+                    self.interrupted = false;
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                if self.bytes.len() >= self.limit {
+                    return if self.zero {
+                        Ok(0)
+                    } else {
+                        Err(io::Error::new(io::ErrorKind::Other, "injected disk full"))
+                    };
+                }
+                let n = bytes.len().min(3).min(self.limit - self.bytes.len());
+                self.bytes.extend_from_slice(&bytes[..n]);
+                Ok(n)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut short = Short {
+            bytes: Vec::new(),
+            limit: usize::MAX,
+            zero: false,
+            interrupted: true,
+        };
+        write_csv_to(&mut short, &run).unwrap();
+        assert_eq!(short.bytes, reference);
+        for limit in [0, 12, reference.len() - 1] {
+            for zero in [false, true] {
+                let mut failed = Short {
+                    bytes: Vec::new(),
+                    limit,
+                    zero,
+                    interrupted: false,
+                };
+                let error = write_csv_to(&mut failed, &run).unwrap_err();
+                assert_eq!(
+                    error.kind(),
+                    if zero {
+                        io::ErrorKind::WriteZero
+                    } else {
+                        io::ErrorKind::Other
+                    }
+                );
+                assert_eq!(failed.bytes, reference[..limit]);
+            }
+        }
     }
 }

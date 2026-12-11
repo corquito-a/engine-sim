@@ -164,8 +164,10 @@ impl Function {
         self.y_min = self.y_min.min(y);
         self.y_max = self.y_max.max(y);
 
+        // closest_sample deliberately returns zero for NaN queries, including
+        // an empty curve. The first insertion must not treat that as an index.
         let closest = self.closest_sample(x);
-        if closest == -1 {
+        if self.x.is_empty() {
             self.x.clear();
             self.y.clear();
             self.x.push(x);

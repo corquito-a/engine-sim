@@ -1710,3 +1710,39 @@ the gas path, FFT/Winograd convolution.
 
 Also out: `-C target-cpu=native` for release builds — the software ships on Linux
 and Windows x64, so codegen cannot assume the machine that built it.
+
+### Lifecycle follow-up (2026-11-23)
+
+The audio ownership review preserves unread output across worker mode changes
+without round-tripping an arbitrary backlog through the fixed synthesizer ring.
+It also bounds sink accounting, makes successive runner durations relative to
+entry, and drains all pending output before sink close. This changes lifecycle
+bookkeeping, not steps 5/6's convolution or gas arithmetic. Seven device-free
+core sequence regressions, worker teardown/fault probes and four CLI lifecycle
+tests pass in three debug/release rounds. Workspace debug/release, full script
+and audio parity (5,299,421 samples; 44 unchanged baselines), player parity and
+keys PTY all pass. See `docs/audio-lifecycle-review.md` for reproduced failures,
+method and limits; no physical-device or worker-panic recovery claim is made.
+
+### Resampling input-boundary inspection (2026-11-23)
+
+A correctness-only follow-up rejects nonfinite/nonpositive/full-ring interpolation
+spans before Synthesizer::write_input can enter its inherited wrapping loop.
+Simulator and front ends retain/report the failure instead of exporting a partial
+run. No performance improvement or supported-rate numerical change is claimed.
+Full audio parity passed: 135 runs, 5,299,421 samples and all 44 unchanged baseline
+renders. DSP parity matched 21,375 outputs; core parity matched 89,640 checkpoints.
+Debug/release workspace tests passed (release rerun after competing-build timeout).
+Details and boundaries: docs/control-integration-review.md, low-rate follow-up.
+This note does not alter the six-step performance table or its historical evidence.
+
+### Frame-count representation inspection (2026-11-23)
+
+Checked frame setup now rejects float-to-step-count saturation and pacing
+addition/conversion overflow before entering a physics loop. Supported-range
+arithmetic remains unchanged; this is not a practical work/time budget. Full
+workspace debug/release tests passed; audio parity matched 135 runs, 5,299,421
+samples and all 44 unchanged baselines. Core parity matched 89,640 checkpoints;
+DSP matched 21,375 outputs. See docs/control-integration-review.md for the bounded
+reproduction, caller-return contract and remaining limits. Historical performance
+table and evidence are unchanged.

@@ -368,3 +368,152 @@ fn async_and_inline_audio_produce_identical_wav_and_csv_matches_frame_count() {
     let _ = std::fs::remove_file(&wav_inline);
     let _ = std::fs::remove_file(&csv);
 }
+
+#[test]
+fn export_destination_errors_return_failure_without_destroying_other_outputs() {
+    let dir = scratch("export-errors");
+    std::fs::create_dir(&dir).unwrap();
+    let wav = dir.join("valid.wav");
+    let csv = dir.join("csv-directory");
+    std::fs::create_dir(&csv).unwrap();
+    let output = run(&[
+        "assets/main.mr",
+        "--seconds",
+        "0.01",
+        "--wav",
+        wav.to_str().unwrap(),
+        "--csv",
+        csv.to_str().unwrap(),
+    ]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("could not write"));
+    assert_eq!(&std::fs::read(&wav).unwrap()[..4], b"RIFF");
+    assert!(csv.is_dir());
+    // The successful WAV remains published even when the independent CSV fails.
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    let absent = dir.join("missing").join("output.wav");
+    let output = run(&[
+        "assets/main.mr",
+        "--seconds",
+        "0.01",
+        "--wav",
+        absent.to_str().unwrap(),
+    ]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("could not write"));
+    assert!(!absent.exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn nonrepresentable_timing_fails_before_loading_the_script() {
+    for (flag, value) in [
+        ("--seconds", "inf"),
+        ("--fps", "inf"),
+        ("--seconds", "1e300"),
+        ("--fps", "1e300"),
+    ] {
+        let output = run(&["missing-timing-probe.mr", flag, value]);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        assert!(stderr(&output).contains("representable sample and frame counts"));
+    }
+}
+
+#[test]
+fn nonfinite_control_options_fail_before_loading_the_script() {
+    for flag in ["--shift", "--starter", "--lift", "--dyno"] {
+        for value in ["NaN", "inf", "-inf"] {
+            let output = run(&["missing-control-probe.mr", flag, value]);
+            assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+            assert!(stderr(&output).contains(&format!("{flag} must be finite")));
+        }
+    }
+}
+
+#[test]
+fn exhausting_the_frame_guard_is_an_error_not_a_successful_empty_export() {
+    let wav = scratch("frame-limit.wav");
+    std::fs::write(&wav, b"existing output").unwrap();
+    let output = run(&[
+        "rust/crates/engine-sim-script/tests/fixtures/publication/before.mr",
+        "--search",
+        "es",
+        "--seconds",
+        "0.001",
+        "--wav",
+        wav.to_str().unwrap(),
+    ]);
+    let bytes = std::fs::read(&wav).unwrap();
+    std::fs::remove_file(wav).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert!(stderr(&output).contains("frame limit"));
+    assert_eq!(bytes, b"existing output");
+}
+
+#[test]
+fn low_rate_resampling_fails_without_replacing_existing_exports() {
+    let script = scratch("low-rate.mr");
+    let wav = scratch("low-rate.wav");
+    let source = std::fs::read_to_string(repo_root().join("assets/engines/kohler/kohler_ch750.mr"))
+        .unwrap()
+        .replace(
+            "name: \"Kohler CH750\",",
+            "name: \"Kohler CH750\", simulation_frequency: 0.5,",
+        )
+        + "\nset_engine(kohler_ch750())\n";
+    std::fs::write(&script, source).unwrap();
+    std::fs::write(&wav, b"existing output").unwrap();
+    for inline in [false, true] {
+        let mut args = vec![
+            script.to_str().unwrap(),
+            "--search",
+            "es",
+            "--search",
+            "assets",
+            "--seconds",
+            "0.001",
+            "--wav",
+            wav.to_str().unwrap(),
+        ];
+        if inline {
+            args.push("--no-async-audio");
+        }
+        let output = run(&args);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(stderr(&output).contains("unsupported resampling span"));
+        assert_eq!(std::fs::read(&wav).unwrap(), b"existing output");
+    }
+    std::fs::remove_file(script).unwrap();
+    std::fs::remove_file(wav).unwrap();
+}
+
+#[test]
+fn oversized_frame_count_fails_without_overwriting_audio() {
+    let script = scratch("oversized-frame.mr");
+    let wav = scratch("oversized-frame.wav");
+    let source = std::fs::read_to_string(
+        repo_root().join("rust/crates/engine-sim-script/tests/fixtures/publication/before.mr"),
+    )
+    .unwrap()
+    .replace(
+        "engine e(name: \"first\")",
+        "engine e(name: \"first\", simulation_frequency: 1000000000000000000000000000000.0)",
+    );
+    std::fs::write(&script, source).unwrap();
+    std::fs::write(&wav, b"existing output").unwrap();
+    let output = run(&[
+        script.to_str().unwrap(),
+        "--search",
+        "es",
+        "--seconds",
+        "0.001",
+        "--wav",
+        wav.to_str().unwrap(),
+    ]);
+    let bytes = std::fs::read(&wav).unwrap();
+    std::fs::remove_file(script).unwrap();
+    std::fs::remove_file(wav).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("step count"));
+    assert_eq!(bytes, b"existing output");
+}

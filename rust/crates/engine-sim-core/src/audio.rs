@@ -162,8 +162,8 @@ impl Default for AudioPipeline {
 
 impl Drop for AudioPipeline {
     fn drop(&mut self) {
-        // Closing the job channel ends the worker's loop; it then exits and the
-        // join below cannot block.
+        // Closing the job channel ends the worker's loop after any in-flight
+        // render finishes. Join waits for that work; it is not cancellation.
         self.jobs.take();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -243,5 +243,54 @@ mod tests {
 
         assert!(!inline_samples.is_empty());
         assert_eq!(async_samples, inline_samples);
+    }
+
+    #[test]
+    fn idle_and_inflight_worker_drop_complete_within_a_bounded_wait() {
+        let (done, completion) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            for inflight in [false, true] {
+                let mut pipeline = AudioPipeline::new();
+                if inflight {
+                    let mut synth = make_synth();
+                    for _ in 0..40 {
+                        synth.write_input(&[0.5]);
+                    }
+                    synth.end_input_block();
+                    let length = synth.pending_block_length();
+                    let mut rng = Rng::new(42);
+                    let noise = draw_block_noise(&mut rng, 1, length);
+                    pipeline.dispatch(&mut synth, noise, length, 8, 1);
+                }
+                drop(pipeline);
+            }
+            done.send(()).unwrap();
+        });
+        completion
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("worker teardown completed");
+        thread.join().unwrap();
+    }
+
+    #[test]
+    fn failed_worker_collection_panics_but_drop_does_not_hang() {
+        let (done, completion) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let mut pipeline = AudioPipeline::new();
+            let mut synth = make_synth();
+            // Fault injection: an invalid prepared block (missing noise). This
+            // violates dispatch's rendering contract; no recovery is promised.
+            pipeline.dispatch(&mut synth, Vec::new(), 1, 8, 1);
+            let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                pipeline.collect(&mut synth);
+            }));
+            assert!(error.is_err());
+            drop(pipeline);
+            done.send(()).unwrap();
+        });
+        completion
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("failed worker teardown completed");
+        thread.join().unwrap();
     }
 }
