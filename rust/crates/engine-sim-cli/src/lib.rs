@@ -251,6 +251,17 @@ impl Options {
             ));
         }
 
+        for (flag, value) in [
+            ("--shift", Some(options.shift_seconds)),
+            ("--starter", Some(options.starter_seconds)),
+            ("--lift", options.lift_seconds),
+            ("--dyno", options.dyno),
+        ] {
+            if value.is_some_and(|value| !value.is_finite()) {
+                return Err(format!("{flag} must be finite"));
+            }
+        }
+
         if options.shift_seconds < 0.0 {
             return Err("--shift cannot be negative".to_string());
         }
@@ -850,6 +861,19 @@ mod tests {
         assert_eq!(opts.lift_seconds, Some(1.0));
         assert_eq!(opts.search, vec!["custom_es"]);
         assert!(!opts.async_audio);
+    }
+
+    #[test]
+    fn scheduled_controls_require_finite_numeric_values() {
+        for flag in ["--shift", "--starter", "--lift", "--dyno"] {
+            for value in ["NaN", "inf", "-inf"] {
+                let result = parse(&["a.mr", flag, value]);
+                assert!(result.is_err(), "accepted {flag} {value}");
+                assert!(result.unwrap_err().contains(flag));
+            }
+        }
+        // Preserve existing finite timing semantics, including an immediate lift.
+        assert!(parse(&["a.mr", "--shift", "0", "--starter", "0", "--lift", "-1"]).is_ok());
     }
 
     #[test]

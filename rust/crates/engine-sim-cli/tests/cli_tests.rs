@@ -418,3 +418,14 @@ fn nonrepresentable_timing_fails_before_loading_the_script() {
         assert!(stderr(&output).contains("representable sample and frame counts"));
     }
 }
+
+#[test]
+fn nonfinite_control_options_fail_before_loading_the_script() {
+    for flag in ["--shift", "--starter", "--lift", "--dyno"] {
+        for value in ["NaN", "inf", "-inf"] {
+            let output = run(&["missing-control-probe.mr", flag, value]);
+            assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+            assert!(stderr(&output).contains(&format!("{flag} must be finite")));
+        }
+    }
+}

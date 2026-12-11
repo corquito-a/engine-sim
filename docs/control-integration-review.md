@@ -177,3 +177,27 @@ change. Full CLI tests and workspace all-targets tests passed debug/release.
 Windows code/tests host-typechecked in release. Formatter, whitespace, AGENTS and
 plan checks passed before commit. Logs: /tmp/gear-once-*. Full audio/script parity
 and actual keyboard/device execution were not repeated for this scheduling fix.
+
+## Follow-up: nonfinite control options (2026-11-23)
+
+Inspection of scheduled controls found that --shift/--starter only rejected
+negative values, --lift had no numeric-domain check, and --dyno only compared
+against zero. A parser regression reproduced acceptance of --shift NaN. This is
+a reproduced invalid-input acceptance finding, not a reproduced runtime panic:
+NaN timestamps make time comparisons permanently false, while infinite timestamps
+or dyno targets have no documented special CLI meaning.
+
+Shared Options parsing now rejects NaN and either infinity for --shift, --starter,
+--lift and --dyno, naming the offending flag. Existing finite constraints are
+unchanged: zero shift/starter remains valid, negative shift/starter and nonpositive
+dyno targets remain invalid, and finite negative lift retains its immediate-lift
+behavior. No new practical magnitude cap or downstream numerical-safety guarantee
+is claimed. Direct public Options mutation still bypasses parser guarantees.
+
+The parser matrix covers all 12 flag/nonfinite combinations and retains finite
+edge-case acceptance. An executable matrix verifies exit 1 and a flag-specific
+finite-value diagnostic before a deliberately missing script is loaded. Full
+workspace all-targets passed debug/release, and Windows code/tests host-typechecked
+in release. Formatting, whitespace, AGENTS and plan checks passed before commit.
+Logs: /tmp/finite-controls-*. Full audio/script parity was not repeated; simulation
+and callback arithmetic did not change in this parser-only follow-up.
