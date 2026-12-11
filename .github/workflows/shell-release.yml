@@ -132,7 +132,23 @@ jobs:
           Copy-Item -Recurse ..\es $root\es
           Copy-Item -Recurse ..\assets $root\assets
           Copy-Item ..\rust\crates\engine-sim-shell\RUNNING.txt $root\README.txt
+          @(
+            "commit: ${{ github.sha }}",
+            "run: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+            "binary: $(& .\target\release\engine-sim-shell.exe --version)"
+          ) | Set-Content -Path "$root\BUILD.txt" -Encoding utf8
           Compress-Archive -Path $root -DestinationPath engine-sim-shell-windows-x64.zip -Force
+
+      - name: Upload the Windows test download
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-sim-shell-windows-x64-${{ github.sha }}
+          path: |
+            rust/engine-sim-shell-windows-x64.zip
+            rust/selftest.txt
+            rust/controls.txt
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Say what the binary reported
         shell: pwsh
