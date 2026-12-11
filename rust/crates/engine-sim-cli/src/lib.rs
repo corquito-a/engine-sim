@@ -295,11 +295,21 @@ pub struct Row {
     pub audio_samples: usize,
 }
 
+/// Why the frame loop ended. Output draining and sink close occur for all cases.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopReason {
+    DurationReached,
+    Cancelled,
+    FrameLimit,
+}
+
 /// What one run produced: the per-frame numbers, the counts, and the wall time.
 pub struct Run {
+    pub stop_reason: StopReason,
     /// Samples the sink accepted, in the order the synthesizer produced them.
-    /// This is what `--seconds` is measured in, and for a collector it is exactly
-    /// the length of the wave file.
+    /// For a collector this is exactly the wave file length. Duration completion
+    /// uses samples dispatched to rendering, not sink acceptance, so a refusing
+    /// device cannot prolong the simulation.
     pub written_samples: usize,
     pub rows: Vec<Row>,
     pub engine_time: f64,
@@ -308,6 +318,21 @@ pub struct Run {
     /// the engine and recording the impulse responses happen before it and are
     /// not rendering.
     pub wall_seconds: f64,
+}
+
+impl Run {
+    /// Reject safety-guard exhaustion before exporting a misleading partial run.
+    /// Cancellation is intentional and remains the front end's responsibility.
+    pub fn ensure_complete(&self) -> Result<(), String> {
+        if self.stop_reason == StopReason::FrameLimit {
+            Err(
+                "simulation reached the frame limit before producing the requested audio duration"
+                    .to_string(),
+            )
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// Where a run's samples go, in the order the synthesizer produced them.
@@ -479,6 +504,7 @@ pub fn simulate(
     let max_frames = ((options.seconds * options.fps) * 4.0) as usize + 16;
 
     let mut run = Run {
+        stop_reason: StopReason::DurationReached,
         written_samples: 0,
         rows: Vec::new(),
         engine_time: 0.0,
@@ -504,7 +530,12 @@ pub fn simulate(
         .saturating_sub(rendered_at_start)
         < target_samples
     {
-        if frame >= max_frames || controller.stop_requested() {
+        if controller.stop_requested() {
+            run.stop_reason = StopReason::Cancelled;
+            break;
+        }
+        if frame >= max_frames {
+            run.stop_reason = StopReason::FrameLimit;
             break;
         }
 
@@ -542,6 +573,7 @@ pub fn simulate(
         // takes effect in this frame.
         controller.frame(simulator, run.engine_time);
         if controller.stop_requested() {
+            run.stop_reason = StopReason::Cancelled;
             break;
         }
 
@@ -924,6 +956,7 @@ mod csv_export_tests {
     #[test]
     fn csv_bytes_survive_short_writes_and_report_failure_in_header_or_row() {
         let run = Run {
+            stop_reason: StopReason::DurationReached,
             written_samples: 3,
             engine_time: 0.25,
             steps: 1,

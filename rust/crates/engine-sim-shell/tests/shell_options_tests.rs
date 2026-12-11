@@ -334,3 +334,34 @@ fn failed_headless_images_fail_the_run_once_without_success_report() {
     std::fs::remove_file(wav).unwrap();
     std::fs::remove_file(csv).unwrap();
 }
+
+#[test]
+fn headless_frame_guard_exhaustion_fails_before_audio_export() {
+    let image = scratch("guard.ppm");
+    let wav = scratch("guard.wav");
+    std::fs::write(&wav, b"existing output").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_engine-sim-shell"))
+        .args([
+            "rust/crates/engine-sim-script/tests/fixtures/publication/before.mr",
+            "--search",
+            "es",
+            "--seconds",
+            "0.001",
+            "--headless",
+            "--frames",
+            "1",
+            "--out",
+            image.to_str().unwrap(),
+            "--wav",
+            wav.to_str().unwrap(),
+        ])
+        .current_dir(repo_root())
+        .output()
+        .unwrap();
+    let bytes = std::fs::read(&wav).unwrap();
+    std::fs::remove_file(wav).unwrap();
+    std::fs::remove_file(image).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("frame limit"));
+    assert_eq!(bytes, b"existing output");
+}

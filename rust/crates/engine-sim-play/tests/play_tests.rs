@@ -303,3 +303,17 @@ fn export_failure_returns_failure_after_a_null_device_run_without_partial_files(
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn frame_guard_exhaustion_is_not_a_successful_run() {
+    let output = play(&[
+        "--null-device",
+        "rust/crates/engine-sim-script/tests/fixtures/publication/before.mr",
+        "--search",
+        "es",
+        "--seconds",
+        "0.001",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("frame limit"));
+}

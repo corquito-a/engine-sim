@@ -559,6 +559,9 @@ that image budget is spent, so later starter/throttle releases still apply.
 A headless image-write failure stops further image attempts; controls and the
 simulation still complete, then the command exits unsuccessfully before WAV/CSV
 exports or a success summary. Already-written images are not rolled back.
+Likewise, exhausting the simulation's frame safety guard before the requested
+audio duration is an error in the CLI, player and headless shell, not a successful
+partial export. Cooperative keyboard cancellation retains its separate exit path.
 Simulator construction rejects nonfinite or reversed dyno speed bounds before
 consuming the published engine; finite equal bounds remain valid.
 

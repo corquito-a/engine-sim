@@ -198,6 +198,8 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, String> {
         return Ok(ExitCode::from(130));
     }
 
+    run.ensure_complete()?;
+
     if let Some(path) = &options.wav {
         engine_sim_cli::wav::write(path, recorder.samples(), 44100)?;
     }

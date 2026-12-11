@@ -228,3 +228,36 @@ Full workspace all-targets passed debug/release and Windows code/tests
 host-typechecked in release. Formatter, whitespace, AGENTS and plan checks passed
 before commit. Logs: /tmp/gear-preflight-*. Full audio/script parity and device
 execution were not repeated; the fallback ratios are byte-for-byte unchanged.
+
+## Follow-up: frame guard exhaustion reported success (2026-11-23)
+
+The finite runner guard prevented an unbounded no-audio run but did not expose
+why the run ended. A bounded CLI probe using the minimal crankshaft-only
+publication fixture and --seconds 0.001 ran 16 frames, produced zero samples and
+exited 0. An executable regression reproduced an existing WAV being replaced
+with that empty run. The high-FPS probe, by contrast, completed normally; no
+high-FPS stall is claimed (/tmp/progress-high-fps.log).
+
+Run now exposes StopReason (DurationReached, Cancelled, FrameLimit). simulate
+still drains output and closes the sink on each normal-return path; it records
+frame-limit exhaustion rather than silently conflating it with completion.
+Run::ensure_complete rejects FrameLimit, while intentional cancellation remains
+the front end's responsibility. CLI, null-device player and headless shell check
+this before WAV/CSV exports or success summaries. Player terminal restoration
+and the existing Ctrl-C exit-130 path still precede the check. Headless image
+errors retain precedence, and already-written images are not rolled back.
+
+Library tests distinguish all three outcomes, check guard termination at 16
+frames with no impulse response in both audio modes, and verify sink closure.
+CLI and headless executable tests preserve existing WAV sentinels; the player
+null-device regression checks the error. The initial player test omitted its
+required sink flag and was corrected to --null-device before validation.
+
+Full workspace all-targets passed debug/release, Windows code/tests host-
+typechecked, and the keys PTY gate passed including inline/worker Ctrl-C,
+terminal restoration, unchanged interrupted exports and exit 130. Formatter,
+whitespace, AGENTS and plan checks passed before commit. Logs: /tmp/progress-*.
+Full reference audio/script parity was not rerun; successful-run arithmetic and
+PCM generation were not changed. Device calls and filesystem latency are not
+bounded by the frame guard. This does not make arbitrary public Options mutation
+safe, nor does a refusing sink imply failure to reach rendered duration.

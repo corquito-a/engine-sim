@@ -48,6 +48,8 @@ fn successive_runs_request_additional_audio_not_an_absolute_lifetime_target() {
             assert!(!run.rows.is_empty(), "each call must advance a new run");
             assert!(run.written_samples > 0);
             assert!(sim.rendered_samples() - before >= (options.seconds * 44100.0) as usize);
+            assert_eq!(run.stop_reason, engine_sim_cli::StopReason::DurationReached);
+            assert!(run.ensure_complete().is_ok());
             assert_eq!(run.written_samples, sink.samples);
             assert_eq!(sink.closes, 1);
         }
@@ -167,6 +169,8 @@ fn cooperative_stop_drains_and_closes_before_return_in_both_audio_modes() {
             let mut stop = Stop { calls: 0, at };
             let mut sink = Sink::default();
             let run = simulate(&mut sim, &options, &mut sink, &mut stop);
+            assert_eq!(run.stop_reason, engine_sim_cli::StopReason::Cancelled);
+            assert!(run.ensure_complete().is_ok());
             assert_eq!(stop.calls, at);
             assert_eq!(run.rows.len(), at.saturating_sub(1));
             assert_eq!(sink.closes, 1);
@@ -396,5 +400,25 @@ fn invalid_gear_does_not_consume_the_published_engine_before_retry() {
             .err()
             .unwrap()
             .contains("already been consumed"));
+    }
+}
+
+#[test]
+fn frame_limit_is_distinct_from_completion_and_still_closes_the_sink() {
+    for asynchronous in [false, true] {
+        let mut sim = build_simulator(); // No impulse response: no rendered audio.
+        sim.set_async_audio(asynchronous);
+        let options = Options {
+            seconds: 0.001,
+            async_audio: asynchronous,
+            ..Options::default()
+        };
+        let mut sink = Sink::default();
+        let run = simulate(&mut sim, &options, &mut sink, &mut NoController);
+        assert_eq!(run.stop_reason, engine_sim_cli::StopReason::FrameLimit);
+        assert!(run.ensure_complete().is_err());
+        assert_eq!(run.rows.len(), 16);
+        assert_eq!(sink.closes, 1);
+        assert_eq!(run.written_samples, 0);
     }
 }

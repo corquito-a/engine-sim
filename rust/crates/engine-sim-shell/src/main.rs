@@ -313,6 +313,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     if let Some(error) = renderer.output_error {
         return Err(error);
     }
+    run.ensure_complete()?;
     // The dyno line is the driver's, not the command line's: `--hold D` engages it
     // without `--dyno`, and then the summary's own guess would be wrong.
     let dyno_rpm = engine_sim_core::units::to_rpm(renderer.controls.dyno_speed);

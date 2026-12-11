@@ -429,3 +429,23 @@ fn nonfinite_control_options_fail_before_loading_the_script() {
         }
     }
 }
+
+#[test]
+fn exhausting_the_frame_guard_is_an_error_not_a_successful_empty_export() {
+    let wav = scratch("frame-limit.wav");
+    std::fs::write(&wav, b"existing output").unwrap();
+    let output = run(&[
+        "rust/crates/engine-sim-script/tests/fixtures/publication/before.mr",
+        "--search",
+        "es",
+        "--seconds",
+        "0.001",
+        "--wav",
+        wav.to_str().unwrap(),
+    ]);
+    let bytes = std::fs::read(&wav).unwrap();
+    std::fs::remove_file(wav).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert!(stderr(&output).contains("frame limit"));
+    assert_eq!(bytes, b"existing output");
+}

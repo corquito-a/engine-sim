@@ -40,6 +40,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
 
     let mut collector = Collector::default();
     let run = simulate(&mut simulator, &options, &mut collector, &mut NoController);
+    run.ensure_complete()?;
     let samples = collector.samples.len();
 
     if let Some(path) = &options.wav {
