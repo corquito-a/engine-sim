@@ -301,6 +301,7 @@ pub enum StopReason {
     DurationReached,
     Cancelled,
     FrameLimit,
+    UnsupportedInputRate,
 }
 
 /// What one run produced: the per-frame numbers, the counts, and the wall time.
@@ -324,6 +325,9 @@ impl Run {
     /// Reject safety-guard exhaustion before exporting a misleading partial run.
     /// Cancellation is intentional and remains the front end's responsibility.
     pub fn ensure_complete(&self) -> Result<(), String> {
+        if self.stop_reason == StopReason::UnsupportedInputRate {
+            return Err("audio input rate requires an unsupported resampling span".to_string());
+        }
         if self.stop_reason == StopReason::FrameLimit {
             Err(
                 "simulation reached the frame limit before producing the requested audio duration"
@@ -504,7 +508,11 @@ pub fn simulate(
     let max_frames = ((options.seconds * options.fps) * 4.0) as usize + 16;
 
     let mut run = Run {
-        stop_reason: StopReason::DurationReached,
+        stop_reason: if simulator.audio_input_failed() {
+            StopReason::UnsupportedInputRate
+        } else {
+            StopReason::DurationReached
+        },
         written_samples: 0,
         rows: Vec::new(),
         engine_time: 0.0,
@@ -530,6 +538,10 @@ pub fn simulate(
         .saturating_sub(rendered_at_start)
         < target_samples
     {
+        if simulator.audio_input_failed() {
+            run.stop_reason = StopReason::UnsupportedInputRate;
+            break;
+        }
         if controller.stop_requested() {
             run.stop_reason = StopReason::Cancelled;
             break;
@@ -630,6 +642,10 @@ pub fn simulate(
         });
 
         frame += 1;
+        if simulator.audio_input_failed() {
+            run.stop_reason = StopReason::UnsupportedInputRate;
+            break;
+        }
     }
 
     // The last block was dispatched before the loop's condition ended the run; it

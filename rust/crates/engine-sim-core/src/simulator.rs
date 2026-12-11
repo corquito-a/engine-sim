@@ -70,6 +70,7 @@ pub struct Simulator {
     /// `set_input_sample_rate` for the block about to be dispatched: applying it
     /// on the frame thread would touch a synthesizer the worker owns.
     pending_input_sample_rate: Option<f64>,
+    audio_input_failed: bool,
 
     /// Audio samples handed to the renderer so far, whether or not they have been
     /// collected yet. A run loop asks this rather than the audio it has read: with
@@ -143,6 +144,7 @@ impl Simulator {
             rendered_samples: 0,
             pending_input: Vec::new(),
             pending_input_sample_rate: None,
+            audio_input_failed: false,
             synthesizer_latency: 0.0,
             rng: Rng::default(),
         };
@@ -774,8 +776,12 @@ impl Simulator {
             self.pending_input
                 .extend_from_slice(&self.exhaust_flow_staging_buffer);
         } else {
-            self.synthesizer
-                .write_input(&self.exhaust_flow_staging_buffer);
+            if !self
+                .synthesizer
+                .write_input(&self.exhaust_flow_staging_buffer)
+            {
+                self.audio_input_failed = true;
+            }
         }
     }
 
@@ -854,10 +860,18 @@ impl Simulator {
 
             let channels = self.synthesizer.input_channel_count;
             for chunk in self.pending_input.chunks(channels.max(1)) {
-                self.synthesizer.write_input(chunk);
+                if !self.synthesizer.write_input(chunk) {
+                    self.audio_input_failed = true;
+                }
             }
             self.pending_input.clear();
         }
+    }
+
+    /// Sticky failure: an input clock requested an unsupported interpolation
+    /// span. No further run should be exported as complete from this simulator.
+    pub fn audio_input_failed(&self) -> bool {
+        self.audio_input_failed
     }
 
     /// How many audio samples have been handed to the renderer.

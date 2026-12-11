@@ -422,3 +422,53 @@ fn frame_limit_is_distinct_from_completion_and_still_closes_the_sink() {
         assert_eq!(run.written_samples, 0);
     }
 }
+
+#[test]
+fn low_input_rates_stop_and_close_instead_of_hanging_even_after_live_speed_changes() {
+    for asynchronous in [false, true] {
+        for live_speed in [false, true] {
+            let mut sim = simulator(asynchronous);
+            if live_speed {
+                sim.simulation_speed = 0.5 / sim.simulation_frequency;
+            } else {
+                sim.simulation_frequency = 0.5;
+            }
+            let options = Options {
+                seconds: 0.01,
+                async_audio: asynchronous,
+                ..Options::default()
+            };
+            let mut sink = Sink::default();
+            let run = simulate(&mut sim, &options, &mut sink, &mut NoController);
+            assert_eq!(
+                run.stop_reason,
+                engine_sim_cli::StopReason::UnsupportedInputRate
+            );
+            assert!(run
+                .ensure_complete()
+                .unwrap_err()
+                .contains("resampling span"));
+            assert_eq!(run.rows.len(), 1);
+            assert_eq!(sink.closes, 1);
+            assert!(sim.audio_input_failed());
+            // Failure is sticky, not silently repaired by subsequent mode/rate changes.
+            sim.simulation_frequency = 10000.0;
+            sim.simulation_speed = 1.0;
+            let run = simulate(&mut sim, &options, &mut Sink::default(), &mut NoController);
+            assert_eq!(
+                run.stop_reason,
+                engine_sim_cli::StopReason::UnsupportedInputRate
+            );
+            assert!(run.rows.is_empty());
+            let zero = Options {
+                seconds: 0.0,
+                ..options
+            };
+            let run = simulate(&mut sim, &zero, &mut Sink::default(), &mut NoController);
+            assert_eq!(
+                run.stop_reason,
+                engine_sim_cli::StopReason::UnsupportedInputRate
+            );
+        }
+    }
+}

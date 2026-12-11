@@ -449,3 +449,40 @@ fn exhausting_the_frame_guard_is_an_error_not_a_successful_empty_export() {
     assert!(stderr(&output).contains("frame limit"));
     assert_eq!(bytes, b"existing output");
 }
+
+#[test]
+fn low_rate_resampling_fails_without_replacing_existing_exports() {
+    let script = scratch("low-rate.mr");
+    let wav = scratch("low-rate.wav");
+    let source = std::fs::read_to_string(repo_root().join("assets/engines/kohler/kohler_ch750.mr"))
+        .unwrap()
+        .replace(
+            "name: \"Kohler CH750\",",
+            "name: \"Kohler CH750\", simulation_frequency: 0.5,",
+        )
+        + "\nset_engine(kohler_ch750())\n";
+    std::fs::write(&script, source).unwrap();
+    std::fs::write(&wav, b"existing output").unwrap();
+    for inline in [false, true] {
+        let mut args = vec![
+            script.to_str().unwrap(),
+            "--search",
+            "es",
+            "--search",
+            "assets",
+            "--seconds",
+            "0.001",
+            "--wav",
+            wav.to_str().unwrap(),
+        ];
+        if inline {
+            args.push("--no-async-audio");
+        }
+        let output = run(&args);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(stderr(&output).contains("unsupported resampling span"));
+        assert_eq!(std::fs::read(&wav).unwrap(), b"existing output");
+    }
+    std::fs::remove_file(script).unwrap();
+    std::fs::remove_file(wav).unwrap();
+}

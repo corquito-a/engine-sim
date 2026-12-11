@@ -299,3 +299,49 @@ rate after script preflight. Extremely high representable rates/per-frame step
 counts are likewise not made practical or generally safe by this check. The
 runner's frame-count guard cannot interrupt a blocked frame. Direct core users
 and public live mutation remain outside the script-preflight guarantee.
+
+## Low-rate resampling hang follow-up (2026-11-23)
+
+The preceding open 0.5 Hz finding is resolved for the guarded resampling path by
+rejecting unsupported spans, not by claiming general low-frequency synthesis
+support. C++ src/synthesizer.cpp:168 has the same wrapping interpolation counter;
+this is an inherited algorithm boundary rather than a port transcription error.
+
+Synthesizer::write_input now returns a boolean. Before changing input state it
+requires audio_rate/input_rate to be finite, positive and strictly smaller than
+the input ring. A full-ring interval aliases its endpoints; a larger interval
+can repeatedly wrap the counter before reaching distance. Unsupported intervals
+return false. Direct synthesizer callers must check this return value; no new
+resampling algorithm or silent approximation is introduced.
+
+Simulator records rejection in a sticky audio-input failure flag for both inline
+input and deferred worker-mode input. The shared runner stops with
+StopReason::UnsupportedInputRate, drains/closes audio normally and rejects exports
+through ensure_complete. Reusing the simulator after changing its rate does not
+clear the failure, including a zero-duration library call. Reconstruct it for a
+new valid run. The native window loop also reports the error after collecting
+input rather than hanging. Already-written screenshots are not rolled back.
+
+Tests cover invalid clocks, exact-ring and larger spans, no input-state mutation
+on rejection, and valid synthesizer writes after installing a supported rate.
+Real simulator tests cover both audio modes, an initial low frequency and a live
+speed reduction, sink closure, sticky failure and reuse. A real Kohler executable
+regression verifies an existing WAV remains unchanged in inline/worker modes.
+The original three-second 0.5 Hz probe now exits 1 promptly with an unsupported-
+resampling-span diagnostic (/tmp/resample-real-after.log).
+
+Validation: full workspace all-targets debug/release passed. Release initially
+timed out during competing builds and passed on retry after those builds ended.
+Final CLI/shell suites passed both profiles after the zero-duration sticky-status
+case was strengthened. Windows code/tests host-typechecked. Full audio parity:
+135 runs, 5,299,421 samples, all 44 unchanged baselines, every reference trace row
+matched. DSP parity: 21,375 bit-identical outputs. Core parity: 89,640 identical
+checkpoints (2,000 steps). No stdlib transcendental math calls were introduced.
+Formatter, whitespace, AGENTS and plan checks passed before commit. Logs:
+/tmp/resample-*. No reference baselines or algorithm recordings were changed.
+
+Limits: rejecting a span does not validate arbitrary public-state mutation,
+per-frame physics work counts, buffer/data shape, or every extreme finite clock.
+The guard bounds this interpolation-loop hazard, not blocking OS/device calls.
+Actual Windows execution was not available. This follow-up is committed locally;
+the earlier PR description reflects the pushed state until the follow-up is pushed.

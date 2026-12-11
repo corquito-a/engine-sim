@@ -1723,3 +1723,15 @@ tests pass in three debug/release rounds. Workspace debug/release, full script
 and audio parity (5,299,421 samples; 44 unchanged baselines), player parity and
 keys PTY all pass. See `docs/audio-lifecycle-review.md` for reproduced failures,
 method and limits; no physical-device or worker-panic recovery claim is made.
+
+### Resampling input-boundary inspection (2026-11-23)
+
+A correctness-only follow-up rejects nonfinite/nonpositive/full-ring interpolation
+spans before Synthesizer::write_input can enter its inherited wrapping loop.
+Simulator and front ends retain/report the failure instead of exporting a partial
+run. No performance improvement or supported-rate numerical change is claimed.
+Full audio parity passed: 135 runs, 5,299,421 samples and all 44 unchanged baseline
+renders. DSP parity matched 21,375 outputs; core parity matched 89,640 checkpoints.
+Debug/release workspace tests passed (release rerun after competing-build timeout).
+Details and boundaries: docs/control-integration-review.md, low-rate follow-up.
+This note does not alter the six-step performance table or its historical evidence.

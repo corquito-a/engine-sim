@@ -295,9 +295,17 @@ impl Synthesizer {
         consumed
     }
 
-    /// `Synthesizer::writeInput`
-    pub fn write_input(&mut self, data: &[f64]) {
-        self.input_write_offset += self.audio_sample_rate as f64 / self.input_sample_rate as f64;
+    /// `Synthesizer::writeInput`. Returns false without changing input state if
+    /// the clock cannot represent a positive interpolation span within the ring.
+    /// A full-ring span aliases its endpoints; larger spans can wrap the loop
+    /// counter indefinitely in the reference algorithm. Callers must report this
+    /// failure rather than treating rejected input as rendered silence.
+    pub fn write_input(&mut self, data: &[f64]) -> bool {
+        let span = self.audio_sample_rate as f64 / self.input_sample_rate as f64;
+        if !span.is_finite() || span <= 0.0 || span >= self.input_buffer_size as f64 {
+            return false;
+        }
+        self.input_write_offset += span;
         if self.input_write_offset >= self.input_buffer_size as f64 {
             self.input_write_offset -= self.input_buffer_size as f64;
         }
@@ -329,6 +337,7 @@ impl Synthesizer {
         }
 
         self.last_input_sample_offset = self.input_write_offset;
+        true
     }
 
     /// `Synthesizer::endInputBlock`
@@ -759,6 +768,36 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_resampling_spans_are_rejected_without_mutating_input() {
+        let mut synth = test_synth();
+        let threshold = synth.audio_sample_rate / synth.input_buffer_size as f32;
+        for rate in [
+            0.0,
+            -1.0,
+            f32::NAN,
+            f32::INFINITY,
+            threshold,
+            threshold * 0.5,
+        ] {
+            synth.set_input_sample_rate(rate as f64);
+            let offset = synth.input_write_offset;
+            let last = synth.last_input_sample_offset;
+            let sample = synth.input_channels[0].last_input_sample;
+            let size = synth.input_channels[0].data.size();
+            assert!(!synth.write_input(&[0.5]), "rate {rate}");
+            assert_eq!(synth.input_write_offset, offset);
+            assert_eq!(synth.last_input_sample_offset, last);
+            assert_eq!(synth.input_channels[0].last_input_sample, sample);
+            assert_eq!(synth.input_channels[0].data.size(), size);
+        }
+        // A supported rate can still be installed and written after rejection.
+        synth.set_input_sample_rate((threshold * 1.01) as f64);
+        assert!(synth.write_input(&[0.5]));
+        synth.set_input_sample_rate(10000.0);
+        assert!(synth.write_input(&[0.25]));
+    }
+
+    #[test]
     fn silence_in_produces_silence_out_apart_from_dither() {
         let mut synth = test_synth();
         let mut rng = Rng::new(1);
@@ -872,10 +911,10 @@ mod tests {
                 let frame = (block * 100 + i) as i64;
                 let left = ((frame * 7919 % 2001) - 1000) as f64 / 1000.0;
                 let right = ((frame * 104_729 % 2001) - 1000) as f64 / 1000.0;
-                match channels {
+                assert!(match channels {
                     1 => synth.write_input(&[0.5 * left]),
                     _ => synth.write_input(&[0.5 * left, 0.5 * right]),
-                }
+                });
             }
             synth.end_input_block();
             if prepared {

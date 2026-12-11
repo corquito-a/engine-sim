@@ -553,6 +553,9 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
         audio_samples += read;
         audio_queued += queued;
         simulator.end_frame();
+        if simulator.audio_input_failed() {
+            return Err("audio input rate requires an unsupported resampling span".to_string());
+        }
 
         let produced = simulator.render_audio_block();
         if !options.async_audio {
