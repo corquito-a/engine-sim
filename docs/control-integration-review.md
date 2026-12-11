@@ -261,3 +261,41 @@ Full reference audio/script parity was not rerun; successful-run arithmetic and
 PCM generation were not changed. Device calls and filesystem latency are not
 bounded by the frame guard. This does not make arbitrary public Options mutation
 safe, nor does a refusing sink imply failure to reach rendered duration.
+
+## Follow-up: synthesizer clock narrowing (2026-11-23)
+
+Simulator preflight validated a finite positive f64 clock and reciprocal, but
+initialize_synthesizer/set_input_sample_rate narrow that clock to f32. A frequency
+of 1 / 10^50 passed preflight and became zero. A bounded real-engine probe using
+Kohler CH750 with that frequency and --seconds 0.001 timed out after three seconds
+with no output. The publication regression independently reproduced acceptance;
+this is not merely an inferred cast concern.
+
+Preflight now also requires the narrowed input clock to remain finite and
+positive, rejecting f32 underflow/overflow before transfer. Unit tests check the
+narrowing extremes and retain representable f32 range acceptance; those acceptance
+tests concern representation only, not feasibility of running extreme clocks.
+Publication tests reject both large/small finite expressions repeatedly without
+consuming inspection/build availability. The original timeout probe now exits 1
+promptly with a frequency/input-clock diagnostic. Full workspace all-targets
+passed debug/release and Windows code/tests host-typechecked. Formatter,
+whitespace, AGENTS and plan checks passed before commit. Logs:
+/tmp/clock-{underflow,narrow}-*. Full reference parity was not repeated.
+
+### Open: representable low rates can still hang
+
+A separate three-second probe at 0.5 Hz also timed out with no output, despite a
+finite positive f32 clock. Reproduce by copying assets/engines/kohler/kohler_ch750.mr,
+adding simulation_frequency: 0.5 to its engine declaration, appending
+set_engine(kohler_ch750()), then running the CLI with --search es --search assets
+--seconds 0.001 --quiet under timeout. /tmp/clock-low-rate-runtime.log records exit
+124 (zero output bytes). No repeated unbounded probe was run.
+
+Source inspection points to Synthesizer::write_input: it wraps the interpolation
+counter inside while s <= distance, so a distance spanning the ring can prevent
+loop progress. This needs a separate algorithm/reference review; the narrowing
+check does NOT fix it. Dynamic simulation_speed can also lower the live sample
+rate after script preflight. Extremely high representable rates/per-frame step
+counts are likewise not made practical or generally safe by this check. The
+runner's frame-count guard cannot interrupt a blocked frame. Direct core users
+and public live mutation remain outside the script-preflight guarantee.

@@ -844,12 +844,23 @@ fn validate_dyno_bounds(minimum: f64, maximum: f64) -> Result<(), String> {
     Ok(())
 }
 
-// Core stepping needs a finite, positive timestep as well as an input clock.
-// This checks representation, not whether a frequency is practical to run.
+// Core stepping needs a finite, positive timestep and the synthesizer narrows
+// its input clock to f32. Check both representations before ownership transfer.
+// This is not a practical frequency or resampling-work bound.
 fn validate_simulation_frequency(frequency: f64) -> Result<(), String> {
     let timestep = 1.0 / frequency;
-    if !frequency.is_finite() || frequency <= 0.0 || !timestep.is_finite() || timestep <= 0.0 {
-        return Err("the simulation frequency must produce a finite positive timestep".to_string());
+    let input_clock = frequency as f32;
+    if !frequency.is_finite()
+        || frequency <= 0.0
+        || !timestep.is_finite()
+        || timestep <= 0.0
+        || !input_clock.is_finite()
+        || input_clock <= 0.0
+    {
+        return Err(
+            "the simulation frequency must produce a finite positive timestep and f32 input clock"
+                .to_string(),
+        );
     }
     Ok(())
 }
@@ -955,10 +966,20 @@ mod tests {
             f64::INFINITY,
             f64::NEG_INFINITY,
             f64::from_bits(1),
+            f64::MIN_POSITIVE,
+            f64::MAX,
+            1.0e-50,
+            1.0e50,
         ] {
             assert!(validate_simulation_frequency(frequency).is_err());
         }
-        for frequency in [1.0, 10000.0, 20000.0, f64::MIN_POSITIVE, f64::MAX] {
+        for frequency in [
+            1.0,
+            10000.0,
+            20000.0,
+            f32::MIN_POSITIVE as f64,
+            f32::MAX as f64,
+        ] {
             assert!(validate_simulation_frequency(frequency).is_ok());
         }
     }

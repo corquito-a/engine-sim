@@ -438,7 +438,14 @@ fn invalid_simulation_clocks_are_rejected_before_transfer() {
     let source = std::fs::read_to_string(fixtures().join("before.mr")).unwrap();
     let dir = std::env::temp_dir().join(format!("invalid-simulation-clock-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    for expression in ["0.0", "-1.0", "1.0 / 0.0", "0.0 / 0.0"] {
+    for expression in [
+        "0.0",
+        "-1.0",
+        "1.0 / 0.0",
+        "0.0 / 0.0",
+        "1.0 / 100000000000000000000000000000000000000000000000000.0",
+        "100000000000000000000000000000000000000000000000000.0",
+    ] {
         let path = dir.join("engine.mr");
         std::fs::write(
             &path,
