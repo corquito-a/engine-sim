@@ -210,8 +210,8 @@ mod tests {
         for block in 0..4 {
             let sig = ((block + 1) as f64) * 0.25;
             for _ in 0..40 {
-                inline_synth.write_input(&[sig]);
-                pipe_synth.write_input(&[sig]);
+                assert!(inline_synth.write_input(&[sig]));
+                assert!(pipe_synth.write_input(&[sig]));
             }
             inline_synth.end_input_block();
             pipe_synth.end_input_block();
@@ -254,7 +254,7 @@ mod tests {
                 if inflight {
                     let mut synth = make_synth();
                     for _ in 0..40 {
-                        synth.write_input(&[0.5]);
+                        assert!(synth.write_input(&[0.5]));
                     }
                     synth.end_input_block();
                     let length = synth.pending_block_length();

@@ -162,7 +162,7 @@ fn main() {
         for _frame in 0..300 {
             let value = 1600.0 * input_sample(sample_index);
             sample_index += 1;
-            synth.write_input(&[value]);
+            assert!(synth.write_input(&[value]));
             synth.end_input_block();
             synth.render_block(&mut rng);
 

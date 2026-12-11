@@ -536,7 +536,7 @@ mod lifecycle_tests {
                 (&mut reference, &mut expected as &mut dyn AudioSink),
                 (&mut worker, &mut sink as &mut dyn AudioSink),
             ] {
-                sim.start_frame(1.0 / 60.0);
+                assert!(sim.start_frame(1.0 / 60.0));
                 assert!(sim.simulation_steps() <= 512);
                 let mut completed = false;
                 for _ in 0..=512 {

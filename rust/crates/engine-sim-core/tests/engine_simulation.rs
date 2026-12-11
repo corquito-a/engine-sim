@@ -48,7 +48,7 @@ fn install_unit_impulse_response(sim: &mut Simulator) {
 /// backs the queue up and shrinks the frame to zero steps.
 fn step_one_frame(sim: &mut Simulator) {
     let timestep = sim.get_timestep();
-    sim.start_frame(timestep * 0.1);
+    assert!(sim.start_frame(timestep * 0.1));
     while sim.simulate_step() {}
     sim.end_frame();
 

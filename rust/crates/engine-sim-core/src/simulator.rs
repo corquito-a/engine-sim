@@ -489,6 +489,7 @@ impl Simulator {
     /// `Simulator::startFrame`. Returns false with zero steps if the frame
     /// clock or latency-adjusted work count is not representable. No input clock
     /// is installed on rejection; callers must not report a successful frame.
+    #[must_use = "a rejected frame must not be reported as successful"]
     pub fn start_frame(&mut self, dt: f64) -> bool {
         self.simulation_start = Instant::now();
         self.current_iteration = 0;

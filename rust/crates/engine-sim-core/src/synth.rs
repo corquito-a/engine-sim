@@ -300,6 +300,7 @@ impl Synthesizer {
     /// A full-ring span aliases its endpoints; larger spans can wrap the loop
     /// counter indefinitely in the reference algorithm. Callers must report this
     /// failure rather than treating rejected input as rendered silence.
+    #[must_use = "report rejected audio input rather than silently dropping it"]
     pub fn write_input(&mut self, data: &[f64]) -> bool {
         let span = self.audio_sample_rate as f64 / self.input_sample_rate as f64;
         if !span.is_finite() || span <= 0.0 || span >= self.input_buffer_size as f64 {
@@ -804,7 +805,7 @@ mod tests {
         let mut peak = 0i16;
 
         for _ in 0..200 {
-            synth.write_input(&[0.0]);
+            assert!(synth.write_input(&[0.0]));
             synth.end_input_block();
             let n = synth.render_block(&mut rng);
             let mut buffer = vec![0i16; n];
@@ -824,7 +825,7 @@ mod tests {
 
         // 100 input samples at 10 kHz is ~441 samples at 44.1 kHz.
         for _ in 0..100 {
-            synth.write_input(&[1.0]);
+            assert!(synth.write_input(&[1.0]));
         }
         synth.end_input_block();
 
@@ -844,7 +845,7 @@ mod tests {
     fn latency_tracks_the_pending_input() {
         let mut synth = test_synth();
         for _ in 0..10 {
-            synth.write_input(&[0.5]);
+            assert!(synth.write_input(&[0.5]));
         }
         synth.end_input_block();
         assert!(synth.get_latency() > 0.0);
@@ -1067,7 +1068,7 @@ mod tests {
         for _ in 0..5 {
             let input = ((sample_index as i64 * 7919) % 2001 - 1000) as f64 / 1000.0;
             sample_index += 1;
-            synth.write_input(&[1600.0 * input]);
+            assert!(synth.write_input(&[1600.0 * input]));
             synth.end_input_block();
             synth.render_block(&mut rng);
 

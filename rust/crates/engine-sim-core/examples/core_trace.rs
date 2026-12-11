@@ -68,7 +68,7 @@ fn main() {
     for step in 0..step_count {
         // `startFrame` with a sub-half-timestep `dt` yields exactly one
         // simulation step per frame, matching the reference harness.
-        sim.start_frame(timestep * 0.1);
+        assert!(sim.start_frame(timestep * 0.1));
         while sim.simulate_step() {}
         sim.end_frame();
 

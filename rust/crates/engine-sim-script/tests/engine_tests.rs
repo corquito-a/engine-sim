@@ -195,7 +195,7 @@ fn kohler_ch750_builds_with_a_working_governor() {
     // plate continuously instead of applying `1 - s^gamma`.
     simulator.engine.set_speed_control(1.0);
     for _ in 0..120 {
-        simulator.start_frame(1.0 / 60.0);
+        assert!(simulator.start_frame(1.0 / 60.0));
         while simulator.simulate_step() {}
         simulator.end_frame();
     }
@@ -203,7 +203,7 @@ fn kohler_ch750_builds_with_a_working_governor() {
 
     simulator.engine.set_speed_control(0.0);
     for _ in 0..60 {
-        simulator.start_frame(1.0 / 60.0);
+        assert!(simulator.start_frame(1.0 / 60.0));
         while simulator.simulate_step() {}
         simulator.end_frame();
     }
@@ -213,4 +213,35 @@ fn kohler_ch750_builds_with_a_working_governor() {
         (throttle_at_full_speed_control - throttle_at_idle_control).abs() > 1e-3,
         "expected governor speed control to change throttle ({throttle_at_full_speed_control} vs {throttle_at_idle_control})"
     );
+}
+
+#[test]
+fn trace_helpers_reject_failed_frames_and_resampling_instead_of_returning_partial_traces() {
+    use engine_sim_script::trace::{frames_driven, Drive};
+    for (frequency, message) in [
+        (1.0e30, "trace frame setup rejected"),
+        (0.5, "trace input resampling failed"),
+    ] {
+        let mut program = build_program(&repo_root().join("assets/main.mr"));
+        program.execute().unwrap();
+        let mut sim = build::simulator(&mut program).unwrap();
+        sim.simulation_frequency = frequency;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            frames_driven(
+                &mut sim,
+                1,
+                &Drive {
+                    frame_seconds: Some(1.0 / 60.0),
+                    ..Drive::default()
+                },
+            )
+        }));
+        let panic = result.expect_err("invalid trace must not be returned as a success");
+        let text = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        assert!(text.contains(message), "{text}");
+    }
 }
