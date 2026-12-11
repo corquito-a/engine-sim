@@ -404,3 +404,17 @@ fn export_destination_errors_return_failure_without_destroying_other_outputs() {
     assert!(!absent.exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn nonrepresentable_timing_fails_before_loading_the_script() {
+    for (flag, value) in [
+        ("--seconds", "inf"),
+        ("--fps", "inf"),
+        ("--seconds", "1e300"),
+        ("--fps", "1e300"),
+    ] {
+        let output = run(&["missing-timing-probe.mr", flag, value]);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        assert!(stderr(&output).contains("representable sample and frame counts"));
+    }
+}

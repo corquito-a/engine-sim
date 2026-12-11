@@ -126,3 +126,31 @@ Windows code/tests host-typechecked in release. Formatter, whitespace, AGENTS
 and plan checks passed before commit. Logs: /tmp/image-error-*. Full audio/script
 parity was not repeated for this output-error-only change. No device execution,
 atomic file replacement, output rollback or bounded filesystem latency is claimed.
+
+## Follow-up: CLI timing count representation (2026-11-23)
+
+The shared CLI parser accepted infinity and extremely large finite duration/FPS
+values. A bounded debug CLI run with --seconds inf reproduced an overflow panic
+in simulate's frame-guard +16 calculation before simulation steps. Float casts
+saturated to usize::MAX, so the ostensibly finite runaway guard itself overflowed
+(in release it could wrap). The parser regression also failed before the fix.
+
+Options parsing now rejects nonfinite duration/FPS and sample/frame products
+outside integer representation, reserving the frame guard's 16-count margin.
+Strict float upper bounds avoid rounding usize::MAX upward on 64-bit hosts.
+Normal positive-duration and FPS>=1 constraints remain. Tests cover infinity,
+large finite individual values, and jointly overflowing products. Executable
+checks use a missing script to ensure these errors precede script loading.
+This is not a practical run-time/memory cap; large representable requests remain
+possible. Direct mutation of public Options bypasses parsing and is not made safe.
+
+Full workspace all-targets passed debug/release and Windows code/tests
+host-typechecked with the fix. Logs: /tmp/timing-*. Initial workspace validation
+failed only because the refreshed sandbox lacked piranha; initializing its pinned
+submodule resolved that test. Full audio/script parity was not repeated.
+
+The sandbox preserved source files but lost unpublished Git objects, leaving
+HEAD at the original base. The last pushed history through 88f233b was fetched,
+then preserved local lifecycle/control fixes were recovered as 100b7b9 after
+fresh tests, formatting and plan checks. Previous local commit IDs in this
+review are historical; recovery does not recreate their original objects.

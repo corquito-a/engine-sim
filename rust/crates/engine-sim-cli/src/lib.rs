@@ -218,6 +218,25 @@ impl Options {
             return Err("--fps must be at least 1".to_string());
         }
 
+        // Float-to-integer casts saturate. Reject counts before they can become
+        // usize::MAX and overflow the frame guard's +16 (or silently truncate
+        // the requested audio duration). A strict float bound also avoids the
+        // upward rounding of usize::MAX on 64-bit targets.
+        let samples = (options.seconds * 44100.0).round();
+        let frames = (options.seconds * options.fps) * 4.0;
+        if !options.seconds.is_finite()
+            || !options.fps.is_finite()
+            || !samples.is_finite()
+            || samples >= usize::MAX as f64
+            || !frames.is_finite()
+            || frames >= (usize::MAX - 16) as f64
+        {
+            return Err(
+                "--seconds and --fps must produce finite representable sample and frame counts"
+                    .to_string(),
+            );
+        }
+
         if !(0.0..=1.0).contains(&options.throttle) {
             return Err(format!(
                 "--throttle is a position from 0 to 1, not {}",
@@ -787,6 +806,22 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Options, String> {
         Options::parse(args.iter().map(|s| s.to_string()).collect())
+    }
+
+    #[test]
+    fn timing_counts_must_be_representable_before_simulation() {
+        for (flag, value) in [
+            ("--seconds", "inf"),
+            ("--fps", "inf"),
+            ("--seconds", "1e300"),
+            ("--fps", "1e300"),
+        ] {
+            assert!(
+                parse(&["assets/main.mr", flag, value]).is_err(),
+                "accepted {flag} {value}"
+            );
+        }
+        assert!(parse(&["assets/main.mr", "--seconds", "1e10", "--fps", "1e10"]).is_err());
     }
 
     #[test]
