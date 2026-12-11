@@ -32,8 +32,8 @@ fn disabling_worker_preserves_a_backlog_larger_than_the_synth_ring() {
     for block in 0..300 {
         for _ in 0..40 {
             let signal = ((block % 9) as f64 - 4.0) * 0.25;
-            inline.synthesizer.write_input(&[signal]);
-            worker.synthesizer.write_input(&[signal]);
+            assert!(inline.synthesizer.write_input(&[signal]));
+            assert!(worker.synthesizer.write_input(&[signal]));
         }
         inline.synthesizer.end_input_block();
         worker.synthesizer.end_input_block();
@@ -69,8 +69,8 @@ fn repeated_mode_switches_with_inflight_jobs_match_inline_audio_and_rng() {
         switched.set_async_audio(block % 3 != 0); // idempotent
         for _ in 0..40 {
             let signal = ((block % 7) as f64 - 3.0) * 0.5;
-            inline.synthesizer.write_input(&[signal]);
-            switched.synthesizer.write_input(&[signal]);
+            assert!(inline.synthesizer.write_input(&[signal]));
+            assert!(switched.synthesizer.write_input(&[signal]));
         }
         inline.synthesizer.end_input_block();
         switched.synthesizer.end_input_block();
@@ -121,7 +121,7 @@ fn frame_boundary_switches_preserve_physics_audio_and_rng() {
     for frame in 0..24 {
         switched.set_async_audio(frame % 4 < 2);
         for (sim, samples) in [(&mut inline, &mut expected), (&mut switched, &mut actual)] {
-            sim.start_frame(1.0 / 60.0);
+            assert!(sim.start_frame(1.0 / 60.0));
             assert!(sim.simulation_steps() <= 512);
             let mut completed = false;
             for _ in 0..=512 {

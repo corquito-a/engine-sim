@@ -126,6 +126,9 @@ pub fn frames(sim: &mut Simulator, steps: usize) -> String {
 }
 
 /// `frames`, driven: see [`Drive`].
+///
+/// Panics if frame setup or input resampling is rejected. This parity harness
+/// must fail visibly instead of returning a misleading partial trace.
 pub fn frames_driven(sim: &mut Simulator, steps: usize, drive: &Drive) -> String {
     let mut out = String::new();
     let timestep = sim.get_timestep();
@@ -148,9 +151,10 @@ pub fn frames_driven(sim: &mut Simulator, steps: usize, drive: &Drive) -> String
 
         // `startFrame` with a sub-half-timestep `dt` yields exactly one
         // simulation step per frame, matching the reference harness.
-        sim.start_frame(frame_seconds);
+        assert!(sim.start_frame(frame_seconds), "trace frame setup rejected");
         while sim.simulate_step() {}
         sim.end_frame();
+        assert!(!sim.audio_input_failed(), "trace input resampling failed");
 
         {
             let n = (2000i64 - sim.synthesizer.audio_buffer.size() as i64).max(0) as usize;

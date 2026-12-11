@@ -1746,3 +1746,13 @@ samples and all 44 unchanged baselines. Core parity matched 89,640 checkpoints;
 DSP matched 21,375 outputs. See docs/control-integration-review.md for the bounded
 reproduction, caller-return contract and remaining limits. Historical performance
 table and evidence are unchanged.
+
+### Post-merge caller audit (2026-11-23)
+
+The checked frame/resampler success returns now have must_use diagnostics, and
+in-repository parity/test helpers assert their valid-fixture preconditions rather
+than ignoring failure. Script trace regressions verify explicit rejection. Full
+script parity and workspace debug/release all-targets passed; Windows guarded
+code/tests host-typechecked. No numerical or performance change is claimed, no
+baselines changed, and the six-step evidence/table is untouched. See
+docs/post-merge-stabilization.md for the cumulative review scope and limitations.
