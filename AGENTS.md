@@ -69,7 +69,7 @@ Run these from `rust/`.
 | `cargo test --locked --offline --all-targets` | does the tree satisfy its own tests — in CI, on Linux **and** Windows | ~70 s |
 | `tools/parity/run_play_parity.sh` | does `engine-sim-play`'s null device write the CLI's bytes, paced and unpaced | seconds |
 | `tools/parity/run_keys_pty.sh` | does `--keys` work — a key through a pty moves the engine, and both an ordinary exit and Ctrl-C put the terminal back | seconds |
-| `tools/parity/run_audio_parity.sh` | do 44 renders still match the C++ reference **and** the recorded baseline, sample for sample | minutes |
+| `tools/parity/run_audio_parity.sh` | do 51 renders still match the C++ reference **and** the recorded baseline, sample for sample | minutes |
 | `tools/parity/run_script_parity.sh` | the `.mr` front end: IR, RUN, DRIVEN, DYNO, DRIVE, APPSTATE — 15 gates, `--list` names them, `--only RUN,EXECUTE` runs some | the longest |
 | `tools/parity/measure_performance.sh` | real-time factors on both sides | minutes |
 

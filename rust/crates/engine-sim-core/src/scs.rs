@@ -1615,3 +1615,140 @@ impl Constraint for ClutchConstraint {
 
     constraint_any!(ClutchConstraint);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dense_matrix_arithmetic_and_resize_behave_exactly() {
+        let mut a = Matrix::new(2, 2, 1.0);
+        a.set(1, 0, 2.0);
+        a.set(0, 1, 3.0);
+        a.set(1, 1, 4.0);
+        assert_eq!(a.get(1, 0), 2.0);
+        a.add(0, 0, 0.5);
+        assert_eq!(a.get(0, 0), 1.5);
+
+        let mut b = Matrix::default();
+        a.scale(2.0, &mut b);
+        assert_eq!(b.get(1, 1), 8.0);
+
+        let mut neg = Matrix::default();
+        a.negate(&mut neg);
+        assert_eq!(neg.get(0, 1), -3.0);
+
+        let mut sum = Matrix::default();
+        a.add_matrix(&neg, &mut sum);
+        assert_eq!(sum.vector_magnitude_squared(), 0.0);
+
+        let mut scale = Matrix::new(1, 2, 0.0);
+        scale.set(0, 0, 10.0);
+        scale.set(0, 1, -1.0);
+        let mut lscaled = Matrix::default();
+        a.left_scale(&scale, &mut lscaled);
+        assert_eq!(lscaled.get(1, 0), 20.0);
+        assert_eq!(lscaled.get(1, 1), -4.0);
+
+        let mut prod = Matrix::default();
+        a.multiply(&scale, &mut prod);
+        assert_eq!((prod.width(), prod.height()), (1, 2));
+        // Row 0: 1.5*10 + 2.0*(-1) = 13.0; Row 1: 3.0*10 + 4.0*(-1) = 26.0
+        assert!((prod.get(0, 0) - 13.0).abs() < 1e-12);
+        assert!((prod.get(0, 1) - 26.0).abs() < 1e-12);
+
+        a.resize(2, 2); // same dims is no-op
+        assert_eq!(a.get(0, 1), 3.0);
+        a.resize(3, 1); // different dims resets to zero
+        assert_eq!(a.get(0, 0), 0.0);
+    }
+
+    #[test]
+    fn sparse_matrix_skips_unset_blocks_and_multiplies_with_transpose() {
+        let mut j = SparseMatrix::new();
+        j.initialize(6, 2);
+        j.set_block(0, 0, 0);
+        j.set(0, 0, 0, 1.0);
+        j.set(0, 0, 2, 2.0);
+        // entry 1 stays 0xFF (unset)
+        j.set_block(1, 0, 1);
+        j.set(1, 0, 1, -3.0);
+
+        let mut v = Matrix::new(1, 6, 0.0);
+        v.set(0, 0, 5.0);
+        v.set(0, 2, 4.0);
+        v.set(0, 4, 2.0);
+
+        let mut out = Matrix::default();
+        j.multiply(&v, &mut out);
+        assert_eq!(out.get(0, 0), 13.0);
+        assert_eq!(out.get(0, 1), -6.0);
+
+        let mut j_t_j = Matrix::default();
+        j.multiply_transpose(&j, &mut j_t_j);
+        assert_eq!(j_t_j.get(0, 0), 5.0); // 1^2 + 2^2
+        assert_eq!(j_t_j.get(1, 1), 9.0); // (-3)^2
+        assert_eq!(j_t_j.get(1, 0), 0.0); // disjoint bodies
+    }
+
+    #[test]
+    fn gauss_seidel_enforces_limits_and_reports_nonconvergence() {
+        let mut j = SparseMatrix::new();
+        j.initialize(3, 1);
+        j.set_block(0, 0, 0);
+        j.set(0, 0, 0, 2.0);
+
+        let w = Matrix::new(1, 3, 1.0);
+        let right = Matrix::new(1, 1, 100.0);
+        let mut limits = Matrix::new(2, 1, 0.0);
+        limits.set(0, 0, -5.0);
+        limits.set(1, 0, 5.0);
+
+        let solver = GaussSeidelSleSolver::default();
+        let mut lambda = Matrix::default();
+        assert!(solver.solve_with_limits(&j, &w, &right, &limits, &mut lambda));
+        assert_eq!(lambda.get(0, 0), 5.0);
+
+        let zero_iter = GaussSeidelSleSolver {
+            max_iterations: 0,
+            min_delta: 1e-6,
+        };
+        assert!(!zero_iter.solve_with_limits(&j, &w, &right, &limits, &mut lambda));
+    }
+
+    #[test]
+    fn rigid_body_system_step_conserves_pinned_link_and_applies_clutch_limits() {
+        let mut sys = RigidBodySystem::new();
+        let mut b0 = RigidBody::default();
+        b0.m = 2.0;
+        b0.i = 1.0;
+        b0.v_theta = 10.0;
+        let idx0 = sys.add_rigid_body(b0);
+
+        let mut b1 = RigidBody::default();
+        b1.m = 2.0;
+        b1.i = 1.0;
+        b1.p_x = 0.05;
+        let idx1 = sys.add_rigid_body(b1);
+
+        let mut fix = FixedPositionConstraint::default();
+        fix.set_body(idx0 as i32);
+        sys.add_constraint(Box::new(fix));
+
+        let mut clutch = ClutchConstraint::new();
+        clutch.set_body1(idx0 as i32);
+        clutch.set_body2(idx1 as i32);
+        clutch.max_torque = 20.0;
+        clutch.min_torque = -20.0;
+        sys.add_constraint(Box::new(clutch));
+
+        sys.process(0.001, 4, &mut |_state| {});
+        assert!(sys.bodies[idx0].p_x.abs() < 1e-6);
+        assert!(sys.bodies[idx1].v_theta > 0.0);
+        assert!(sys.bodies[idx0].energy().is_finite());
+
+        let (wx, wy) = sys.bodies[idx0].local_to_world(1.0, 0.0);
+        let (lx, ly) = sys.bodies[idx0].world_to_local(wx, wy);
+        assert!((lx - 1.0).abs() < 1e-12 && ly.abs() < 1e-12);
+    }
+}

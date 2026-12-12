@@ -214,6 +214,16 @@ fn every_flag_writes_numbered_frames_and_selftest_reports() {
         assert!(stdout(&selftest).contains("sound     n/a"));
         assert!(stdout(&selftest).contains("window    n/a"));
     }
+    #[cfg(windows)]
+    {
+        assert!(selftest.status.success(), "{}", stderr(&selftest));
+        assert!(stdout(&selftest).contains("window    ok"));
+        let out = stdout(&selftest);
+        assert!(
+            out.contains("sound     ok") || out.contains("sound     FAILED"),
+            "{out}"
+        );
+    }
 }
 
 #[test]
@@ -364,4 +374,71 @@ fn headless_frame_guard_exhaustion_fails_before_audio_export() {
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr(&output).contains("frame limit"));
     assert_eq!(bytes, b"existing output");
+}
+
+#[test]
+fn headless_every_renders_distinct_topologies_and_advances_pixels() {
+    let trx_wrapper = scratch("topo-trx-entry.mr");
+    std::fs::write(
+        &trx_wrapper,
+        "import \"engine_sim.mr\"\nimport \"engines/atg-video-1/01_honda_trx520.mr\"\nmain()\n",
+    )
+    .unwrap();
+    let rad_wrapper = scratch("topo-rad5-entry.mr");
+    std::fs::write(
+        &rad_wrapper,
+        "import \"engine_sim.mr\"\nimport \"engines/atg-video-1/08_radial_5.mr\"\nmain()\n",
+    )
+    .unwrap();
+
+    let scripts = [
+        ("main", PathBuf::from("assets/main.mr")),
+        ("trx", trx_wrapper.clone()),
+        ("rad5", rad_wrapper.clone()),
+    ];
+    let mut first_frames = Vec::new();
+    for (tag, script) in scripts {
+        let stem = scratch(&format!("topo-{tag}.ppm"));
+        let base = stem.to_str().unwrap().strip_suffix(".ppm").unwrap();
+        let f0 = PathBuf::from(format!("{base}-0000.ppm"));
+        let f5 = PathBuf::from(format!("{base}-0005.ppm"));
+        let _ = std::fs::remove_file(&f0);
+        let _ = std::fs::remove_file(&f5);
+
+        let output = Command::new(env!("CARGO_BIN_EXE_engine-sim-shell"))
+            .args([
+                script.to_str().unwrap(),
+                "--search",
+                "es",
+                "--search",
+                "assets",
+                "--headless",
+                "--seconds",
+                "0.12",
+                "--frames",
+                "6",
+                "--every",
+                "--hold",
+                "S@0:0.15",
+                "--out",
+                stem.to_str().unwrap(),
+            ])
+            .current_dir(repo_root())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{tag}: {}", stderr(&output));
+        let b0 = std::fs::read(&f0).unwrap();
+        let b5 = std::fs::read(&f5).unwrap();
+        assert_ne!(b0, b5, "{tag} frame 0 and frame 5 must differ under starter");
+        first_frames.push((tag, b0));
+
+        for idx in 0..6 {
+            let _ = std::fs::remove_file(format!("{base}-{idx:04}.ppm"));
+        }
+    }
+    let _ = std::fs::remove_file(&trx_wrapper);
+    let _ = std::fs::remove_file(&rad_wrapper);
+    assert_ne!(first_frames[0].1, first_frames[1].1);
+    assert_ne!(first_frames[1].1, first_frames[2].1);
+    assert_ne!(first_frames[0].1, first_frames[2].1);
 }

@@ -130,6 +130,18 @@ impl Default for Options {
 impl Options {
     /// Parse the command line into options, or say what is wrong with it.
     ///
+    /// ```
+    /// use engine_sim_cli::Options;
+    /// let opts = Options::parse(vec![
+    ///     "assets/main.mr".into(),
+    ///     "--seconds".into(), "2".into(),
+    ///     "--throttle".into(), "0.5".into(),
+    /// ]).unwrap();
+    /// assert_eq!(opts.seconds, 2.0);
+    /// assert_eq!(opts.throttle, 0.5);
+    /// assert!(Options::parse(vec![]).is_err());
+    /// ```
+    ///
     /// `--help` prints [`USAGE`] and exits 0 from here, which is why a parser
     /// that is also a library takes that decision itself: both front ends share
     /// this text, and neither wants a second copy of it.
@@ -701,7 +713,7 @@ pub fn summary(simulator: &Simulator, options: &Options, run: &Run) -> String {
 pub fn summary_of(simulator: &Simulator, options: &Options, run: &Run, dyno: DynoState) -> String {
     let engine = &simulator.engine;
 
-    let rpm_min = run.rows.iter().map(|row| row.rpm).fold(f64::MAX, f64::min);
+    let rpm_min = run.rows.iter().map(|row| row.rpm).fold(f64::INFINITY, f64::min);
     let rpm_max = run.rows.iter().map(|row| row.rpm).fold(0.0, f64::max);
 
     // The dynamometer's torque is the reaction on the crankshaft, so the engine's
@@ -968,6 +980,49 @@ mod tests {
         assert!(parse(&["a.mr", "b.mr"])
             .unwrap_err()
             .contains("two scripts"));
+    }
+
+    #[test]
+    fn usage_wrote_lines_and_timing_line_cover_all_output_combinations() {
+        let player_usage = usage("engine-sim-play");
+        assert!(player_usage.starts_with("usage: engine-sim-play <script.mr>"));
+        assert!(!player_usage.contains("usage: engine-sim-cli"));
+
+        let mut opts = Options::default();
+        let run = Run {
+            stop_reason: StopReason::DurationReached,
+            written_samples: 882,
+            rows: vec![Row {
+                frame: 0,
+                time: 0.016,
+                rpm: 900.0,
+                vehicle_speed: 0.0,
+                crank_speed: 94.2,
+                throttle: 1.0,
+                torque: 0.0,
+                power: 0.0,
+                exhaust_pressure: 0.0,
+                chamber_pressure: 0.0,
+                audio_samples: 882,
+            }],
+            engine_time: 0.016,
+            steps: 160,
+            wall_seconds: 0.125,
+        };
+        assert_eq!(wrote_lines(&opts, &run, 882), "");
+        assert_eq!(timing_line(&opts, &run), None);
+
+        opts.wav = Some("out.wav".to_string());
+        opts.csv = Some("out.csv".to_string());
+        opts.timing = true;
+        assert_eq!(
+            wrote_lines(&opts, &run, 882),
+            "  wrote   out.wav (882 samples)\n  wrote   out.csv (1 rows)\n"
+        );
+        assert_eq!(
+            timing_line(&opts, &run).as_deref(),
+            Some("timing,1,882,0.125000")
+        );
     }
 }
 

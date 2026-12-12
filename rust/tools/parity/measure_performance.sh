@@ -9,7 +9,7 @@
 #
 #   · the port through `engine-sim-cli`, which is the application's frame loop
 #     (`start_frame`/`simulate_step`/`end_frame`, then a synthesizer block and
-#     `read_audio_output`), quiet, with the WAV going to /dev/null;
+#     `read_audio_output`), quiet, with no WAV file written;
 #   · the original through `script_reference --bench`, which is the same loop with
 #     every `emit` taken out of `traceFrames` -- no formatting, no output, so the
 #     number is the simulation and the synthesizer, not `printf`.
@@ -96,23 +96,28 @@ now_ms() { date +%s%N; }
 # real-time factor. Prints "<loop ms> <setup ms>".
 measure_port() {
     local script="$1"
-    local start end total output loop_ms
+    local start end total output loop_ms samples
     start=$(now_ms)
-    output=$("$CLI" "$script" --seconds "$SECONDS_TO_RENDER" --fps 60 \
-        --wav /dev/null --quiet --timing 2>&1 >/dev/null)
+    if ! output=$("$CLI" "$script" --seconds "$SECONDS_TO_RENDER" --fps 60 \
+        --quiet --timing 2>&1 >/dev/null); then
+        echo "FAIL: port failed on $script: $output" >&2
+        exit 1
+    fi
     end=$(now_ms)
     total=$(( (end - start) / 1000000 ))
     loop_ms=$(echo "$output" | awk -F, '/^timing,/ { printf "%d", $4 * 1000 }')
     samples=$(echo "$output" | awk -F, '/^timing,/ { printf "%d", $3 }')
-    if [ -z "$loop_ms" ]; then loop_ms=0; fi
-    if [ -z "$samples" ]; then samples=0; fi
+    if [ -z "$loop_ms" ] || [ -z "$samples" ] || [ "$samples" -le 0 ]; then
+        echo "FAIL: port produced no timing output on $script: $output" >&2
+        exit 1
+    fi
     echo "$loop_ms $(( total - loop_ms )) $samples"
 }
 
 # `bench,<frames>,<samples>,<wall seconds>`: the same numbers, from the original.
 measure_reference() {
     local script="$1" ir="$2"
-    local start end total output loop_ms
+    local start end total output loop_ms samples
     "$IR_DUMP" "$script" > "$ir"
     start=$(now_ms)
     output=$("$REFERENCE" --bench "$script" "$ir" "$FRAMES")
@@ -120,8 +125,10 @@ measure_reference() {
     total=$(( (end - start) / 1000000 ))
     loop_ms=$(echo "$output" | awk -F, '/^bench,/ { printf "%d", $4 * 1000 }')
     samples=$(echo "$output" | awk -F, '/^bench,/ { printf "%d", $3 }')
-    if [ -z "$loop_ms" ]; then loop_ms=0; fi
-    if [ -z "$samples" ]; then samples=0; fi
+    if [ -z "$loop_ms" ] || [ -z "$samples" ] || [ "$samples" -le 0 ]; then
+        echo "FAIL: reference produced no bench output on $script: $output" >&2
+        exit 1
+    fi
     echo "$loop_ms $(( total - loop_ms )) $samples"
 }
 
@@ -129,7 +136,7 @@ printf '%-44s %10s %10s %10s %10s %8s %8s %8s\n' \
     "asset" "port loop" "orig loop" "port setup" "orig setup" "port RTF" "orig RTF" "port/orig"
 
 worst_asset=""
-worst_rtf=99
+worst_rtf=""
 scripts=("$REPO_ROOT"/assets/main.mr)
 while IFS= read -r wrapper; do
     scripts+=("$wrapper")
@@ -146,7 +153,7 @@ cpu=$(awk -F': ' '/^model name/ { print $2; exit }' /proc/cpuinfo 2>/dev/null ||
 {
     printf '# %s\n' "measure_performance.sh: ${SECONDS_TO_RENDER}s of audio per asset, best of ${PERF_REPEAT} run(s) each"
     printf '# %s\n' "recorded $(date -u +%Y-%m-%dT%H:%M:%SZ) at $PERF_TAG on $cpu"
-    printf 'asset\tengine_s\taudio_s\tport_loop_s\torig_loop_s\tport_rtf\torig_rtf\tport_samples_per_s\torig_samples_per_s\n'
+    printf 'asset\tengine_s\taudio_s\tport_loop_s\torig_loop_s\tport_rtf\torig_rtf\tport_samples_per_s\torig_samples_per_s\tport_over_orig\n'
 } > "$PERF_FILE"
 
 for script in "${scripts[@]}"; do
@@ -195,7 +202,7 @@ for script in "${scripts[@]}"; do
     total_reference=$((total_reference + reference_ms))
     count=$((count + 1))
 
-    if awk -v a="$port_rtf" -v b="$worst_rtf" 'BEGIN { exit !(a < b) }'; then
+    if [ -z "$worst_rtf" ] || awk -v a="$port_rtf" -v b="$worst_rtf" 'BEGIN { exit !(a < b) }'; then
         worst_rtf="$port_rtf"
         worst_asset="$(basename "$script")"
     fi

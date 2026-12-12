@@ -499,11 +499,13 @@ two sides match, the gate failed in the second direction, and the entry came
 out.
 
 **Additional topology coverage:** `run_audio_parity.sh` also adds 60-frame
-(1 s) `pull` checks via `TOPOLOGY_PULL_ENGINES` for five previously uncovered
-topologies (`2jz`, `odd_fire_v6`, `gm_ls`, `lfa_v10`, `ferrari_412_t2`),
-extending `rust/tools/parity/audio_baseline.txt` from 39 to 44 baseline rows
-(135 runs / 5 299 421 samples, all 39 existing rows unchanged), alongside
-Group 10 governor parity traces in `run_drivetrain_parity.sh`.
+(1 s) `pull` checks via `TOPOLOGY_PULL_ENGINES` for the remaining 12 repository
+assets (`02_subaru_ej25_uh`, `2jz`, `odd_fire_v6`, `06_even_fire_v6`, `gm_ls`,
+`lfa_v10`, `ferrari_412_t2`, `audi_i5`, `bmw_M52B28`, `chevrolet_chev_truck_454`,
+`chevrolet_engine_03_for_e1`, `kohler_kohler_ch750`), extending
+`rust/tools/parity/audio_baseline.txt` to 51 baseline rows (142 runs / 5 640 098
+samples, all 44 earlier rows unchanged), alongside Group 10 governor parity
+traces in `run_drivetrain_parity.sh`.
 
 ### 2.4 The gate was tested against a build that is wrong
 
@@ -549,6 +551,17 @@ floor every before/after table in steps 3–6 has to clear before it means
 anything: a change that lands inside ±9 % on a single asset of a single run has
 not been measured, it has been sampled. Both runs: 21 assets, 2 s of audio each,
 port ~0.76× real time against the original's ~0.64×, slowest asset 0.59×.
+
+**`--wav /dev/null` fix (`measure_performance.sh`):** After `export.rs` rejected
+non-regular file targets (`88f233b`), `measure_performance.sh`'s `--wav /dev/null`
+flag caused `engine-sim-cli` to fail silently and emit `loop_ms=0` (`1ms` /
+`2000.00 x real time`), while `worst_rtf=99` left the slowest asset unnamed and
+the TSV header omitted the tenth `port_over_orig` column. Removing `--wav /dev/null`
+(matching `script_reference --bench`), validating non-empty timing/sample
+output, initializing `worst_rtf` dynamically, and adding `port_over_orig` to the
+header restores accurate measurement on `2f71951` (`Intel(R) Xeon(R) Processor @
+2.60GHz`, `PERF_REPEAT=3`, 26 assets × 2 s audio): **port 2.00× real time vs
+original 0.75× (2.67× faster overall), slowest asset `07_audi_i5` at 1.66×**.
 
 ### 2.6 Durations, not frame counts
 

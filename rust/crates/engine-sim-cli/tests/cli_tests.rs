@@ -517,3 +517,124 @@ fn oversized_frame_count_fails_without_overwriting_audio() {
     assert!(stderr(&output).contains("step count"));
     assert_eq!(bytes, b"existing output");
 }
+
+#[test]
+fn gear_shift_drives_vehicle_speed_when_clutch_is_engaged() {
+    let csv_gear = scratch("gear1.csv");
+    let csv_neutral = scratch("gear0.csv");
+
+    let in_gear = run(&[
+        "assets/main.mr",
+        "--seconds",
+        "0.25",
+        "--starter",
+        "0.05",
+        "--throttle",
+        "1.0",
+        "--gear",
+        "1",
+        "--shift",
+        "0.05",
+        "--clutch",
+        "1.0",
+        "--csv",
+        csv_gear.to_str().unwrap(),
+        "--quiet",
+    ]);
+    let in_neutral = run(&[
+        "assets/main.mr",
+        "--seconds",
+        "0.25",
+        "--starter",
+        "0.05",
+        "--throttle",
+        "1.0",
+        "--gear",
+        "0",
+        "--shift",
+        "0.05",
+        "--clutch",
+        "1.0",
+        "--csv",
+        csv_neutral.to_str().unwrap(),
+        "--quiet",
+    ]);
+
+    assert!(in_gear.status.success(), "{}", stderr(&in_gear));
+    assert!(in_neutral.status.success(), "{}", stderr(&in_neutral));
+
+    let gear_speed: f64 = std::fs::read_to_string(&csv_gear)
+        .unwrap()
+        .lines()
+        .last()
+        .unwrap()
+        .split(',')
+        .nth(3)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let neutral_speed: f64 = std::fs::read_to_string(&csv_neutral)
+        .unwrap()
+        .lines()
+        .last()
+        .unwrap()
+        .split(',')
+        .nth(3)
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    assert!(gear_speed > 0.1, "expected vehicle motion in gear 1, got {gear_speed}");
+    assert!(
+        neutral_speed.abs() < 1e-6,
+        "expected stationary vehicle in neutral, got {neutral_speed}"
+    );
+
+    let _ = std::fs::remove_file(csv_gear);
+    let _ = std::fs::remove_file(csv_neutral);
+}
+
+#[test]
+fn quiet_timing_and_written_file_reporting_and_missing_script_error() {
+    let wav = scratch("quiet-timing.wav");
+    let csv = scratch("reported.csv");
+
+    let quiet = run(&[
+        "assets/main.mr",
+        "--seconds",
+        "0.05",
+        "--wav",
+        wav.to_str().unwrap(),
+        "--quiet",
+        "--timing",
+    ]);
+    assert!(quiet.status.success(), "{}", stderr(&quiet));
+    assert_eq!(stdout(&quiet), "");
+    assert!(stderr(&quiet).contains("timing,"), "{}", stderr(&quiet));
+    assert!(wav.exists());
+
+    let verbose = run(&[
+        "assets/main.mr",
+        "--seconds",
+        "0.05",
+        "--wav",
+        wav.to_str().unwrap(),
+        "--csv",
+        csv.to_str().unwrap(),
+    ]);
+    assert!(verbose.status.success(), "{}", stderr(&verbose));
+    let out = stdout(&verbose);
+    assert!(out.contains("wrote   ") && out.contains("samples)"), "{out}");
+    assert!(out.contains("rows)"), "{out}");
+
+    let missing = run(&["assets/does-not-exist-option6.mr"]);
+    assert!(!missing.status.success());
+    assert!(
+        stderr(&missing).starts_with("error: "),
+        "{}",
+        stderr(&missing)
+    );
+
+    let _ = std::fs::remove_file(wav);
+    let _ = std::fs::remove_file(csv);
+}

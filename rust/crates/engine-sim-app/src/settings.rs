@@ -99,6 +99,14 @@ const INVERSE_GAMMA: [u32; 256] = [
 
 /// `ysColor::srgbiToLinear(unsigned int rgb, float a)`: eight bits per channel,
 /// red in the top byte, alpha passed through unconverted.
+///
+/// ```
+/// use engine_sim_app::settings::srgbi_to_linear;
+/// let white = srgbi_to_linear(0xFFFFFF, 0.5);
+/// assert_eq!(white.r, 1.0);
+/// assert_eq!(white.a, 0.5);
+/// assert_eq!(srgbi_to_linear(0x000000, 1.0).b, 0.0);
+/// ```
 pub fn srgbi_to_linear(rgb: u32, a: f32) -> Rgba {
     let b = (rgb & 0xFF) as usize;
     let g = ((rgb >> 8) & 0xFF) as usize;
@@ -404,6 +412,27 @@ mod tests {
         assert_eq!(
             lines[16],
             "color_green\t3f02460e 3f2fca9e 3e10a754 3f800000"
+        );
+    }
+
+    #[test]
+    fn custom_app_state_lines_reflect_fullscreen_units_and_endpoints() {
+        let mut settings = ApplicationSettings::default();
+        settings.start_fullscreen = true;
+        settings.power_units = "PS".to_string();
+        settings.color_background = 0x000000;
+        settings.color_green = 0xFFFFFF;
+
+        let lines = Configuration::from_settings(&settings).app_state_lines();
+        assert_eq!(lines[0], "start_fullscreen\t1");
+        assert_eq!(lines[1], "power_units\tPS");
+        assert_eq!(
+            lines[6],
+            "color_background\t00000000 00000000 00000000 3f800000"
+        );
+        assert_eq!(
+            lines[16],
+            "color_green\t3f800000 3f800000 3f800000 3f800000"
         );
     }
 }

@@ -496,3 +496,62 @@ fn unrepresentable_frame_setup_stops_before_stepping_and_closes_the_sink() {
         assert_eq!(sim.simulation_steps(), 0);
     }
 }
+
+#[test]
+fn summary_of_handles_sweeping_dyno_and_empty_runs() {
+    use engine_sim_cli::{summary_of, DynoState, Row, Run, StopReason};
+    let sim = simulator(false);
+    let options = Options::default();
+    let empty = Run {
+        stop_reason: StopReason::Cancelled,
+        written_samples: 0,
+        rows: Vec::new(),
+        engine_time: 0.0,
+        steps: 0,
+        wall_seconds: 0.0,
+    };
+    let empty_text = summary_of(&sim, &options, &empty, DynoState::Off);
+    assert!(empty_text.contains("rpm       0 to 0 (final 0)"), "{empty_text}");
+    assert!(empty_text.contains("dyno      not engaged"), "{empty_text}");
+
+    let sweeping = Run {
+        stop_reason: StopReason::DurationReached,
+        written_samples: 1470,
+        rows: vec![
+            Row {
+                frame: 0,
+                time: 0.01,
+                rpm: 1500.0,
+                vehicle_speed: 0.0,
+                crank_speed: 157.0,
+                throttle: 0.0,
+                torque: -80.0,
+                power: -25_000.0,
+                exhaust_pressure: 0.0,
+                chamber_pressure: 0.0,
+                audio_samples: 735,
+            },
+            Row {
+                frame: 1,
+                time: 0.02,
+                rpm: 4200.0,
+                vehicle_speed: 0.0,
+                crank_speed: 440.0,
+                throttle: 0.0,
+                torque: -120.0,
+                power: -52_700.0,
+                exhaust_pressure: 0.0,
+                chamber_pressure: 0.0,
+                audio_samples: 735,
+            },
+        ],
+        engine_time: 0.02,
+        steps: 200,
+        wall_seconds: 0.01,
+    };
+    let sweep_text = summary_of(&sim, &options, &sweeping, DynoState::Sweeping(4200.0));
+    assert!(
+        sweep_text.contains("dyno      sweeping to 4200 rpm: final 120.0 Nm (52.7 kW)"),
+        "{sweep_text}"
+    );
+}

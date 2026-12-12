@@ -567,4 +567,43 @@ mod tests {
             vec![(Key::Q, 0.01), (Key::W, 0.1), (Key::E, 0.2), (Key::R, 1.0),]
         );
     }
+
+    #[test]
+    fn released_edge_wheel_fine_rates_and_simulation_speeds_are_consistent() {
+        let released = InputState {
+            pressed: false,
+            held: false,
+            released: true,
+        };
+        let idle_actions: Vec<Key> = active(released).map(|b| b.key).collect();
+        assert_eq!(idle_actions, vec![Key::Y]);
+
+        let speeds: Vec<f64> = BINDINGS
+            .iter()
+            .filter_map(|b| match b.action {
+                Action::SimulationSpeed(speed) => Some(speed),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(speeds.len(), 5);
+        for pair in speeds.windows(2) {
+            assert!(pair[0] > pair[1], "speeds should step down: {speeds:?}");
+        }
+
+        let mut wheel_count = 0;
+        for b in &BINDINGS {
+            if let Action::Wheel {
+                rate, fine_rate, ..
+            } = b.action
+            {
+                assert!(
+                    0.0 < fine_rate && fine_rate < rate,
+                    "invalid wheel rates on {:?}: {fine_rate} vs {rate}",
+                    b.key
+                );
+                wheel_count += 1;
+            }
+        }
+        assert_eq!(wheel_count, 6);
+    }
 }

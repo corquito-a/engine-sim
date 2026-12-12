@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {channels,initialState,promote,reorder,overlay,configurations,keyGroups} from './model.mjs';
+import {channels,initialState,promote,reorder,overlay,configurations,keyGroups,sample} from './model.mjs';
 const originalBindings = [
  {name:'ENGINE', rows:[['A','Ignition on / off'],['S','Starter · hold'],['Q W E R','Throttle · 1 / 10 / 20 / 100%']]},
  {name:'TRANSMISSION', rows:[['↑ ↓','Shift up / down'],['Shift','Clutch fully depressed'],['T / U','Clutch in / out'],['Y','Hold clutch position']]},
@@ -13,3 +13,6 @@ test('overlays cannot silently mix RPM-domain and time-domain graphs',()=>{let s
 test('readout configuration follows a channel, not its slot',()=>{const s=initialState();s.views.rpm='numeric';s.heights.rpm=200;const next=promote(reorder(s,0,3),3);assert.equal(next.main,'rpm');assert.equal(next.views.rpm,'numeric');assert.equal(next.heights.rpm,200);});
 test('sample schematics have explicit cylinder counts and bank angles',()=>{assert.equal(configurations.flat4.banks*configurations.flat4.cylindersPerBank,4);assert.equal(configurations.flat4.angle,180);assert.equal(configurations.inline4.banks,1);assert.equal(configurations.v8.banks*configurations.v8.cylindersPerBank,8);});
 test('every channel has a unit, domain and scale; keyboard hints retain canonical preview bindings',()=>{for(const c of Object.values(channels)){assert.ok(c.unit);assert.ok(['rpm','time'].includes(c.domain));assert.ok(c.max>0);}assert.deepEqual(keyGroups,originalBindings);});
+test('sample models dyno, rpm, piecewise throttle ramp, and bounded generic telemetry',()=>{assert.equal(sample('dyno',0),45);assert.ok(sample('rpm',1)>4000);assert.equal(sample('throttle',0.1),4);assert.ok(Math.abs(sample('throttle',0.25)-15.2)<1e-9);assert.equal(sample('throttle',0.5),32);for(const id of ['intake','exhaust','clutch','torque','power','audio']){for(const t of [0,0.25,0.5,1,2]){const v=sample(id,t);assert.ok(v>=0&&v<=channels[id].max,`${id}@${t}=${v}`);}}});
+test('promote and reorder reject non-integer or out-of-range slot indices and handle identity swaps',()=>{const s=initialState();assert.deepEqual(reorder(s,2,2),s);assert.throws(()=>reorder(s,-1,0));assert.throws(()=>reorder(s,0,1.5));assert.throws(()=>promote(s,s.slots.length));assert.throws(()=>promote(s,1.5));});
+test('overlay rejects unknown channels and self-overlay after promotion drops incompatible overlays',()=>{let s=promote(initialState(),0);s=overlay(s,'intake');s=overlay(s,'exhaust');assert.deepEqual(s.overlays,['intake','exhaust']);assert.throws(()=>overlay(s,'rpm'));assert.throws(()=>overlay(s,'does_not_exist'));const next=promote(s,0);assert.equal(next.main,'dyno');assert.deepEqual(next.overlays,[]);});

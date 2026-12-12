@@ -739,6 +739,30 @@ mod tests {
     }
 
     #[test]
+    fn win32_msg_layout_formula_matches_32_and_64_bit_abis() {
+        for ptr_bytes in [4usize, 8usize] {
+            let align = ptr_bytes;
+            let mut offset = 0usize;
+            offset += ptr_bytes; // hwnd
+            offset = (offset + 3) & !3;
+            offset += 4; // message (u32)
+            offset = (offset + align - 1) & !(align - 1);
+            offset += ptr_bytes; // w_param
+            offset += ptr_bytes; // l_param
+            offset += 4; // time (u32)
+            offset += 8; // pt (Point: 2x i32)
+            let private_offset = offset;
+            offset += 4; // private (u32)
+            let total = (offset + align - 1) & !(align - 1);
+            if ptr_bytes == 4 {
+                assert_eq!((private_offset, total), (28, 32));
+            } else {
+                assert_eq!((private_offset, total), (44, 48));
+            }
+        }
+    }
+
+    #[test]
     fn win32_window_and_gdi_constants_match_sdk() {
         assert_eq!(WS_OVERLAPPEDWINDOW, 0x00CA_0000);
         assert_eq!(WS_VISIBLE, 0x1000_0000);

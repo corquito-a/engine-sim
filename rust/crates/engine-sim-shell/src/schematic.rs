@@ -388,3 +388,134 @@ fn rect(
         f.line(a.0, a.1, b.0, b.1, INK);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_schematic_renders_fallback_deterministically() {
+        let s = Schematic::default();
+        let mut a = Framebuffer::new(960, 540);
+        let mut b = Framebuffer::new(960, 540);
+        a.clear(PAPER);
+        b.clear(PAPER);
+        s.draw(&mut a);
+        s.draw(&mut b);
+        assert_eq!(a.pixels(), b.pixels());
+        assert!(a.pixels().iter().any(|&px| px != 255));
+    }
+
+    #[test]
+    fn non_finite_positions_and_extreme_bounds_clip_without_panicking() {
+        let s = Schematic {
+            crank_centres: vec![((0.0, 0.0), 0.04), ((f64::NAN, 1.0), 0.05)],
+            banks: vec![Bank {
+                axis: (0.0, 1.0),
+                origin: (0.0, 0.0),
+                bore: 0.09,
+                deck: 0.22,
+                count: 2,
+            }],
+            cylinders: vec![
+                Cylinder {
+                    bank: 0,
+                    index: 0,
+                    intake: Some(0),
+                    exhaust: Some(0),
+                    compression_height: 0.03,
+                    piston: Some((1e18, -1e18)),
+                    wrist: Some((f64::INFINITY, 0.0)),
+                    rod_end: Some((0.0, 0.03)),
+                    piston_body: 0,
+                    rod_body: 1,
+                    rod_big_end: 0.0,
+                    wrist_location: 0.01,
+                },
+                Cylinder {
+                    bank: 0,
+                    index: 1,
+                    intake: Some(1),
+                    exhaust: None,
+                    compression_height: 0.03,
+                    piston: Some((0.0, 0.14)),
+                    wrist: Some((0.0, 0.15)),
+                    rod_end: Some((0.02, -0.02)),
+                    piston_body: 0,
+                    rod_body: 1,
+                    rod_big_end: 0.0,
+                    wrist_location: 0.01,
+                },
+            ],
+            intake_count: 2,
+            exhaust_count: 1,
+            engine_name: "extreme".into(),
+        };
+        let mut f1 = Framebuffer::new(960, 540);
+        let mut f2 = Framebuffer::new(960, 540);
+        s.draw(&mut f1);
+        s.draw(&mut f2);
+        assert_eq!(f1.pixels(), f2.pixels());
+    }
+
+    #[test]
+    fn offset_and_draw_distinguish_single_and_multi_bank_layouts() {
+        let single = Schematic {
+            crank_centres: vec![((0.0, 0.0), 0.035)],
+            banks: vec![Bank {
+                axis: (0.0, 1.0),
+                origin: (0.0, 0.0),
+                bore: 0.09,
+                deck: 0.20,
+                count: 1,
+            }],
+            cylinders: vec![Cylinder {
+                bank: 0,
+                index: 0,
+                intake: Some(0),
+                exhaust: Some(0),
+                compression_height: 0.03,
+                piston: Some((0.0, 0.12)),
+                wrist: Some((0.0, 0.13)),
+                rod_end: Some((0.0, 0.035)),
+                piston_body: 0,
+                rod_body: 1,
+                rod_big_end: 0.0,
+                wrist_location: 0.01,
+            }],
+            intake_count: 1,
+            exhaust_count: 1,
+            engine_name: "single".into(),
+        };
+        let mut boxer = single.clone();
+        boxer.banks.push(Bank {
+            axis: (1.0, 0.0),
+            origin: (0.0, 0.0),
+            bore: 0.09,
+            deck: 0.20,
+            count: 1,
+        });
+        boxer.cylinders.push(Cylinder {
+            bank: 1,
+            index: 0,
+            intake: Some(0),
+            exhaust: Some(0),
+            compression_height: 0.03,
+            piston: Some((0.12, 0.0)),
+            wrist: Some((0.13, 0.0)),
+            rod_end: Some((0.035, 0.0)),
+            piston_body: 2,
+            rod_body: 3,
+            rod_big_end: 0.0,
+            wrist_location: 0.01,
+        });
+
+        let mut f_single = Framebuffer::new(960, 540);
+        let mut f_boxer = Framebuffer::new(960, 540);
+        f_single.clear(PAPER);
+        f_boxer.clear(PAPER);
+        single.draw(&mut f_single);
+        boxer.draw(&mut f_boxer);
+        assert_ne!(f_single.pixels(), f_boxer.pixels());
+    }
+}

@@ -5,6 +5,13 @@
 //! `double`, so the port is a straight 1:1 mapping into `f64` constants and
 //! `const fn`s. Keeping them `const` (not `static`) means they are usable in
 //! const contexts exactly like the C++ originals.
+//!
+//! ```
+//! use engine_sim_core::units;
+//! let rad_s = units::rpm(3000.0);
+//! assert!((units::to_rpm(rad_s) - 3000.0).abs() < 1e-12);
+//! assert!((units::to_psia(units::psia(14.7)) - 14.7).abs() < 1e-12);
+//! ```
 
 use crate::constants;
 

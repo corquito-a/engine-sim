@@ -66,6 +66,16 @@ text = text.replace(
     "#[cfg(windows)]\nuse engine_sim_cli::AudioSink;",
     "use engine_sim_cli::AudioSink;",
 )
+for marker in (
+    "#[cfg(any(windows, test))]\ntrait ShellHost {",
+    "#[cfg(windows)]\nstruct Win32Host {",
+    "#[cfg(windows)]\nimpl ShellHost for Win32Host {",
+    "#[cfg(any(windows, test))]\nfn drain_opt_audio(",
+    "#[cfg(any(windows, test))]\nfn run_session<",
+):
+    plain = marker.split("\n", 1)[1]
+    assert marker in text, f"main.rs: missing {marker!r}"
+    text = text.replace(marker, plain, 1)
 # `--selftest` asks the sound card and the window in one of two blocks; turning the
 # "not Windows" one into `if false` is what makes the other one compile here.
 text = text.replace(

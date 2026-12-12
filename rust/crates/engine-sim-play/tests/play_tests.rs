@@ -317,3 +317,59 @@ fn frame_guard_exhaustion_is_not_a_successful_run() {
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr(&output).contains("frame limit"));
 }
+
+#[test]
+fn keys_flag_rejects_non_terminal_stdin() {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_engine-sim-play"));
+    cmd.current_dir(repo_root());
+    cmd.args([
+        "--null-device",
+        "--keys",
+        SCRIPT,
+        "--search",
+        "es",
+        "--search",
+        "assets",
+        "--seconds",
+        "0.05",
+    ]);
+    cmd.stdin(std::process::Stdio::piped());
+    let output = cmd.output().unwrap();
+    assert!(!output.status.success());
+    let err = stderr(&output);
+    assert!(
+        err.contains("--keys needs an interactive terminal"),
+        "unexpected stderr: {err}"
+    );
+}
+
+#[test]
+fn device_flag_without_alsa_feature_explains_rebuild() {
+    let output = play(&[
+        "--device",
+        SCRIPT,
+        "--search",
+        "es",
+        "--search",
+        "assets",
+        "--seconds",
+        "0.05",
+    ]);
+    if cfg!(not(feature = "alsa")) {
+        assert!(!output.status.success());
+        assert!(
+            stderr(&output).contains("rebuild with --features alsa"),
+            "{}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
+fn app_state_succeeds_without_sink_flag() {
+    let output = play(&[SCRIPT, "--search", "es", "--search", "assets", "--app-state"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert!(out.contains("start_fullscreen"), "{out}");
+    assert!(out.contains("power_units"), "{out}");
+}

@@ -125,6 +125,7 @@ jobs:
         run: |
           set -o pipefail
           cargo test --release --all-targets --locked 2>&1 | tee tests.log
+          cargo test --release --doc --locked --workspace 2>&1 | tee -a tests.log
 
       - name: Report failure in the pull request
         if: failure() && github.event_name == 'pull_request'

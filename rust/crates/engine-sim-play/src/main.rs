@@ -278,3 +278,109 @@ fn report(run: &engine_sim_cli::Run, dropped: &Arc<AtomicUsize>, latency: usize)
         latency,
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn play_parse_covers_sink_selection_and_rejections() {
+        let p = Play::parse(vec!["--null-device".into(), "assets/main.mr".into()]).unwrap();
+        assert_eq!(p.device, Device::Null);
+        assert!(!p.pacing);
+        assert!(!p.keys);
+
+        let p = Play::parse(vec!["--pacing".into(), "--keys".into(), "assets/main.mr".into()])
+            .unwrap();
+        assert_eq!(p.device, Device::Paced);
+        assert!(p.pacing);
+        assert!(p.keys);
+
+        let p = Play::parse(vec!["--device".into(), "assets/main.mr".into()]).unwrap();
+        assert_eq!(p.device, Device::Alsa);
+
+        let err = match Play::parse(vec![
+            "--pacing".into(),
+            "--device".into(),
+            "assets/main.mr".into(),
+        ]) {
+            Ok(_) => panic!("expected conflict error"),
+            Err(err) => err,
+        };
+        assert!(err.contains("--pacing and --device"));
+
+        let default_res = Play::parse(vec!["assets/main.mr".into()]);
+        if cfg!(feature = "alsa") {
+            assert_eq!(default_res.unwrap().device, Device::Alsa);
+        } else {
+            let err = match default_res {
+                Ok(_) => panic!("expected sink selection error"),
+                Err(err) => err,
+            };
+            assert!(err.contains("--null-device"));
+        }
+    }
+
+    #[test]
+    fn device_descriptions_and_make_sink_behave_for_each_variant() {
+        assert_eq!(Device::Null.description(), "null, as fast as possible");
+        assert_eq!(Device::Paced.description(), "null, paced to real time");
+        assert_eq!(Device::Alsa.description(), "alsa");
+
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let mut null = make_sink(Device::Null, &dropped).unwrap();
+        assert_eq!(null.write(&[100, -100, 0]), 3);
+        null.close();
+
+        let mut paced = make_sink(Device::Paced, &dropped).unwrap();
+        assert_eq!(paced.write(&[1, 2, 3, 4]), 4);
+        assert_eq!(paced.latency_samples(), 0);
+        paced.close();
+
+        if !cfg!(feature = "alsa") {
+            let err = match make_sink(Device::Alsa, &dropped) {
+                Ok(_) => panic!("expected missing alsa feature error"),
+                Err(err) => err,
+            };
+            assert!(err.contains("rebuild with --features alsa"));
+        }
+    }
+
+    #[test]
+    fn run_app_state_exits_cleanly_without_opening_audio_sink() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let script = root.join("assets/main.mr");
+        if !script.is_file() {
+            return;
+        }
+        let code = run(vec![
+            script.to_string_lossy().into_owned(),
+            "--search".into(),
+            root.join("es").to_string_lossy().into_owned(),
+            "--search".into(),
+            root.join("assets").to_string_lossy().into_owned(),
+            "--app-state".into(),
+        ])
+        .unwrap();
+        assert_eq!(code, ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn report_formats_without_panicking_for_zero_and_positive_wall() {
+        let run = engine_sim_cli::Run {
+            stop_reason: engine_sim_cli::StopReason::DurationReached,
+            written_samples: 0,
+            rows: Vec::new(),
+            engine_time: 0.5,
+            steps: 0,
+            wall_seconds: 0.0,
+        };
+        let dropped = Arc::new(AtomicUsize::new(2));
+        report(&run, &dropped, 128);
+        let run2 = engine_sim_cli::Run {
+            wall_seconds: 0.25,
+            ..run
+        };
+        report(&run2, &dropped, 0);
+    }
+}

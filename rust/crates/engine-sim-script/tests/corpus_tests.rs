@@ -114,3 +114,49 @@ fn the_main_script_resolves_its_imports() {
         .iter()
         .any(|path| path.ends_with("themes/default.mr")));
 }
+
+#[test]
+fn all_twenty_five_engine_wrappers_execute_and_build_engines() {
+    let root = repository_root();
+    let es = root.join("es/");
+    let wrappers_dir = root.join("rust/tools/parity/engines");
+    if !es.is_dir() || !wrappers_dir.is_dir() {
+        eprintln!("skipping: parity wrappers or es/ missing");
+        return;
+    }
+
+    let mut wrappers: Vec<PathBuf> = std::fs::read_dir(&wrappers_dir)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("engines_") && n.ends_with(".mr"))
+        })
+        .collect();
+    wrappers.sort();
+    assert_eq!(wrappers.len(), 25, "expected 25 parity engine wrappers");
+
+    let es_str = es.to_string_lossy().into_owned();
+    for wrapper in wrappers {
+        let mut program = engine_sim_script::resolve::program(&wrapper.to_string_lossy(), &[&es_str])
+            .unwrap_or_else(|e| panic!("{}: {e}", wrapper.display()));
+        program
+            .execute()
+            .unwrap_or_else(|e| panic!("execute {}: {e}", wrapper.display()));
+        let built = engine_sim_script::build::build(&mut program)
+            .unwrap_or_else(|e| panic!("build {}: {e}", wrapper.display()))
+            .unwrap_or_else(|| panic!("{}: built no engine", wrapper.display()));
+        assert!(
+            !built.engine.pistons.is_empty() && !built.engine.exhausts.is_empty(),
+            "{}: missing pistons or exhausts",
+            wrapper.display()
+        );
+        assert_eq!(
+            built.impulse_responses.len(),
+            built.engine.exhausts.len(),
+            "{}: IR count mismatch",
+            wrapper.display()
+        );
+    }
+}
