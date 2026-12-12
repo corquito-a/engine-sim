@@ -2,6 +2,15 @@
 use crate::console_font;
 use crate::telemetry::{Channel, Telemetry};
 use crate::{Dashboard, Framebuffer, History, Readout, Rgba8};
+// Lazily allocated, fixed-size scratch storage. It belongs to the dashboard,
+// not global state, and is reused only by its single-threaded draw call.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RenderScratch {
+    canvas: Option<Framebuffer>,
+    panel: Option<Framebuffer>,
+    instruments: Option<Framebuffer>,
+    engine: Option<Framebuffer>,
+}
 const INK: Rgba8 = Rgba8::rgb(41, 58, 67);
 const SLATE: Rgba8 = Rgba8::rgb(58, 80, 94);
 const PAPER: Rgba8 = Rgba8::rgb(255, 252, 242);
@@ -113,7 +122,7 @@ fn plot(
     y: i32,
     w: i32,
     h: i32,
-    values: impl Iterator<Item = (f64, f64)>,
+    values: impl Iterator<Item = (f64, f64)> + Clone,
     min: f64,
     max: f64,
     stepped: bool,
@@ -125,29 +134,31 @@ fn plot(
             f.line(x, y + i * h / 4, x + w, y + i * h / 4, GRID);
         }
     }
-    let values: Vec<_> = values.collect();
     let mut previous = None;
-    let start = values.iter().find(|p| p.0.is_finite()).map_or(0.0, |p| p.0);
-    let end = values
-        .iter()
-        .rev()
+    let start = values
+        .clone()
         .find(|p| p.0.is_finite())
+        .map_or(0.0, |p| p.0);
+    let end = values
+        .clone()
+        .filter(|p| p.0.is_finite())
+        .last()
         .map_or(start, |p| p.0);
     let mut previous_time = None;
-    for (time, v) in &values {
+    for (time, v) in values {
         if !time.is_finite() || !v.is_finite() {
             previous = None;
             previous_time = None;
             continue;
         }
-        if previous_time.is_some_and(|last| *time < last) {
+        if previous_time.is_some_and(|last| time < last) {
             previous = None;
         }
-        previous_time = Some(*time);
+        previous_time = Some(time);
         let px = x
-            + (crate::dashboard::fraction(*time - start, (end - start).max(f64::EPSILON))
-                * w as f64) as i32;
-        let py = y + h - (super::dashboard::fraction(*v - min, max - min) * h as f64) as i32;
+            + (crate::dashboard::fraction(time - start, (end - start).max(f64::EPSILON)) * w as f64)
+                as i32;
+        let py = y + h - (super::dashboard::fraction(v - min, max - min) * h as f64) as i32;
         if let Some((a, b)) = previous {
             if stepped {
                 f.line(a, b, px, b, colour);
@@ -177,21 +188,21 @@ fn channel_plot(
     decorate: bool,
 ) {
     let (min, max) = ui.bounds(c, r, history, false);
-    let (power_min, power_max) = ui.bounds(Channel::Power, r, history, true);
     if c == Channel::Dyno {
+        let (power_min, power_max) = ui.bounds(Channel::Power, r, history, true);
         for i in 0..=4 {
             f.line(x, y + i * h / 4, x + w, y + i * h / 4, GRID);
         }
         let rpm_max = crate::dashboard::rev_scale(r.redline);
-        let points: Vec<_> = history.dyno_points().copied().collect();
-        if points.is_empty() {
+        if history.dyno_points().next().is_none() {
             text(f, x + 12, y + 12, 2, "NO DYNO SAMPLES");
         }
         // Keep measured acquisition order; sorting by RPM invents connections
         // when a sweep reverses or revisits the same speed.
+        let hold = history.dyno_run_is_hold();
         for power in [false, true] {
             let mut prev = None;
-            for (rpm, torque, kw) in &points {
+            for (rpm, torque, kw) in history.dyno_points() {
                 let px = x + (crate::dashboard::fraction(*rpm, rpm_max) * w as f64) as i32;
                 let py = y + h
                     - (crate::dashboard::fraction(
@@ -207,7 +218,7 @@ fn channel_plot(
                         },
                     ) * h as f64) as i32;
                 let col = if power { ACCENT } else { colour };
-                if let Some((a, b)) = prev.filter(|_| !history.dyno_run_is_hold()) {
+                if let Some((a, b)) = prev.filter(|_| !hold) {
                     f.line(a, b, px, py, col);
                 } else {
                     circle(f, px, py, 1, col);
@@ -217,51 +228,43 @@ fn channel_plot(
         }
         text(f, x, y + h + 5, 2, &format!("0-{rpm_max:.0} RPM"));
     } else {
+        // Compute the cutoff ONCE, not once per sample (which was quadratic).
+        let end = history
+            .samples()
+            .rev()
+            .find(|r| r.engine_time.is_finite())
+            .map_or(0., |r| r.engine_time);
+        let visible = history.samples().filter(|r| {
+            !r.engine_time.is_finite() || window == 0 || r.engine_time >= end - window as f64
+        });
         plot(
             f,
             x,
             y,
             w,
             h,
-            history
-                .samples()
-                .filter(|r| {
-                    !r.engine_time.is_finite()
-                        || window == 0
-                        || r.engine_time
-                            >= history
-                                .samples()
-                                .filter(|r| r.engine_time.is_finite())
-                                .last()
-                                .map_or(0., |last| last.engine_time)
-                                - window as f64
-                })
-                .map(|r| (r.engine_time, c.value(r))),
+            visible.clone().map(|r| (r.engine_time, c.value(r))),
             min,
             max,
             c == Channel::Gear,
             decorate,
             colour,
         );
-        let end = history
-            .samples()
-            .filter(|r| r.engine_time.is_finite())
-            .last()
-            .map_or(0., |r| r.engine_time);
-        let samples: Vec<_> = history
-            .samples()
-            .filter(|r| window == 0 || r.engine_time >= end - window as f64)
-            .collect();
-        if let (true, Some(first), Some(last)) = (decorate, samples.first(), samples.last()) {
-            text(
-                f,
-                x,
-                y + h + 5,
-                2,
-                &format!("{:.2} TO {:.2} S", first.engine_time, last.engine_time),
-            );
+        if decorate {
+            let mut finite = visible.filter(|r| r.engine_time.is_finite());
+            if let Some(first) = finite.next() {
+                let last = finite.last().unwrap_or(first);
+                text(
+                    f,
+                    x,
+                    y + h + 5,
+                    2,
+                    &format!("{:.2} TO {:.2} S", first.engine_time, last.engine_time),
+                );
+            }
         }
     }
+
     if decorate {
         text(
             f,
@@ -374,7 +377,14 @@ impl Dashboard {
         );
     }
     pub(crate) fn draw_ivory(&self, target: &mut Framebuffer, r: &Readout, history: &History) {
-        let mut f = Framebuffer::new(1280, 800);
+        let mut scratch = self.scratch.borrow_mut();
+        let RenderScratch {
+            canvas,
+            panel,
+            instruments,
+            engine,
+        } = &mut *scratch;
+        let mut f = canvas.get_or_insert_with(|| Framebuffer::new(1280, 800));
         f.clear(SLATE);
         console_font::draw(&mut f, 22, 30, 4, "ENGINE SIM", PAPER);
         for (x, label, on) in [
@@ -478,11 +488,14 @@ impl Dashboard {
         if !self.telemetry.collapsed {
             self.draw_primary(&mut f, r, history, 926);
             plate(&mut f, 948, 112, 320, 568, "TELEMETRY");
-            let mut panel = Framebuffer::new(300, 500);
+            let mut panel = panel.get_or_insert_with(|| Framebuffer::new(300, 500));
             panel.clear(PAPER);
             for (i, c) in self.telemetry.slots.iter().enumerate() {
                 let top = self.telemetry.row_top(i) - 154;
                 let view = self.telemetry.view(*c);
+                if top >= 500 || top + view.height <= 0 {
+                    continue;
+                }
                 text(&mut panel, 2, top + 2, 2, ":");
                 text(&mut panel, 22, top + 2, 2, c.name());
                 if view.numeric {
@@ -552,9 +565,9 @@ impl Dashboard {
         }
         if self.telemetry.collapsed {
             // Reflow the cards without stretching circular instruments.
-            let mut instruments = Framebuffer::new(456, 315);
+            let instruments = instruments.get_or_insert_with(|| Framebuffer::new(456, 315));
             instruments.blit(&f, -13, -140);
-            let mut engine = Framebuffer::new(456, 315);
+            let engine = engine.get_or_insert_with(|| Framebuffer::new(456, 315));
             engine.blit(&f, -481, -140);
             f.fill_rect(12, 112, 1256, 568, SLATE);
             plate(&mut f, 12, 112, 623, 344, "ENGINE INSTRUMENTS");
@@ -720,6 +733,49 @@ impl Dashboard {
 mod tests {
     use super::*;
     use crate::dashboard::Colours;
+    #[test]
+    fn plot_traversal_is_linear_and_does_not_collect_sample_vectors() {
+        use std::cell::Cell;
+        let visits = Cell::new(0usize);
+        let data: Vec<_> = (0..18_000).map(|i| (i as f64, (i % 100) as f64)).collect();
+        let points = data.iter().map(|p| {
+            visits.set(visits.get() + 1);
+            *p
+        });
+        let mut f = Framebuffer::new(120, 70);
+        plot(&mut f, 10, 10, 100, 40, points, 0., 100., false, true, INK);
+        assert!(
+            visits.get() <= 3 * data.len(),
+            "sample walks must stay linear"
+        );
+    }
+    #[test]
+    fn native_scratch_buffers_are_reused_across_draws_and_layout_changes() {
+        let mut d = Dashboard::new(1280, 800, Colours::default_palette());
+        let mut f = Framebuffer::new(1280, 800);
+        let h = History::new(4);
+        d.draw(&mut f, &Readout::default(), &h);
+        let before = {
+            let s = d.scratch.borrow();
+            (
+                s.canvas.as_ref().unwrap().pixels().as_ptr(),
+                s.panel.as_ref().unwrap().pixels().as_ptr(),
+            )
+        };
+        d.telemetry.collapsed = true;
+        d.draw(&mut f, &Readout::default(), &h);
+        d.telemetry.collapsed = false;
+        d.draw(&mut f, &Readout::default(), &h);
+        let s = d.scratch.borrow();
+        assert_eq!(
+            before,
+            (
+                s.canvas.as_ref().unwrap().pixels().as_ptr(),
+                s.panel.as_ref().unwrap().pixels().as_ptr()
+            )
+        );
+    }
+
     #[test]
     fn overlay_drawing_does_not_erase_previous_traces_or_repaint_axes() {
         let mut f = Framebuffer::new(120, 90);

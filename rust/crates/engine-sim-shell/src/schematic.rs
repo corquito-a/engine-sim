@@ -43,6 +43,7 @@ pub struct Schematic {
     pub intake_count: usize,
     pub exhaust_count: usize,
     pub engine_name: String,
+    canvas: std::cell::RefCell<Option<Framebuffer>>,
 }
 fn finite(p: Point) -> Option<Point> {
     if p.0.is_finite() && p.1.is_finite() {
@@ -120,6 +121,7 @@ impl Schematic {
             intake_count: sim.engine.intakes.len(),
             exhaust_count: sim.engine.exhausts.len(),
             engine_name: sim.engine.name.clone(),
+            canvas: Default::default(),
         };
         out.update_pose(sim);
         out
@@ -149,7 +151,8 @@ impl Schematic {
         (-b.axis.1 * spread, b.axis.0 * spread)
     }
     pub fn draw(&self, target: &mut Framebuffer) {
-        let mut f = Framebuffer::new(434, 250);
+        let mut canvas = self.canvas.borrow_mut();
+        let mut f = canvas.get_or_insert_with(|| Framebuffer::new(434, 250));
         f.clear(PAPER);
         let faint = Rgba8::rgb(242, 241, 229);
         for x in (0..434).step_by(20) {
@@ -366,14 +369,18 @@ fn rect(
         .unwrap()
         .min(f.height() as i32 - 1);
     for y in top..=bottom {
-        let mut xs = Vec::with_capacity(4);
+        let mut xs = [0; 4];
+        let mut count = 0;
         for i in 0..4 {
             let a = points[i];
             let b = points[(i + 1) % 4];
             if (a.1 <= y && b.1 > y) || (b.1 <= y && a.1 > y) {
-                xs.push(a.0 + ((y - a.1) as f64 * (b.0 - a.0) as f64 / (b.1 - a.1) as f64) as i32);
+                xs[count] =
+                    a.0 + ((y - a.1) as f64 * (b.0 - a.0) as f64 / (b.1 - a.1) as f64) as i32;
+                count += 1;
             }
         }
+        let xs = &mut xs[..count];
         xs.sort_unstable();
         if let (Some(a), Some(b)) = (xs.first(), xs.last()) {
             f.fill_rect(*a, y, b - a + 1, 1, colour);

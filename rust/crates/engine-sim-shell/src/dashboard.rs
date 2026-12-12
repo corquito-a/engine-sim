@@ -187,7 +187,7 @@ impl History {
         self.rpm.is_empty()
     }
 
-    pub fn samples(&self) -> impl Iterator<Item = &Readout> {
+    pub fn samples(&self) -> impl DoubleEndedIterator<Item = &Readout> + ExactSizeIterator + Clone {
         self.samples.iter()
     }
     /// Measured dyno points, never mixed with the frame-history axis.
@@ -371,6 +371,7 @@ pub struct Dashboard {
     pub telemetry: crate::telemetry::Telemetry,
     pub(crate) engine_name: String,
     pub schematic: crate::schematic::Schematic,
+    pub(crate) scratch: std::cell::RefCell<crate::ivory::RenderScratch>,
 }
 
 impl Dashboard {
@@ -379,6 +380,7 @@ impl Dashboard {
             width,
             height,
             colours,
+            scratch: Default::default(),
             schematic: crate::schematic::Schematic::default(),
             telemetry: crate::telemetry::Telemetry::default(),
             engine_name: "NO SCRIPT LOADED".into(),
