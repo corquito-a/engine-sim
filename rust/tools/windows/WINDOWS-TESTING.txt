@@ -1,10 +1,72 @@
 ENGINE SIMULATOR -- WINDOWS VALIDATION AND PROFILING
 ===================================================
-Requires Windows x64, Windows PowerShell 5.1 (built in) or PowerShell 7, an
+Requires Windows x64, Python 3.9+ OR Windows PowerShell 5.1/7, an
 interactive desktop for native tests, and a profiling-enabled release ZIP or
 source checkout. No Python, external PowerShell modules or network access is
 needed to run the ZIP. The harness does not install tools or upload results.
 Older ZIPs can run deterministic checks but may lack benchmark/native diagnostics.
+
+PYTHON OPTION -- NO POWERSHELL REQUIRED
+---------------------------------------
+If PowerShell scripts are prohibited, use the standalone standard-library Python
+harness, provided Python is allowed by your organisation's policies. Do not
+change execution policy or use Python to launch the PowerShell scripts. This
+implementation invokes the application and native Windows utilities directly;
+it neither invokes PowerShell nor installs modules. It works with the existing
+793b3a8 profiling-enabled Windows build; rebuilding that executable is not needed.
+
+Copy test_engine_sim.py beside engine-sim-shell.exe in the extracted application
+directory containing assets/ and es/. From Command Prompt or a terminal:
+
+  py -3 --version
+  py -3 test_engine_sim.py --quick --zip
+  py -3 test_engine_sim.py --native --zip
+
+If the Python launcher is not installed, substitute `python` for `py -3`.
+Use Python 3.9 or later (64-bit recommended). A full native run opens the application for 45 seconds;
+use its controls while it runs. Wait for the result path to print, then return
+the ZIP from build/windows-test/ (review privacy notes before sharing).
+
+All equivalent flags use lowercase double-dash names:
+  --root, --exe, --output, --baseline, --build, --test-source, --quick,
+  --native, --native-sync, --native-seconds, --trace, --zip, --repeats,
+  --benchmark-frames.
+
+Examples:
+  py -3 test_engine_sim.py --native --native-seconds 60 --trace --zip
+  py -3 test_engine_sim.py --output C:\runs\before
+  py -3 test_engine_sim.py --output C:\runs\after --baseline C:\runs\before
+  py -3 rust\tools\windows\test_engine_sim.py --build --test-source --native --zip
+
+--trace still needs an elevated terminal and permission to run WPR. No other
+case needs administrator access. A MachinePolicy restriction on PowerShell does
+not itself decide whether Python is permitted; follow your administrator's rules.
+
+The Python version has the same functional cases, binary output comparisons,
+CPU benchmarks, native frame-stage CSV/ranking and optional WPR integration.
+It samples CPU, memory, page faults, handles and I/O via read-only Win32 APIs,
+not PowerShell. It does not sample the PowerShell version's thread count or
+Responding flag. Hardware/driver details come from native dxdiag.txt instead of
+CIM; the report can contain machine/user identifiers. Windows application event
+XML includes up to 100 candidate events (including other applications) rather
+than filtering to this executable. Treat these reports as private until reviewed.
+The automated suite uses EJ25, not every supported engine.
+
+Python's initial zero frame interval is excluded from its timing distribution.
+Native modal load frames remain absent from stage timings but appear as a gap in
+frame intervals. Hard watchdog expiry is a failure and terminates this run's
+process tree. Missing native timing CSV fails an explicitly requested native run.
+Missing benchmark executables are reported as skipped, not silently measured.
+Process wallSeconds includes the 250 ms polling/collection overhead, especially
+visible on short cases; use the application's --timing logs and stage CSVs for
+fine-grained performance comparisons. Benchmark executable hashes are retained
+in <benchmark>.binary.json. No automated threshold decides whether a performance
+delta is acceptable.
+
+Run the Python regression tests (only tests are needed alongside the harness):
+  py -3 -m unittest discover -s . -p test_python_harness.py -v
+These tests include Win32 counter sampling on Windows; portable parser/process
+checks can also run on Linux. Actual application/hardware validation is separate.
 
 GETTING STARTED -- DOWNLOAD FIRST
 --------------------------------

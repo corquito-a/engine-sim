@@ -81,6 +81,9 @@ jobs:
           # is missing, so the submodules are not optional here.
           submodules: recursive
 
+      - name: Python harness regression tests (no device required)
+        run: python -m unittest discover -s tools/windows -p test_python_harness.py -v
+
       - name: Windows harness regression tests (PowerShell 5.1)
         if: matrix.os == 'windows-latest'
         shell: powershell
