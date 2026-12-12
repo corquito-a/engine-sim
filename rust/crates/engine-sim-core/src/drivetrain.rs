@@ -67,7 +67,7 @@ impl Constraint for Dynamometer {
     }
 
     /// `Dynamometer::calculate`
-    fn calculate(&mut self, output: &mut Output, state: &SystemState, _bodies: &[RigidBody]) {
+    fn calculate(&mut self, output: &mut Output, _state: &SystemState, bodies: &[RigidBody]) {
         output.j[0][0] = 0.0;
         output.j[0][1] = 0.0;
         output.j[0][2] = 1.0;
@@ -81,7 +81,7 @@ impl Constraint for Dynamometer {
 
         output.c[0] = 0.0;
 
-        let v_theta = state.v_theta[self.body as usize];
+        let v_theta = bodies[self.body as usize].v_theta;
         if v_theta < 0.0 {
             output.v_bias[0] = self.rotation_speed;
             output.limits[0][0] = if self.hold && self.enabled {
@@ -613,5 +613,225 @@ impl Throttle for Governor {
         self.current_throttle = clamp(self.current_throttle, 0.0, 1.0);
 
         Some(1.0 - Maths::powf(1.0 - self.current_throttle, self.gamma))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parts::ThrottleConditions;
+    use crate::scs::RigidBodySystem;
+
+    #[test]
+    fn dynamometer_calculate_reads_bodies_velocity_not_stale_state() {
+        let mut dyno = Dynamometer {
+            body: 0,
+            rotation_speed: 80.0,
+            enabled: true,
+            hold: true,
+            ..Default::default()
+        };
+        let bodies = [RigidBody {
+            v_theta: -10.0,
+            ..Default::default()
+        }];
+        let mut stale_state = SystemState::default();
+        stale_state.v_theta = vec![50.0];
+        let mut out = Output::default();
+
+        Constraint::calculate(&mut dyno, &mut out, &stale_state, &bodies);
+        assert_eq!(out.v_bias[0], 80.0);
+
+        // Multi-substep solver run crossing zero: bodies[0].v_theta stays -10.0
+        // across all 4 sub-steps inside process(), matching C++ m_bodies[0]->v_theta.
+        let mut sys = RigidBodySystem::new();
+        let crank = sys.add_rigid_body(RigidBody {
+            m: 1.0,
+            i: 0.5,
+            v_theta: -10.0,
+            ..Default::default()
+        });
+        sys.add_constraint(Box::new(Dynamometer {
+            body: crank as i32,
+            rotation_speed: 80.0,
+            enabled: true,
+            hold: true,
+            max_torque: 100.0,
+            ..Default::default()
+        }));
+        sys.process(1.0 / 128.0, 4, &mut |state| {
+            state.t[crank] += 2000.0;
+        });
+        assert!(sys.bodies[crank].v_theta > 0.0);
+        assert_eq!(sys.constraints[0].forces().f_t[0][0], -100.0);
+    }
+
+    #[test]
+    fn dynamometer_get_torque_flips_sign_only_when_spinning_positive() {
+        let mut dyno = Dynamometer {
+            body: 0,
+            ..Default::default()
+        };
+        dyno.forces.f_t[0][0] = 42.0;
+
+        assert_eq!(
+            dyno.get_torque(&[RigidBody {
+                v_theta: 10.0,
+                ..Default::default()
+            }]),
+            -42.0
+        );
+        assert_eq!(
+            dyno.get_torque(&[RigidBody {
+                v_theta: 0.0,
+                ..Default::default()
+            }]),
+            42.0
+        );
+        assert_eq!(
+            dyno.get_torque(&[RigidBody {
+                v_theta: -10.0,
+                ..Default::default()
+            }]),
+            42.0
+        );
+    }
+
+    #[test]
+    fn starter_motor_respects_enabled_and_direction_limits() {
+        let mut starter = StarterMotor {
+            body: 0,
+            rotation_speed: -20.0,
+            max_torque: 90.0,
+            enabled: false,
+            ..Default::default()
+        };
+        let bodies = [RigidBody::default()];
+        let mut out = Output::default();
+
+        Constraint::calculate(&mut starter, &mut out, &SystemState::default(), &bodies);
+        assert_eq!(out.v_bias[0], 20.0);
+        assert_eq!(out.limits[0], [0.0, 0.0]);
+
+        starter.enabled = true;
+        Constraint::calculate(&mut starter, &mut out, &SystemState::default(), &bodies);
+        assert_eq!(out.limits[0], [-90.0, 0.0]);
+
+        starter.rotation_speed = 25.0;
+        Constraint::calculate(&mut starter, &mut out, &SystemState::default(), &bodies);
+        assert_eq!(out.v_bias[0], -25.0);
+        assert_eq!(out.limits[0], [0.0, 90.0]);
+    }
+
+    #[test]
+    fn transmission_change_gear_conserves_kinetic_energy_and_clamps_bounds() {
+        let vehicle = Arc::new(Vehicle::new(1000.0, 0.34, 2.5, 3.25, 0.5, 15.0));
+        vehicle.add_to_system(1);
+
+        let mut tx = Transmission::new(vec![3.0, 1.5], 500.0);
+        tx.add_to_system(0, 1, vehicle.clone());
+
+        let mut bodies = [
+            RigidBody::default(),
+            RigidBody {
+                i: 1.0,
+                v_theta: -40.0,
+                ..Default::default()
+            },
+        ];
+
+        // Out-of-range gear leaves state unchanged.
+        tx.change_gear(-2, &mut bodies);
+        tx.change_gear(2, &mut bodies);
+        assert_eq!(tx.gear, -1);
+        assert_eq!(bodies[1].v_theta, -40.0);
+
+        tx.change_gear(0, &mut bodies);
+        assert_eq!(tx.gear, 0);
+        let e0 = 0.5 * bodies[1].i * bodies[1].v_theta * bodies[1].v_theta;
+        assert!((e0 - 800.0).abs() < 1e-9);
+        assert!(bodies[1].v_theta < 0.0);
+
+        tx.change_gear(1, &mut bodies);
+        assert_eq!(tx.gear, 1);
+        let e1 = 0.5 * bodies[1].i * bodies[1].v_theta * bodies[1].v_theta;
+        assert!((e1 - e0).abs() < 1e-9);
+        assert!(bodies[1].v_theta < 0.0);
+        assert_eq!(bodies[1].m, vehicle.mass);
+    }
+
+    #[test]
+    fn transmission_update_locks_clutch_in_neutral_and_scales_by_pressure() {
+        let vehicle = Arc::new(Vehicle::new(1000.0, 0.34, 2.5, 3.25, 0.5, 15.0));
+        vehicle.add_to_system(1);
+
+        let mut tx = Transmission::new(vec![2.0], 400.0);
+        tx.add_to_system(0, 1, vehicle);
+        tx.clutch_pressure = 0.75;
+        tx.update(0.01);
+        assert_eq!((tx.clutch_min_torque, tx.clutch_max_torque), (0.0, 0.0));
+
+        let mut bodies = [RigidBody::default(), RigidBody::default()];
+        tx.change_gear(0, &mut bodies);
+        tx.update(0.01);
+        assert_eq!(
+            (tx.clutch_min_torque, tx.clutch_max_torque),
+            (-300.0, 300.0)
+        );
+    }
+
+    #[test]
+    fn vehicle_speed_torque_and_distance_accumulate_consistently() {
+        let vehicle = Vehicle::new(800.0, 0.34, 2.5, 3.25, 0.5, 15.0);
+        vehicle.add_to_system(0);
+        let bodies = [RigidBody {
+            i: 2.0,
+            v_theta: -20.0,
+            ..Default::default()
+        }];
+        // KE = 0.5 * 2 * 400 = 400 J => v = sqrt(800 / 800) = 1.0 m/s
+        assert!((vehicle.get_speed(&bodies) - 1.0).abs() < 1e-12);
+        // sqrt(2 / 800) = 0.05
+        assert!((vehicle.linear_force_to_virtual_torque(100.0, &bodies) - 5.0).abs() < 1e-12);
+
+        vehicle.update(0.5, &bodies);
+        vehicle.update(0.25, &bodies);
+        assert!((vehicle.get_travelled_distance() - 0.75).abs() < 1e-12);
+    }
+
+    #[test]
+    fn governor_resets_below_half_min_speed_and_clamps_velocity_and_throttle() {
+        let mut gov = Governor::new(GovernorParameters {
+            min_speed: 100.0,
+            max_speed: 300.0,
+            min_velocity: -2.0,
+            max_velocity: 2.0,
+            k_s: 0.01,
+            k_d: 1.0,
+            gamma: 2.0,
+        });
+        gov.set_speed_control(0.5);
+        assert_eq!(gov.target_speed, 200.0);
+
+        // Speed below target (ds > 0) produces negative velocity and reduces
+        // current_throttle below 1.0 (inverted governor polarity matches C++).
+        let t_low = gov
+            .update(0.5, &ThrottleConditions { speed: 120.0 })
+            .unwrap();
+        assert!(gov.velocity < 0.0 && gov.velocity >= -2.0);
+        assert!(t_low >= 0.0 && t_low < 1.0);
+
+        // Overspeed drives positive velocity clamped at max_velocity, raising throttle.
+        let t_high = gov
+            .update(0.5, &ThrottleConditions { speed: 500.0 })
+            .unwrap();
+        assert_eq!(gov.velocity, 2.0);
+        assert!(t_high > t_low);
+
+        // Dropping below 0.5 * min_speed resets velocity and snaps throttle back to 1.0.
+        let t_stall = gov.update(0.1, &ThrottleConditions { speed: 10.0 }).unwrap();
+        assert_eq!(gov.velocity, 0.0);
+        assert_eq!(gov.current_throttle, 1.0);
+        assert_eq!(t_stall, 1.0);
     }
 }

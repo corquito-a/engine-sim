@@ -668,3 +668,239 @@ impl ForceGenerator for CombustionChamber {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fuel::FuelParameters;
+    use crate::parts::{
+        Camshaft, CamshaftParameters, CylinderBankParameters, CylinderHead,
+        ExhaustSystemParameters, HeadCylinder, IntakeParameters, Valvetrain,
+    };
+    use crate::scs::ForceGenerator;
+
+    fn test_chamber() -> (CombustionChamber, Vec<Intake>, Vec<ExhaustSystem>) {
+        let bank = Arc::new(CylinderBank::new(CylinderBankParameters {
+            angle: 0.0,
+            bore: 0.1,
+            deck_height: 0.25,
+            cylinder_count: 1,
+            position_x: 0.0,
+            position_y: 0.0,
+            display_depth: 0.4,
+            index: 0,
+        }));
+        let cam = Arc::new(Camshaft::new(CamshaftParameters {
+            lobes: 1,
+            lobe_profile: Arc::new(Function::new(4, 0.0)),
+            advance: 0.0,
+            base_radius: 0.01,
+        }));
+        let head = Arc::new(CylinderHead {
+            bank: bank.clone(),
+            intake_runner_volume: units::volume(100.0, units::CC),
+            intake_runner_cross_section_area: 1e-3,
+            exhaust_runner_volume: units::volume(100.0, units::CC),
+            exhaust_runner_cross_section_area: 1e-3,
+            combustion_chamber_volume: units::volume(50.0, units::CC),
+            intake_port_flow: Arc::new(Function::new(4, 0.0)),
+            exhaust_port_flow: Arc::new(Function::new(4, 0.0)),
+            flip_display: false,
+            cylinders: vec![HeadCylinder::default()],
+            valvetrain: Arc::new(Valvetrain::Standard {
+                intake_camshaft: cam.clone(),
+                exhaust_camshaft: cam,
+            }),
+        });
+        let mut flame_ratio = Function::new(4, 50.0);
+        flame_ratio.add_sample(0.0, 2.0);
+        flame_ratio.add_sample(50.0, 4.0);
+        let fuel = Arc::new(Fuel::new(FuelParameters {
+            molecular_mass: units::mass(114.23, units::G),
+            energy_density: units::energy(44.0, units::MJ),
+            density: 750.0,
+            turbulence_to_flame_speed_ratio: Arc::new(flame_ratio),
+            max_burning_efficiency: 0.9,
+            burning_efficiency_randomness: 0.0,
+            low_efficiency_attenuation: 1.0,
+            max_turbulence_effect: 10.0,
+            max_dilution_effect: 10.0,
+            molecular_afr: 25.0 / 2.0,
+        }));
+        let mut turb = Function::new(4, 50.0);
+        turb.add_sample(0.0, 2.0);
+        turb.add_sample(50.0, 5.0);
+
+        let mut chamber = CombustionChamber::new(ChamberParameters {
+            bank,
+            head,
+            fuel,
+            mean_piston_speed_to_turbulence: Arc::new(turb),
+            piston_body: 0,
+            cylinder_index: 0,
+            compression_height: 0.03,
+            piston_displacement: 0.0,
+            piston_blowby_k: 0.0,
+            crankcase_pressure: units::pressure(1.0, units::ATM),
+            intake: 0,
+            exhaust: 0,
+            intake_runner_length: 0.1,
+            intake_velocity_decay: 0.5,
+            intake_runner_flow_rate: 1e-3,
+            exhaust_primary_tube_length: 0.1,
+            exhaust_collector_cross_section_area: 1e-3,
+            exhaust_velocity_decay: 0.5,
+            exhaust_primary_flow_rate: 1e-3,
+            header_primary_length: 0.1,
+        });
+        let init_vol = chamber.get_volume(&[RigidBody::default()]);
+        chamber.system.initialize(
+            units::pressure(1.0, units::ATM),
+            init_vol,
+            units::celcius(25.0),
+            Mix::DEFAULT,
+            5,
+        );
+
+        let intake = Intake::new(&IntakeParameters {
+            volume: units::volume(1.0, units::L),
+            cross_section_area: 1e-3,
+            input_flow_k: 1e-3,
+            idle_flow_k: 1e-4,
+            molecular_afr: 12.5,
+            ..Default::default()
+        });
+        let exhaust = ExhaustSystem::new(&ExhaustSystemParameters {
+            length: 1.0,
+            collector_cross_section_area: 1e-3,
+            outlet_flow_rate: 1e-3,
+            ..Default::default()
+        });
+        (chamber, vec![intake], vec![exhaust])
+    }
+
+    #[test]
+    fn volume_decreases_linearly_as_piston_moves_up_bank() {
+        let (chamber, _, _) = test_chamber();
+        let low = [RigidBody {
+            p_y: 0.10,
+            ..Default::default()
+        }];
+        let high = [RigidBody {
+            p_y: 0.18,
+            ..Default::default()
+        }];
+        let v_low = chamber.get_volume(&low);
+        let v_high = chamber.get_volume(&high);
+        let expected_delta = chamber.bank.bore_surface_area() * 0.08;
+        assert!(((v_low - v_high) - expected_delta).abs() < 1e-12);
+    }
+
+    #[test]
+    fn ignite_rejects_missing_or_out_of_bounds_mix_and_lights_stoichiometric_charge() {
+        let (mut chamber, _, _) = test_chamber();
+        let bodies = [RigidBody {
+            p_y: 0.15,
+            ..Default::default()
+        }];
+        let mut rng = Rng::default();
+
+        // Air-only mix (`p_fuel == 0`) cannot ignite.
+        chamber.ignite(&bodies, &mut rng);
+        assert!(!chamber.lit);
+        assert!(!chamber.pop_lit_last_frame());
+        assert_eq!(chamber.last_event_afr(), 0.0);
+
+        // Stoichiometric O2:fuel = 25:2 (molecular_afr = 12.5 => equivalence = 1.0).
+        chamber.system.reset(
+            units::pressure(5.0, units::ATM),
+            units::celcius(350.0),
+            Mix {
+                p_o2: 0.25,
+                p_fuel: 0.02,
+                p_inert: 0.73,
+            },
+        );
+        chamber.ignite(&bodies, &mut rng);
+        assert!(chamber.lit);
+        assert!(chamber.pop_lit_last_frame());
+        assert!(!chamber.pop_lit_last_frame());
+        assert!(chamber.flame_event.flame_speed > 0.0);
+        assert!(chamber.last_event_afr() > 10.0);
+    }
+
+    #[test]
+    fn lit_chamber_burns_fuel_and_raises_temperature_across_flow_steps() {
+        let (mut chamber, mut intakes, mut exhausts) = test_chamber();
+        let bodies = [RigidBody {
+            p_y: 0.15,
+            ..Default::default()
+        }];
+        let mut rng = Rng::default();
+        let vol = chamber.get_volume(&bodies);
+        chamber.system.set_volume(vol);
+        chamber.system.reset(
+            units::pressure(4.0, units::ATM),
+            units::celcius(350.0),
+            Mix {
+                p_o2: 0.25,
+                p_fuel: 0.02,
+                p_inert: 0.73,
+            },
+        );
+
+        let t_before = chamber.system.temperature();
+        chamber.ignite(&bodies, &mut rng);
+        for _ in 0..40 {
+            chamber.flow(2e-4, vol, &mut intakes, &mut exhausts);
+        }
+
+        assert!(chamber.n_burnt_fuel > 0.0);
+        assert!(chamber.system.temperature() > t_before);
+        assert!(chamber.peak_temperature > t_before);
+    }
+
+    #[test]
+    fn apply_pushes_piston_along_bank_and_opposes_velocity_via_friction() {
+        let (mut chamber, _, _) = test_chamber();
+        chamber.cylinder_wall_force = 200.0;
+        chamber.system.reset(
+            units::pressure(5.0, units::ATM),
+            units::celcius(300.0),
+            Mix::DEFAULT,
+        );
+
+        let mut state_up = SystemState::default();
+        state_up.resize(1, 0);
+        state_up.v_y[0] = 5.0;
+        chamber.apply(&mut state_up);
+
+        let mut state_down = SystemState::default();
+        state_down.resize(1, 0);
+        state_down.v_y[0] = -5.0;
+        chamber.apply(&mut state_down);
+
+        // Positive chamber pressure pushes piston downward (-y), and Coulomb +
+        // viscous friction opposes v_y in each direction.
+        assert!(state_up.f_y[0] < 0.0);
+        assert!(state_up.f_y[0] < state_down.f_y[0]);
+        assert!(chamber.get_friction_force(&[RigidBody {
+            v_y: 5.0,
+            ..Default::default()
+        }]) > 0.0);
+    }
+
+    #[test]
+    fn update_cycle_states_clamps_non_finite_angles_and_records_peaks() {
+        let (mut chamber, _, _) = test_chamber();
+        let bodies = [RigidBody {
+            v_y: -12.0,
+            ..Default::default()
+        }];
+        let vol = chamber.get_volume(&bodies);
+        chamber.update(&bodies, vol, 0.0, f64::NAN, false);
+        chamber.update(&bodies, vol, 0.0, 2.0 * constants::PI, false);
+        assert!(chamber.calculate_mean_piston_speed() > 0.0);
+        assert!(chamber.calculate_firing_pressure() > 0.0);
+    }
+}

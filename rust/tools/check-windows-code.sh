@@ -8,8 +8,7 @@
 # everywhere and are only linked on Windows, and every structure is plain data.
 #
 # So this removes the attributes in place, runs `cargo check`, and puts the files
-# back. It refuses to run on a dirty tree, because "puts the files back" is
-# `git checkout` and that would take uncommitted work with it.
+# back using a temporary backup directory so uncommitted edits are preserved.
 #
 #   rust/tools/check-windows-code.sh            # the shell's Windows code
 #   rust/tools/check-windows-code.sh --tests    # ... and its tests
@@ -21,16 +20,20 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-if ! git diff --quiet -- crates/engine-sim-shell/src; then
-    echo "check-windows-code.sh: uncommitted changes in crates/engine-sim-shell/src" >&2
-    echo "commit or stash them: this script restores those files with git checkout." >&2
-    exit 1
-fi
+BACKUP_DIR="$(mktemp -d)"
+cp -p crates/engine-sim-shell/src/lib.rs "$BACKUP_DIR/lib.rs"
+cp -p crates/engine-sim-shell/src/main.rs "$BACKUP_DIR/main.rs"
 
 restore() {
-    git checkout -- crates/engine-sim-shell/src
+    if [ -f "$BACKUP_DIR/lib.rs" ]; then
+        cp -p "$BACKUP_DIR/lib.rs" crates/engine-sim-shell/src/lib.rs
+    fi
+    if [ -f "$BACKUP_DIR/main.rs" ]; then
+        cp -p "$BACKUP_DIR/main.rs" crates/engine-sim-shell/src/main.rs
+    fi
+    rm -rf "$BACKUP_DIR"
 }
-trap restore EXIT
+trap restore EXIT INT TERM
 
 python3 - <<'PY'
 import pathlib

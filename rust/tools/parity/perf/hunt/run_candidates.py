@@ -106,7 +106,7 @@ def env_for(candidate):
 
 def build(candidate):
     result = subprocess.run(
-        ["cargo", "build", "--release", "-p", "engine-sim-cli"],
+        ["cargo", "build", "--release", "--offline", "--locked", "-p", "engine-sim-cli"],
         cwd=RUST, env=env_for(candidate), capture_output=True, text=True,
     )
     return None if result.returncode == 0 else result.stderr[-2500:]
@@ -116,8 +116,8 @@ def loop_ms(binary, asset):
     """The CLI's own loop time in ms: field 4 of its `timing,` line."""
     out = subprocess.run(
         [str(binary), asset, "--seconds", "2", "--fps", "60", "--throttle", "1",
-         "--wav", "/dev/null", "--quiet", "--timing"],
-        cwd=RUST, capture_output=True, text=True,
+         "--quiet", "--timing"],
+        cwd=RUST, capture_output=True, text=True, check=True,
     ).stderr
     for line in out.splitlines():
         if line.startswith("timing,"):
@@ -135,7 +135,8 @@ def render(binary, asset, path):
 
 def main():
     which = sys.argv[1] if len(sys.argv) > 1 else "all"
-    field = json.loads((HERE / "candidates.json").read_text())
+    candidates_path = pathlib.Path(os.environ.get("CANDIDATES", str(HERE / "candidates.json")))
+    field = json.loads(candidates_path.read_text())
     if which != "all":
         want = set(which.split(","))
         field = [c for c in field if c["name"] in want]

@@ -53,6 +53,11 @@ added that way: a new member crate with two workspace-internal edges
 (`engine-sim-cli`, `engine-sim-core`), no dependency of an existing crate changed,
 no step's code touched, and every gate in this file re-run on the pull request.
 
+Similarly, adding inline `#[cfg(test)]` unit tests to `chamber.rs` and
+`simulator.rs` touches files owned by steps 5 and 6 without altering any
+non-test simulation or gas/solver behavior; all runtime code paths, benchmarks,
+and bit-exact parity gates remain unaffected.
+
 ### How this file stays current
 
 Three rules, and one of them is mechanical:

@@ -9,6 +9,10 @@ pub enum Channel {
     Throttle,
     Flow,
     Dyno,
+    Intake,
+    Exhaust,
+    Clutch,
+    Audio,
 }
 impl Channel {
     pub fn name(self) -> &'static str {
@@ -19,6 +23,10 @@ impl Channel {
             Self::Throttle => "THROTTLE",
             Self::Flow => "EXHAUST FLOW",
             Self::Dyno => "DYNO SWEEP",
+            Self::Intake => "INTAKE PRESSURE",
+            Self::Exhaust => "EXHAUST PRESSURE",
+            Self::Clutch => "CLUTCH",
+            Self::Audio => "AUDIO QUEUE",
         }
     }
     pub fn unit(self) -> &'static str {
@@ -26,9 +34,11 @@ impl Channel {
             Self::Rpm => "RPM",
             Self::Torque => "N.M",
             Self::Power => "KW",
-            Self::Throttle => "%",
+            Self::Throttle | Self::Clutch => "%",
             Self::Flow => "M3/S",
             Self::Dyno => "N.M",
+            Self::Intake | Self::Exhaust => "KPA",
+            Self::Audio => "MS",
         }
     }
     pub fn value(self, r: &Readout) -> f64 {
@@ -38,6 +48,10 @@ impl Channel {
             Self::Power => r.power,
             Self::Throttle => r.throttle * 100.,
             Self::Flow => r.exhaust_flow,
+            Self::Intake => r.intake_pressure,
+            Self::Exhaust => r.exhaust_pressure,
+            Self::Clutch => r.clutch * 100.,
+            Self::Audio => r.audio_queue_ms,
         }
     }
     pub fn ceiling(self, r: &Readout) -> f64 {
@@ -45,8 +59,11 @@ impl Channel {
             Self::Rpm => crate::dashboard::rev_scale(r.redline),
             Self::Torque | Self::Dyno => 300.,
             Self::Power => 150.,
-            Self::Throttle => 100.,
+            Self::Throttle | Self::Clutch => 100.,
             Self::Flow => 0.1,
+            Self::Intake => 110.,
+            Self::Exhaust => 150.,
+            Self::Audio => 100.,
         }
     }
     pub fn compatible(self, other: Self) -> bool {
@@ -126,7 +143,7 @@ pub struct Telemetry {
     pub slots: Vec<Channel>,
     pub overlays: Vec<Channel>,
     pub scroll: i32,
-    views: [Presentation; 6],
+    views: [Presentation; 10],
     starter_held: bool,
     pub collapsed: bool,
     load_requested: bool,
@@ -149,10 +166,14 @@ impl Default for Telemetry {
                 Channel::Throttle,
                 Channel::Flow,
                 Channel::Rpm,
+                Channel::Intake,
+                Channel::Exhaust,
+                Channel::Clutch,
+                Channel::Audio,
             ],
             overlays: vec![],
             scroll: 0,
-            views: [Presentation::default(); 6],
+            views: [Presentation::default(); 10],
             starter_held: false,
             collapsed: false,
             load_requested: false,
@@ -603,7 +624,7 @@ mod tests {
         assert_eq!(s.slots[3], Channel::Torque);
         s.swap(3);
         assert!(!s.view(s.main).trace);
-        assert!(!s.reorder(8, 0));
+        assert!(!s.reorder(9, 0));
     }
     #[test]
     fn input_scrolls_only_telemetry_and_clamps() {
@@ -987,5 +1008,70 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(ui.scroll, 0);
+    }
+
+    #[test]
+    fn new_channels_inventory_metadata_scaling_and_domain_rules() {
+        let mut s = Telemetry::default();
+        assert_eq!(s.slots.len(), 9);
+        for (i, c) in [
+            Channel::Intake,
+            Channel::Exhaust,
+            Channel::Clutch,
+            Channel::Audio,
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_eq!(s.slots[5 + i], *c);
+            assert!(s.main != *c);
+            assert!(!c.name().is_empty());
+        }
+
+        let mut h = crate::History::new(4);
+        let r = Readout {
+            intake_pressure: 82.5,
+            exhaust_pressure: 118.4,
+            clutch: 0.72,
+            audio_queue_ms: 41.2,
+            ..Default::default()
+        };
+        h.push(&r);
+
+        assert_eq!(Channel::Intake.unit(), "KPA");
+        assert_eq!(Channel::Exhaust.unit(), "KPA");
+        assert_eq!(Channel::Clutch.unit(), "%");
+        assert_eq!(Channel::Audio.unit(), "MS");
+        assert_eq!(s.readout(Channel::Intake, &r, &h), Some(82.5));
+        assert_eq!(s.readout(Channel::Exhaust, &r, &h), Some(118.4));
+        assert_eq!(s.readout(Channel::Clutch, &r, &h), Some(72.0));
+        assert_eq!(s.readout(Channel::Audio, &r, &h), Some(41.2));
+        assert_eq!(s.range(Channel::Intake, &r, &h), 110.);
+        assert_eq!(s.range(Channel::Exhaust, &r, &h), 150.);
+        assert_eq!(s.range(Channel::Clutch, &r, &h), 100.);
+        assert_eq!(s.range(Channel::Audio, &r, &h), 100.);
+
+        // Promote the last slot (Audio) to main after scrolling to the bottom,
+        // then overlay two of the new time-domain channels and verify domain isolation.
+        s.input(Pointer {
+            x: 1000,
+            y: 300,
+            wheel: -50,
+            ..Default::default()
+        });
+        assert_eq!(s.scroll, s.max_scroll());
+        let y = s.row_top(8) + s.view(Channel::Audio).height - 15;
+        s.input(Pointer {
+            x: 1220,
+            y,
+            pressed: true,
+            ..Default::default()
+        });
+        assert_eq!(s.main, Channel::Audio);
+        assert_eq!(s.slots[8], Channel::Dyno);
+        assert!(s.overlay(Channel::Intake));
+        assert!(s.overlay(Channel::Clutch));
+        assert!(!s.overlay(Channel::Dyno));
+        assert!(!s.overlay(Channel::Exhaust)); // max 2 overlays
     }
 }
