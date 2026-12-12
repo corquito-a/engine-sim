@@ -150,7 +150,7 @@ these changes ship in v0.1.5.1 (Cargo package version 0.1.5+1).
 Unchanged regions reuse the retained projection;
 steady-state savings do not establish cold-resize or Windows playback performance.
 
-Post-v0.1.5.1 feedback changes (development, not yet released)
+Post-v0.1.5.1 feedback changes (v0.1.5.2)
 ----------------------------------------------------------
 Native border tracking has a 640x480 minimum CLIENT area (decorations added by
 Windows), so dragging cannot cross into the smaller diagnostic/ASCII renderer.
@@ -179,7 +179,7 @@ Neutral uses the centre rail; no reverse gear is invented. Custom gearboxes
 above eight ratios show the selected eight-ratio page. An unavailable gearbox
 shows N/A. The gate is an indicator, not a click-to-shift control.
 
-Metric / imperial display switch (development)
+Metric / imperial display switch (v0.1.5.2)
 ---------------------------------------------
 Click UNITS in the desktop header or the pinned compact header. Metric is the
 default. The preference stays across resizing and engine reloads in this session;
