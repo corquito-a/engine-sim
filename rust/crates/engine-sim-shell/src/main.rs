@@ -40,8 +40,8 @@ use engine_sim_shell::{Dashboard, Driven, Framebuffer, History, Readout};
 const SHELL_USAGE: &str = "\
 usage: engine-sim-shell <script.mr> [options]
 
-  --width <pixels>    frame width (default 960)
-  --height <pixels>   frame height (default 540)
+  --width <pixels>    frame width (native default 1280; headless/still 960)
+  --height <pixels>   frame height (native default 800; headless/still 540)
 
   --still <path.ppm>  draw one frame from a fixed readout and exit; no engine,
                       no script -- the renderer's own smoke test
@@ -135,9 +135,14 @@ struct ShellOptions {
 
 impl ShellOptions {
     fn parse(arguments: &[String]) -> Result<(Self, Vec<String>), String> {
+        // Preserve existing file-render defaults and golden outputs. Only the
+        // interactive launch changes to the F1 canvas's readable native size.
+        let native = !arguments
+            .iter()
+            .any(|arg| arg == "--headless" || arg == "--still");
         let mut shell = Self {
-            width: 960,
-            height: 540,
+            width: if native { 1280 } else { 960 },
+            height: if native { 800 } else { 540 },
             ..Self::default()
         };
         let mut rest = Vec::new();
@@ -475,18 +480,8 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     let title = format!("Engine Simulator {}", env!("CARGO_PKG_VERSION"));
     let mut window = engine_sim_shell::win32::Window::open(&title, width, height)?;
 
-    // The window is asked for a `width`x`height` client area; Windows is what
-    // decides. If the answer is different -- a DPI set after the process started,
-    // a display manager that does its own thing -- the dashboard will be cropped,
-    // and the person looking at it deserves to be told why rather than told
-    // nothing.
-    let (client_width, client_height) = window.client_size();
-    if (client_width, client_height) != (width, height) {
-        print(&format!(
-            "window    client area is {client_width}x{client_height}, not {width}x{height}: \
-             the dashboard is cropped to what fits\n"
-        ));
-    }
+    // Actual client dimensions (including resize/DPI differences) are followed
+    // transactionally at each frame boundary below.
 
     // A sound card is not a precondition. A machine with no output device -- a
     // runner, a server, a laptop with the wrong default -- still gets the
@@ -537,14 +532,23 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
         if !window.pump() {
             break;
         }
+        // Resize only after the message pump, at a frame boundary. Keep the
+        // existing telemetry/history/engine state; never stretch a stale DIB.
+        let (client_width, client_height) = window.client_size();
+        if client_width >= 64
+            && client_height >= 64
+            && (client_width, client_height) != (frame.width(), frame.height())
+        {
+            window.resize(client_width, client_height)?;
+            frame = Framebuffer::new(client_width, client_height);
+            dashboard.resize(client_width, client_height);
+        }
         frames += 1;
 
         let mut held = window.keys();
-        if width >= 960 && height >= 540 {
-            for key in dashboard.telemetry.input(window.pointer()) {
-                if !held.contains(&key) {
-                    held.push(key);
-                }
+        for key in dashboard.input(window.pointer_pixels()) {
+            if !held.contains(&key) {
+                held.push(key);
             }
         }
         if let Some(action) = dashboard.telemetry.take_dyno_action() {
@@ -1042,6 +1046,26 @@ mod tests {
         pub(super) fn simulator() -> Simulator {
             build_simulator()
         }
+    }
+
+    #[test]
+    fn interactive_default_matches_harness_without_changing_file_render_defaults() {
+        let (native, _) = ShellOptions::parse(&[]).unwrap();
+        assert_eq!((native.width, native.height), (1280, 800));
+        for flags in [
+            vec!["--headless", "--frames", "1"],
+            vec!["--still", "unused.ppm"],
+        ] {
+            let args: Vec<_> = flags.into_iter().map(str::to_owned).collect();
+            let (file, _) = ShellOptions::parse(&args).unwrap();
+            assert_eq!((file.width, file.height), (960, 540));
+        }
+        let args: Vec<_> = ["--width", "1600", "--height", "1000"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let (explicit, _) = ShellOptions::parse(&args).unwrap();
+        assert_eq!((explicit.width, explicit.height), (1600, 1000));
     }
 
     #[test]
