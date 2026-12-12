@@ -51,7 +51,7 @@ dependencies = [
 
 [[package]]
 name = "engine-sim-shell"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "engine-sim-app",
  "engine-sim-cli",
