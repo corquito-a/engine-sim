@@ -253,3 +253,45 @@ experiments so their distributions are not mixed. -NativeSync provides the inlin
 comparison. Native sessions are deliberately bounded to two minutes, not a long
 soak. Thermal/long-duration memory stability requires a separately supervised
 long test. No script can certify every engine/input sequence/hardware combination.
+
+Responsive dashboard verification (source build / next packaged build)
+--------------------------------------------------------------------
+Add --resize-stress to a --native run of at least 45 seconds. This changes
+only the launched application's HWND; it does not inject global input. Inspect
+native.resize-stress.json for requested/observed client sizes, skipped sizes,
+and errors. It tests fitting primary-screen sizes plus maximize, restore,
+minimize, restore. Unsupported display sizes are explicitly skipped, not passed.
+The full non-quick graphics suite now includes 640x480 through 3840x2160.
+responsive_bench.exe measures warmed synthetic-history rendering at those sizes,
+including settings/overlays and returning to smaller sizes. It has a bounded
+--frames 10..180 option (default 10). It excludes physics, GDI, devices and pacing;
+its timings cannot establish application FPS or native resize responsiveness.
+
+Compare at least five warmed runs of baseline/candidate on the same Windows
+machine, power/display configuration, engine, duration and frame-indexed inputs.
+Compare median/p95/p99/max draw/GDI/physics/audio/input/frame intervals, over-budget
+counts, allocations/private bytes/handles and live resource trends. Separate
+work from pacing/device waits. Preserve CSV, JSON and logs; do not rank different
+machines or equate a mean with smoothness. Physics CSV and PCM must be byte-equal
+for identical inputs; graphics deliberately change and need per-layout references.
+An old-build baseline is needed for an improvement claim, not repeat equality.
+
+Manual acceptance remains necessary: slowly drag every border through intermediate
+sizes, maximize/restore/minimize, move between DPI-scaled monitors, scroll the
+compact page and the independent telemetry panel, operate promoted graphs,
+settings/reorder/overlays and dyno run controls. Check current values including
+negative/neutral/nonfinite states against live readout, not selected dyno history.
+Check legends, units, circles, clipping, modal hitboxes and keyboard banner at
+640x480, 800x600, 1024x768, 1280x800, 1920x1080, 2560x1440 and 3840x2160.
+Device queue acceptance does not prove glitch-free audio: listen and/or capture
+loopback during the resize run. Programmatic resize does not emulate the Windows
+modal border-drag loop. Host Windows API typechecking is not a Windows runtime test.
+
+Local sandbox evidence (not Windows acceptance): 30 measured renders after three
+warmups per state, 1800 synthetic history samples, real loaded engine geometry.
+Compact normal medians 1.55--1.87 ms; 1280x800 normal 1.74 ms; smooth projection
+1920x1080 11.31 ms, 2560x1440 18.79 ms, 3840x2160 42.17 ms. The latter two exceed
+a 16.67 ms draw-only budget: high-resolution projection still needs optimization
+before claiming smooth 4K performance. No audio/physics/pacing optimization is
+included. Bilinear projection improves enlarged atlas edges; it is NOT native
+resolution font rasterization or full per-monitor DPI support.

@@ -134,3 +134,15 @@ file-render outputs are unchanged. Explicit --width/--height override defaults.
 Bitmap lettering is sharpest at 1280x800 (or an integer multiple); shrinking or
 non-integer scaling still loses fine detail. This is not a new antialiased font
 renderer, nor a claim of full per-monitor DPI support.
+
+Responsive layout (development source)
+-------------------------------------
+Resizing and maximizing remain enabled. Below the full desktop layout threshold,
+640x480 and larger clients use native-size stacked cards: wheel over the page
+or drag its far-right scrollbar. Telemetry retains its independent scrollbar;
+move outside it to wheel-scroll the page. The compact header toggles telemetry.
+The keyboard banner stays visible. Larger clients retain the F1 arrangement,
+with smoothly interpolated enlargement of the existing antialiased font atlas.
+Graph right-hand CURRENT columns show live values independently of held dyno
+results. See rust/tools/windows/WINDOWS-TESTING.txt for verification and the
+known high-resolution render-cost limitation; this source work is not v0.1.5.

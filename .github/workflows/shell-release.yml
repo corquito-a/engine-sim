@@ -130,7 +130,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $root | Out-Null
           Copy-Item target\release\engine-sim-shell.exe $root\
           New-Item -ItemType Directory -Force -Path "$root\examples" | Out-Null
-          foreach ($bench in @("pipeline_bench", "dashboard_bench", "allocation_bench")) {
+          foreach ($bench in @("pipeline_bench", "dashboard_bench", "allocation_bench", "responsive_bench")) {
             Copy-Item "target\release\examples\$bench.exe" "$root\examples\"
           }
           $symbols = @(Get-ChildItem target\release -Filter *.pdb)

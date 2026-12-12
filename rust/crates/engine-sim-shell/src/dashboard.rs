@@ -365,8 +365,10 @@ pub enum Style {
 /// big numbers, a rolling exhaust-flow plot, the throttle, and the gear.
 #[derive(Clone, Debug)]
 pub struct Dashboard {
-    width: usize,
-    height: usize,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) page_scroll: i32,
+    pub(crate) page_drag: bool,
     colours: Colours,
     pub telemetry: crate::telemetry::Telemetry,
     pub(crate) engine_name: String,
@@ -379,6 +381,8 @@ impl Dashboard {
         Self {
             width,
             height,
+            page_scroll: 0,
+            page_drag: false,
             colours,
             scratch: Default::default(),
             schematic: crate::schematic::Schematic::default(),
@@ -406,6 +410,7 @@ impl Dashboard {
         self.width = width;
         self.height = height;
         self.telemetry.cancel_pointer();
+        self.page_drag = false;
     }
 
     pub fn colours(&self) -> &Colours {
@@ -418,7 +423,9 @@ impl Dashboard {
     /// fixed.
     pub fn draw(&self, frame: &mut Framebuffer, readout: &Readout, history: &History) {
         assert_eq!((frame.width(), frame.height()), (self.width, self.height));
-        if self.width >= 960 && self.height >= 540 {
+        if (self.width >= 960 && self.height >= 540)
+            || crate::responsive::compact(self.width, self.height)
+        {
             self.draw_ivory(frame, readout, history);
             return;
         }

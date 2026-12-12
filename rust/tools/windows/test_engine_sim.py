@@ -185,6 +185,95 @@ class WindowsSampler:
         return result
 
 
+class ResizeStress:
+    """Opt-in geometry stress on OUR HWND only; no input injection or global hooks."""
+    def __init__(self):
+        self.user = ctypes.WinDLL("user32", use_last_error=True)
+        self.hwnd = None
+        self.events, self.errors = [], []
+        self.index = 0
+        self.pending = None
+        self.actions = []
+        self.callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        self.user.EnumWindows.argtypes = [self.callback_type, wintypes.LPARAM]
+        self.user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        self.user.IsWindowVisible.argtypes = [wintypes.HWND]
+        self.user.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        self.user.GetWindowLongW.restype = wintypes.LONG
+        self.user.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        self.user.AdjustWindowRectEx.argtypes = [ctypes.POINTER(wintypes.RECT), wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        self.user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        self.user.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+
+    def client(self):
+        rect = wintypes.RECT()
+        if not self.user.GetClientRect(self.hwnd, ctypes.byref(rect)):
+            return None
+        return [rect.right - rect.left, rect.bottom - rect.top]
+
+    def tick(self, process, elapsed):
+        if self.errors:
+            return
+        if self.hwnd is None:
+            def visit(hwnd, _):
+                pid = wintypes.DWORD()
+                self.user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                if pid.value == process.pid and self.user.IsWindowVisible(hwnd):
+                    self.hwnd = hwnd
+                    return False
+                return True
+            callback = self.callback_type(visit)
+            self.user.EnumWindows(callback, 0)
+            if self.hwnd is None:
+                if elapsed > 10:
+                    self.errors.append("No visible application window found for resize stress")
+                return
+            style = self.user.GetWindowLongW(self.hwnd, -16) & 0xffffffff
+            if style & 0x00050000 != 0x00050000:
+                self.errors.append("Window lacks resize/maximize style; use the updated build")
+                return
+            sw, sh = self.user.GetSystemMetrics(0), self.user.GetSystemMetrics(1)
+            for width, height in [(640,480),(800,600),(1024,768),(1280,800),(1920,1080),(2560,1440),(3840,2160)]:
+                if width + 64 <= sw and height + 96 <= sh:
+                    self.actions.append(("resize", width, height))
+                else:
+                    self.events.append({"action": "skip-unavailable-size", "requested": [width,height], "elapsedSeconds": elapsed})
+            initial = self.client() or [640,480]
+            self.actions += [("maximize",0,0),("restore",0,0),("minimize",0,0),("restore",0,0),("resize",*initial)]
+        if self.pending is not None:
+            event = self.events[self.pending]
+            event["observedClient"] = self.client()
+            if event["action"] == "resize" and event["observedClient"] != event["requested"]:
+                self.errors.append("Client size did not follow resize request: " + str(event))
+            self.pending = None
+        if self.index >= len(self.actions) or elapsed < 3 + self.index * 3:
+            return
+        action, width, height = self.actions[self.index]
+        self.index += 1
+        event = {"action": action, "elapsedSeconds": elapsed}
+        if action == "resize":
+            rect = wintypes.RECT(0,0,width,height)
+            style = self.user.GetWindowLongW(self.hwnd,-16) & 0xffffffff
+            ex = self.user.GetWindowLongW(self.hwnd,-20) & 0xffffffff
+            ok = self.user.AdjustWindowRectEx(ctypes.byref(rect),style,False,ex)
+            if ok:
+                # ASYNCWINDOWPOS prevents waiting indefinitely on a stuck UI thread.
+                ok = self.user.SetWindowPos(self.hwnd,None,0,0,rect.right-rect.left,rect.bottom-rect.top,0x4016)
+            if not ok:
+                self.errors.append("Resize API request failed")
+            event["requested"] = [width,height]
+        else:
+            self.user.ShowWindowAsync(self.hwnd,{"maximize":3,"restore":9,"minimize":6}[action])
+        self.events.append(event)
+        self.pending = len(self.events)-1
+
+    def result(self):
+        if not self.errors and (not self.actions or self.index < len(self.actions)):
+            self.errors.append("Resize stress did not complete; keep the window open for the full session")
+        return {"events": self.events, "errors": self.errors,
+                "note": "Programmatic resize is not a substitute for manually dragging the border or testing per-monitor DPI. Sizes not fitting the primary display were skipped."}
+
+
 def terminate_tree(process, prefix):
     if process.poll() is not None:
         return
@@ -206,11 +295,12 @@ def terminate_tree(process, prefix):
     process.wait(timeout=10)
 
 
-def captured_process(name, executable, arguments, cwd, output, timeout=120, env=None):
+def captured_process(name, executable, arguments, cwd, output, timeout=120, env=None, resize_stress=False):
     prefix = Path(output) / name
     stdout, stderr = Path(str(prefix) + ".stdout.txt"), Path(str(prefix) + ".stderr.txt")
     samples, warnings = [], []
     sampler = WindowsSampler() if os.name == "nt" else None
+    probe = ResizeStress() if os.name == "nt" and resize_stress else None
     started = time.monotonic()
     process = None
     timed_out = False
@@ -227,6 +317,8 @@ def captured_process(name, executable, arguments, cwd, output, timeout=120, env=
                     timed_out = True
                     terminate_tree(process, prefix)
                     break
+                if probe:
+                    probe.tick(process, elapsed)
                 if sampler:
                     try:
                         sample = sampler.sample(process)
@@ -257,7 +349,7 @@ def captured_process(name, executable, arguments, cwd, output, timeout=120, env=
             "pid": process.pid, "exitCode": process.returncode, "timedOut": timed_out,
             "wallSeconds": time.monotonic() - started, "sampleCount": len(samples),
             "stdout": str(stdout), "stderr": str(stderr), "resourceCounters": final,
-            "samplingWarnings": warnings}
+            "samplingWarnings": warnings, "resizeStress": probe.result() if probe else None}
 
 
 SCENARIOS = {
@@ -285,11 +377,14 @@ class Harness:
         if not options.exe and not self.exe.exists():
             self.exe = self.root / "rust/target/release/engine-sim-shell.exe"
 
-    def run_case(self, name, executable, arguments, timeout=120, reject=False, cwd=None, env=None, optional=False):
+    def run_case(self, name, executable, arguments, timeout=120, reject=False, cwd=None, env=None, optional=False, resize_stress=False):
         print(f"[{time.strftime('%H:%M:%S')}] {name} (limit {timeout}s)", flush=True)
         try:
-            result = captured_process(name, executable, arguments, cwd or self.root, self.output, timeout, env or self.env)
+            result = captured_process(name, executable, arguments, cwd or self.root, self.output, timeout, env or self.env, resize_stress=resize_stress)
             self.results.append(result)
+            if result.get("resizeStress"):
+                save_json(self.output / "native.resize-stress.json", result["resizeStress"])
+                self.failures.extend(result["resizeStress"]["errors"])
             if result["samplingWarnings"]:
                 self.skips.append(f"{name}: some resource samples unavailable; inspect samplingWarnings")
             if result["timedOut"] or (result["exitCode"] == 0) == reject:
@@ -366,9 +461,9 @@ class Harness:
             "bad-key": ["--headless", "--frames", "1", "--hold", "INVALID_KEY"],
         }.items():
             self.run_case("reject-" + name, self.exe, arguments, 15, reject=True)
-        sizes = [(64, 64), (960, 540), (1280, 800), (1024, 900), (1600, 1000)]
+        sizes = [(64, 64), (640,480), (800,600), (1024,768), (1280,800), (1600,1000)]
         if not self.options.quick:
-            sizes.append((1920, 1080))
+            sizes.extend([(1920,1080),(2560,1440),(3840,2160)])
         for width, height in sizes:
             name = f"still-{width}x{height}"
             self.run_case(name, self.exe, ["--still", str(self.output / (name + ".ppm")), "--width", str(width), "--height", str(height)], 30)
@@ -416,7 +511,7 @@ class Harness:
         directory = self.exe.parent / "examples"
         if not directory.is_dir():
             directory = self.exe.parent
-        for bench in ("pipeline_bench", "dashboard_bench", "allocation_bench"):
+        for bench in ("pipeline_bench", "dashboard_bench", "allocation_bench", "responsive_bench"):
             program = directory / (bench + ".exe")
             if not program.is_file():
                 self.skips.append(f"{bench} unavailable; use --build or a profiling-enabled ZIP")
@@ -453,7 +548,7 @@ class Harness:
             command = [str(self.root / "assets/main.mr"), "--search", str(self.root / "es"), "--search", str(self.root / "assets"), "--width", "1280", "--height", "800"]
             if self.options.native_sync:
                 command.append("--no-async-audio")
-            self.run_case("native", self.exe, command, self.options.native_seconds + 15, env=env)
+            self.run_case("native", self.exe, command, self.options.native_seconds + 15, env=env, resize_stress=getattr(self.options,"resize_stress",False))
         finally:
             if recording:
                 self.run_case("wpr-stop", "wpr.exe", ["-stop", str(self.output / "native.etl")], 120)
@@ -577,12 +672,14 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("root", "exe", "output", "baseline"):
         parser.add_argument("--" + name, type=Path)
-    for name in ("build", "test-source", "quick", "native", "native-sync", "trace", "zip"):
+    for name in ("build", "test-source", "quick", "native", "native-sync", "trace", "zip", "resize-stress"):
         parser.add_argument("--" + name, action="store_true")
     parser.add_argument("--native-seconds", type=bounded_int(10, 120), default=45)
     parser.add_argument("--repeats", type=bounded_int(1, 5), default=3)
     parser.add_argument("--benchmark-frames", type=bounded_int(10, 180), default=60)
     opts = parser.parse_args(argv)
+    if opts.resize_stress and (not opts.native or opts.native_seconds < 45):
+        parser.error("--resize-stress requires --native and --native-seconds >= 45")
     if (opts.trace or opts.native_sync) and not opts.native:
         parser.error("--trace/--native-sync require --native")
     if opts.root is None:

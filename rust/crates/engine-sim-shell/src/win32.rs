@@ -655,6 +655,15 @@ impl Window {
     /// Returns pending pointer edges in F1 logical coordinates. Losing focus
     /// releases held starter state, just as keyboard focus loss releases S.
     pub fn pointer(&mut self) -> crate::telemetry::Pointer {
+        let mut p = self.pointer_pixels();
+        let (x, y) = crate::viewport::Viewport::new(self.width, self.height).logical(p.x, p.y);
+        p.x = x;
+        p.y = y;
+        p
+    }
+
+    /// Raw client pixels for the responsive layout's shared hit-test geometry.
+    pub fn pointer_pixels(&mut self) -> crate::telemetry::Pointer {
         if self.input_blocked || unsafe { GetActiveWindow() } != self.hwnd {
             self.pointer = crate::telemetry::Pointer::default();
             self.wheel_remainder = 0;
@@ -662,9 +671,6 @@ impl Window {
         }
         let mut p = self.pointer;
         p.down = unsafe { GetAsyncKeyState(1) } < 0;
-        let (x, y) = crate::viewport::Viewport::new(self.width, self.height).logical(p.x, p.y);
-        p.x = x;
-        p.y = y;
         self.pointer.pressed = false;
         self.pointer.wheel = 0;
         p

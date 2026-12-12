@@ -546,11 +546,9 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
         frames += 1;
 
         let mut held = window.keys();
-        if frame.width() >= 960 && frame.height() >= 540 {
-            for key in dashboard.telemetry.input(window.pointer()) {
-                if !held.contains(&key) {
-                    held.push(key);
-                }
+        for key in dashboard.input(window.pointer_pixels()) {
+            if !held.contains(&key) {
+                held.push(key);
             }
         }
         if let Some(action) = dashboard.telemetry.take_dyno_action() {

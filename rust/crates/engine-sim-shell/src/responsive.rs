@@ -1,0 +1,292 @@
+//! Stacked F1 sections: preserve native text size instead of shrinking the
+//! whole console. Tile geometry is shared by painting and pointer inversion.
+use crate::{console_font, telemetry::Pointer, Dashboard, Framebuffer, Rgba8};
+use engine_sim_app::input::Key;
+
+#[derive(Clone, Copy, Default, Debug)]
+pub(crate) struct Tile {
+    pub sx: i32,
+    pub sy: i32,
+    pub w: i32,
+    pub h: i32,
+    pub x: i32,
+    pub y: i32,
+}
+pub(crate) struct Layout {
+    tiles: [Tile; 11],
+    count: usize,
+    pub scroll: i32,
+    pub max_scroll: i32,
+    width: i32,
+    height: i32,
+    pub primary_width: i32,
+}
+pub(crate) fn compact(width: usize, height: usize) -> bool {
+    width >= 640 && height >= 480 && (width < 1280 || height < 800)
+}
+impl Layout {
+    pub fn new(width: usize, height: usize, collapsed: bool, scroll: i32) -> Self {
+        let width = width.min(i32::MAX as usize) as i32;
+        let height = height.min(i32::MAX as usize) as i32;
+        let mut result = Self {
+            tiles: [Tile::default(); 11],
+            count: 0,
+            scroll: 0,
+            max_scroll: 0,
+            width,
+            height,
+            primary_width: (width - 32).clamp(458, 926),
+        };
+        let header_left = (width - 12 - 570) / 2;
+        result.push(500, 0, 300, 110, 48);
+        result.tiles[0].x = header_left;
+        result.push(1010, 0, 250, 110, 48);
+        result.tiles[1].x = header_left + 320;
+        let mut y = 170;
+        for (sx, sy, w, h) in [
+            (12, 112, 458, 344),
+            (480, 112, 458, 344),
+            (12, 466, result.primary_width, 214),
+        ] {
+            result.push(sx, sy, w, h, y);
+            y += h + 12;
+        }
+        if !collapsed {
+            result.push(948, 112, 320, 568, y);
+            y += 580;
+        }
+        for sx in [16, 334, 649, 959] {
+            result.push(sx, 688, 306, 112, y);
+            y += 124;
+        }
+        result.max_scroll = (y - (height - 24)).max(0);
+        result.scroll = scroll.clamp(0, result.max_scroll);
+        result
+    }
+    fn push(&mut self, sx: i32, sy: i32, w: i32, h: i32, y: i32) {
+        self.tiles[self.count] = Tile {
+            sx,
+            sy,
+            w,
+            h,
+            x: (self.width - 12 - w) / 2,
+            y,
+        };
+        self.count += 1;
+    }
+    pub fn modal(&self, settings: bool, recent_count: Option<usize>) -> Option<Tile> {
+        let (sx, sy, w, h) = if settings {
+            (390, 210, 500, 340)
+        } else if let Some(count) = recent_count {
+            (1010, 72, 250, (count.max(1).min(8) * 26) as i32)
+        } else {
+            return None;
+        };
+        Some(Tile {
+            sx,
+            sy,
+            w,
+            h,
+            x: (self.width - w) / 2,
+            y: (self.height - h) / 2,
+        })
+    }
+    pub fn paint(&self, target: &mut Framebuffer, source: &Framebuffer) {
+        target.clear(Rgba8::rgb(58, 80, 94));
+        for tile in &self.tiles[..self.count] {
+            let mut tile = *tile;
+            tile.y -= self.scroll;
+            copy_tile(target, source, tile);
+        }
+        target.fill_rect(0, 0, self.width, 36, Rgba8::rgb(41, 58, 67));
+        console_font::draw(
+            target,
+            12,
+            10,
+            2,
+            "ENGINE SIM / SCROLLABLE F1",
+            Rgba8::WHITE,
+        );
+        console_font::draw(target, self.width - 150, 10, 2, "TELEMETRY", Rgba8::WHITE);
+        target.fill_rect(0, self.height - 24, self.width, 24, Rgba8::rgb(41, 58, 67));
+        console_font::draw(
+            target,
+            8,
+            self.height - 18,
+            2,
+            "S START / A IGNITION / W R THROTTLE / D DYNO / WHEEL BACKGROUND",
+            Rgba8::WHITE,
+        );
+        target.fill_rect(
+            self.width - 10,
+            36,
+            8,
+            self.height - 60,
+            Rgba8::rgb(185, 192, 178),
+        );
+        let track = self.height - 60;
+        let thumb = (track * track / (track + self.max_scroll)).max(24);
+        let top = 36 + self.scroll * (track - thumb) / self.max_scroll.max(1);
+        target.fill_rect(self.width - 10, top, 8, thumb, Rgba8::WHITE);
+    }
+    fn source(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+        if y < 36 || y >= self.height - 24 || x >= self.width - 12 {
+            return None;
+        }
+        for tile in &self.tiles[..self.count] {
+            let py = tile.y - self.scroll;
+            if (tile.x..tile.x + tile.w).contains(&x) && (py..py + tile.h).contains(&y) {
+                return Some((tile.sx + x - tile.x, tile.sy + y - py));
+            }
+        }
+        None
+    }
+}
+pub(crate) fn copy_tile(target: &mut Framebuffer, source: &Framebuffer, tile: Tile) {
+    let left = tile.x.max(0);
+    let right = (tile.x + tile.w).min(target.width() as i32);
+    let top = tile.y.max(0);
+    let bottom = (tile.y + tile.h).min(target.height() as i32);
+    if right <= left || bottom <= top {
+        return;
+    }
+    for y in top..bottom {
+        let sx = tile.sx + left - tile.x;
+        let sy = tile.sy + y - tile.y;
+        let source_at = (sy as usize * source.width() + sx as usize) * 4;
+        let at = (y as usize * target.width() + left as usize) * 4;
+        let bytes = (right - left) as usize * 4;
+        target.pixels_mut()[at..at + bytes]
+            .copy_from_slice(&source.pixels()[source_at..source_at + bytes]);
+    }
+}
+impl Dashboard {
+    /// Physical client pixels in; keys follow the existing control safety path.
+    pub fn input(&mut self, mut p: Pointer) -> Vec<Key> {
+        if !compact(self.width, self.height) {
+            let (x, y) = crate::viewport::Viewport::new(self.width, self.height).logical(p.x, p.y);
+            p.x = x;
+            p.y = y;
+            return self.telemetry.input(p);
+        }
+        let layout = Layout::new(
+            self.width,
+            self.height,
+            self.telemetry.collapsed,
+            self.page_scroll,
+        );
+        if let Some(tile) = layout.modal(
+            self.telemetry.settings.is_some(),
+            self.telemetry
+                .recent_open
+                .then_some(self.telemetry.recent.len()),
+        ) {
+            if (tile.x..tile.x + tile.w).contains(&p.x) && (tile.y..tile.y + tile.h).contains(&p.y)
+            {
+                p.x += tile.sx - tile.x;
+                p.y += tile.sy - tile.y;
+            } else {
+                p.x = -1;
+                p.y = -1;
+            }
+            return self.telemetry.input(p);
+        }
+        if p.pressed && p.y < 36 && p.x >= self.width as i32 - 154 {
+            self.telemetry.collapsed = !self.telemetry.collapsed;
+            self.telemetry.cancel_pointer();
+            return vec![];
+        }
+        if p.pressed && p.x >= self.width as i32 - 12 {
+            self.page_drag = true;
+        }
+        if !p.down {
+            self.page_drag = false;
+        }
+        if self.page_drag {
+            self.page_scroll = ((p.y - 36).clamp(0, self.height as i32 - 60) * layout.max_scroll
+                / (self.height as i32 - 60).max(1))
+            .clamp(0, layout.max_scroll);
+            self.telemetry.cancel_pointer();
+            return vec![];
+        }
+        let source = layout.source(p.x, p.y);
+        // Telemetry keeps its own scrollbar. The surrounding page always has
+        // a wheel/drag path, including when that panel is taller than the window.
+        let over_telemetry =
+            source.is_some_and(|(x, y)| (948..1268).contains(&x) && (112..680).contains(&y));
+        if p.wheel != 0 && !over_telemetry {
+            self.page_scroll = (layout.scroll.saturating_sub(p.wheel.saturating_mul(72)))
+                .clamp(0, layout.max_scroll);
+            self.telemetry.cancel_pointer();
+            return vec![];
+        }
+        let (mut x, y) = source.unwrap_or((-1, -1));
+        if (473..493).contains(&y) {
+            if x >= layout.primary_width - 116 {
+                x = if self.telemetry.collapsed { 1142 } else { 812 };
+            } else if layout.primary_width < 740 {
+                for index in 0..4 {
+                    if (168 + index * 72..232 + index * 72).contains(&x) {
+                        x = 380 + index * 90 + 2;
+                        break;
+                    }
+                }
+            }
+        }
+        p.x = x;
+        p.y = y;
+        self.telemetry.input(p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn resize_sweep_preserves_card_bounds_and_hit_testing() {
+        for width in (640..1280).step_by(13) {
+            for height in [480, 600, 768, 1080] {
+                for collapsed in [false, true] {
+                    let initial = Layout::new(width, height, collapsed, i32::MAX);
+                    assert!(initial.scroll <= initial.max_scroll);
+                    for tile in &initial.tiles[..initial.count] {
+                        assert!(tile.x >= 0 && tile.x + tile.w <= width as i32 - 12);
+                        assert!(tile.sx >= 0 && tile.sx + tile.w <= 1280);
+                        assert!(tile.sy >= 0 && tile.sy + tile.h <= 800);
+                        let layout = Layout::new(width, height, collapsed, tile.y - 48);
+                        let y = tile.y - layout.scroll + 1;
+                        if (36..height as i32 - 24).contains(&y) {
+                            assert_eq!(
+                                layout.source(tile.x + 1, y),
+                                Some((tile.sx + 1, tile.sy + 1))
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn native_size_tiles_keep_every_pixel_and_pointer_in_sync_at_640() {
+        let layout = Layout::new(640, 480, false, 600);
+        assert!(layout.max_scroll > 1000);
+        for tile in &layout.tiles[..layout.count] {
+            assert!(tile.w <= 608 && tile.x >= 0);
+            let scrolled = Layout::new(640, 480, false, tile.y - 48);
+            let y = tile.y - scrolled.scroll + 8;
+            if (36..456).contains(&y) {
+                assert_eq!(
+                    scrolled.source(tile.x + 8, y),
+                    Some((tile.sx + 8, tile.sy + 8))
+                );
+            }
+        }
+    }
+    #[test]
+    fn modal_is_readable_and_fits_the_minimum_window() {
+        let layout = Layout::new(640, 480, false, 0);
+        let tile = layout.modal(true, None).unwrap();
+        assert_eq!((tile.w, tile.h), (500, 340));
+        assert!(tile.x >= 0 && tile.y >= 36 && tile.y + tile.h <= 456);
+    }
+}
