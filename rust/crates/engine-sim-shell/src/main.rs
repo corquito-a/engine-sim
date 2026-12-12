@@ -283,11 +283,14 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     let mut program = load(&options, &search_paths(&options))?;
     let mut simulator = build(&mut program, &options)?;
 
+    let dashboard = dashboard
+        .with_engine(&simulator)
+        .with_engine_name(&options.script);
     let mut sink = engine_sim_cli::Collector::default();
     let mut renderer = HeadlessRenderer {
         dashboard,
         frame: Framebuffer::new(shell.width, shell.height),
-        history: History::new(240),
+        history: History::for_dashboard(options.fps),
         remaining: shell.frames,
         every: shell.every,
         out: shell.out.clone().unwrap_or_else(|| "out.ppm".to_string()),
@@ -414,6 +417,7 @@ impl Controller for HeadlessRenderer {
         let readout =
             Readout::from_simulator(simulator, engine_time).driven(Driven::from(&self.controls));
         self.history.push(&readout);
+        self.dashboard.schematic.update_pose(simulator);
         self.dashboard
             .draw(&mut self.frame, &readout, &self.history);
 
@@ -454,7 +458,7 @@ fn windows_app(_rest: &[String], _width: usize, _height: usize) -> Result<(), St
 /// plays is the audio `--wav` writes.
 #[cfg(windows)]
 fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), String> {
-    let options = Options::parse(rest.to_vec())?;
+    let mut options = Options::parse(rest.to_vec())?;
     let mut program = load(&options, &search_paths(&options))?;
     let mut simulator = build(&mut program, &options)?;
 
@@ -494,9 +498,11 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     };
 
     let colours = Colours::default_palette();
-    let dashboard = Dashboard::new(width, height, colours);
+    let mut dashboard = Dashboard::new(width, height, colours)
+        .with_engine(&simulator)
+        .with_engine_name(&options.script);
     let mut frame = Framebuffer::new(width, height);
-    let mut history = History::new(240);
+    let mut history = History::for_dashboard(options.fps);
     let mut controls = controls_for(&options);
 
     // `build` checks `--gear` for range but leaves the shift to the loop, which a
@@ -512,6 +518,7 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     let mut engine_time = 0.0;
     let opened = std::time::Instant::now();
     let mut frames = 0usize;
+    let mut animation_clock = std::time::Instant::now();
     let mut audio_samples = 0usize;
     let mut audio_queued = 0usize;
 
@@ -521,7 +528,71 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
         }
         frames += 1;
 
-        let held = window.keys();
+        let mut held = window.keys();
+        if width >= 960 && height >= 540 {
+            for key in dashboard.telemetry.input(window.pointer()) {
+                if !held.contains(&key) {
+                    held.push(key);
+                }
+            }
+        }
+        if let Some(action) = dashboard.telemetry.take_dyno_action() {
+            history.apply_dyno_action(action);
+        }
+        let browse = dashboard.telemetry.take_load_request();
+        let recent = dashboard.telemetry.take_recent_request();
+        if browse || recent.is_some() {
+            // Pause at a frame boundary. No pending mouse/key edge is reused
+            // after the modal picker. A failed candidate never replaces state.
+            simulator.set_starter_enabled(false);
+            controls.starter_enabled = false;
+            dashboard.telemetry.cancel_pointer();
+            let selected = if let Some(path) = recent {
+                window.block_input_until_release();
+                Ok(Some(path))
+            } else {
+                window.choose_engine()
+            };
+            match selected {
+                Ok(Some(path)) => match engine_sim_shell::engine_loader::prepare(&path, &options) {
+                    Ok(prepared) => {
+                        if let Some(mut old) = audio.take() {
+                            old.close();
+                        }
+                        simulator = prepared.simulator;
+                        options = prepared.options;
+                        controls = controls_for(&options);
+                        history = History::for_dashboard(options.fps);
+                        engine_time = 0.;
+                        dashboard = dashboard
+                            .with_engine(&simulator)
+                            .with_engine_name(&options.script);
+                        dashboard.telemetry.advance_cover(false, 1.);
+                        audio = match engine_sim_shell::waveout::WaveOutSink::open(44_100) {
+                            Ok(sink) => Some(sink),
+                            Err(error) => {
+                                print(&format!("no sound card after reload: {error}\n"));
+                                None
+                            }
+                        };
+                        print(&format!(
+                            "loaded    {} (ignition off, neutral)\n",
+                            options.script
+                        ));
+                    }
+                    Err(error) => {
+                        print(&format!("engine load failed: {error}\n"));
+                        window.show_load_error(&error);
+                    }
+                },
+                Ok(None) => {}
+                Err(error) => {
+                    print(&format!("engine picker failed: {error}\n"));
+                    window.show_load_error(&error);
+                }
+            }
+            continue;
+        }
         let ignored =
             engine_sim_shell::controls::apply(&mut controls, &held, &mut simulator, frame_time);
         let mut quitting = false;
@@ -575,6 +646,11 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
         let readout =
             Readout::from_simulator(&simulator, engine_time).driven(Driven::from(&controls));
         history.push(&readout);
+        dashboard.schematic.update_pose(&simulator);
+        dashboard
+            .telemetry
+            .advance_cover(readout.dyno, animation_clock.elapsed().as_secs_f64());
+        animation_clock = std::time::Instant::now();
         dashboard.draw(&mut frame, &readout, &history);
         window.present(&frame);
 

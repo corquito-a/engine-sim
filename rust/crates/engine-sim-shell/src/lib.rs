@@ -36,11 +36,20 @@
 
 pub mod audio_output;
 pub mod audio_queue;
+mod console_font;
 pub mod controls;
 pub mod dashboard;
+mod dyno;
+pub mod engine_loader;
+#[cfg(any(windows, test))]
+mod file_dialog;
 pub mod font;
 pub mod framebuffer;
+mod ivory;
 pub mod keymap;
+pub mod schematic;
+pub mod telemetry;
+pub mod viewport;
 #[cfg(any(windows, test))]
 pub mod waveout;
 #[cfg(any(windows, test))]

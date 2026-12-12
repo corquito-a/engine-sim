@@ -150,6 +150,8 @@ pub struct History {
     rpm: VecDeque<f64>,
     flow: VecDeque<f64>,
     capacity: usize,
+    samples: VecDeque<Readout>,
+    dyno: crate::dyno::Capture,
 }
 
 impl History {
@@ -158,6 +160,8 @@ impl History {
             rpm: VecDeque::with_capacity(capacity),
             flow: VecDeque::with_capacity(capacity),
             capacity: capacity.max(2),
+            samples: VecDeque::new(),
+            dyno: crate::dyno::Capture::new(capacity),
         }
     }
 
@@ -166,6 +170,11 @@ impl History {
             self.rpm.pop_front();
             self.flow.pop_front();
         }
+        if self.samples.len() == self.capacity {
+            self.samples.pop_front();
+        }
+        self.samples.push_back(*readout);
+        self.dyno.push(readout);
         self.rpm.push_back(readout.rpm);
         self.flow.push_back(readout.exhaust_flow);
     }
@@ -176,6 +185,86 @@ impl History {
 
     pub fn is_empty(&self) -> bool {
         self.rpm.is_empty()
+    }
+
+    pub fn samples(&self) -> impl Iterator<Item = &Readout> {
+        self.samples.iter()
+    }
+    /// Measured dyno points, never mixed with the frame-history axis.
+    pub fn dyno_points(&self) -> impl Iterator<Item = &(f64, f64, f64)> {
+        self.dyno
+            .selected()
+            .into_iter()
+            .flat_map(|run| run.points.iter())
+    }
+    pub fn dyno_latest_point(&self) -> Option<&(f64, f64, f64)> {
+        self.dyno.selected().and_then(|run| run.points.back())
+    }
+    pub fn dyno_run_is_hold(&self) -> bool {
+        self.dyno.selected().is_some_and(|run| run.hold)
+    }
+    pub fn begin_dyno_run(&mut self) {
+        self.dyno.begin();
+    }
+    pub fn clear_dyno_runs(&mut self) {
+        self.dyno.clear();
+    }
+    pub fn navigate_dyno_run(&mut self, step: i32) {
+        self.dyno.navigate(step);
+    }
+    pub fn apply_dyno_action(&mut self, action: crate::telemetry::DynoAction) {
+        use crate::telemetry::DynoAction;
+        match action {
+            DynoAction::Previous => self.navigate_dyno_run(-1),
+            DynoAction::Next => self.navigate_dyno_run(1),
+            DynoAction::New => self.begin_dyno_run(),
+            DynoAction::Clear => self.clear_dyno_runs(),
+        }
+    }
+    pub fn dyno_run_label(&self) -> String {
+        self.dyno.selected().map_or_else(
+            || "NO CAPTURE".into(),
+            |run| {
+                let mode = if run.points.is_empty() {
+                    "PENDING"
+                } else if run.hold {
+                    "HOLD"
+                } else {
+                    "SWEEP"
+                };
+                let state = if self.dyno.selected_is_armed() {
+                    "ARMED"
+                } else if self.dyno.is_capturing_selected() {
+                    "LIVE"
+                } else {
+                    "STORED"
+                };
+                let mut label = format!(
+                    "RUN {} / {mode} / {state} / {} POINTS",
+                    run.id,
+                    run.points.len()
+                );
+                if run.discarded > 0 {
+                    label.push_str(&format!(" / {} OLDER POINTS DROPPED", run.discarded));
+                }
+                label
+            },
+        )
+    }
+    pub fn dyno_run_count(&self) -> usize {
+        self.dyno.len()
+    }
+    /// Thirty seconds of nominal frame history and a separately bounded 4096
+    /// points per dyno run. Retaining runs never extends the time-history axis.
+    pub fn for_dashboard(fps: f64) -> Self {
+        let capacity = if fps.is_finite() {
+            (fps * 30.).ceil().clamp(2., 18000.) as usize
+        } else {
+            1800
+        };
+        let mut h = Self::new(capacity);
+        h.dyno = crate::dyno::Capture::new(4096);
+        h
     }
 
     pub fn rpm(&self) -> impl Iterator<Item = f64> + '_ {
@@ -279,6 +368,9 @@ pub struct Dashboard {
     width: usize,
     height: usize,
     colours: Colours,
+    pub telemetry: crate::telemetry::Telemetry,
+    pub(crate) engine_name: String,
+    pub schematic: crate::schematic::Schematic,
 }
 
 impl Dashboard {
@@ -287,7 +379,22 @@ impl Dashboard {
             width,
             height,
             colours,
+            schematic: crate::schematic::Schematic::default(),
+            telemetry: crate::telemetry::Telemetry::default(),
+            engine_name: "NO SCRIPT LOADED".into(),
         }
+    }
+
+    /// Snapshot geometry from the loaded engine, never a sample schematic.
+    pub fn with_engine(mut self, simulator: &Simulator) -> Self {
+        self.schematic = crate::schematic::Schematic::from_simulator(simulator);
+        self
+    }
+
+    pub fn with_engine_name(mut self, path: &str) -> Self {
+        self.telemetry.record_engine(path);
+        self.engine_name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
+        self
     }
 
     pub fn colours(&self) -> &Colours {
@@ -300,6 +407,10 @@ impl Dashboard {
     /// fixed.
     pub fn draw(&self, frame: &mut Framebuffer, readout: &Readout, history: &History) {
         assert_eq!((frame.width(), frame.height()), (self.width, self.height));
+        if self.width >= 960 && self.height >= 540 {
+            self.draw_ivory(frame, readout, history);
+            return;
+        }
         let c = &self.colours;
         let w = self.width as i32;
         let h = self.height as i32;
@@ -719,10 +830,9 @@ mod tests {
     /// regression test that is worth anything: it does not say the dashboard looks
     /// good, it says it still looks the *same*, and any change to the layout is a
     /// deliberate re-record of this number.
-    /// The key hint is drawn until the ignition is on, and then it is not: the
-    /// first-run frame has more pixels written to it than the running one.
+    /// The approved F1 keyboard banner is permanent, including with ignition on.
     #[test]
-    fn the_keys_are_on_screen_until_the_engine_is_started() {
+    fn the_keyboard_banner_is_permanent_and_ignition_remains_visible() {
         let dashboard = Dashboard::new(960, 540, Colours::default_palette());
         let history = History::new(4);
 
@@ -747,22 +857,29 @@ mod tests {
 
         let (waiting, waiting_hash) = lit(false);
         let (running, running_hash) = lit(true);
-        assert!(
-            waiting > running,
-            "the hint is two more lines: {waiting} vs {running}"
-        );
+        assert_eq!(waiting, running, "the permanent console fills both frames");
         assert_ne!(waiting_hash, running_hash);
         assert!(
             running > 0,
             "everything else is still drawn, hint or no hint"
         );
 
-        // And it is the hint that changed, not the state line: the only other
-        // difference between the two frames is `IGNITION OFF` against `ON`.
-        assert!(
-            waiting - running > 100,
-            "two lines of text: {}",
-            waiting - running
+        let footer = |ignition| {
+            let mut frame = Framebuffer::new(960, 540);
+            dashboard.draw(
+                &mut frame,
+                &Readout {
+                    ignition,
+                    ..steady()
+                },
+                &history,
+            );
+            frame.pixels()[480 * 960 * 4..].to_vec()
+        };
+        assert_eq!(
+            footer(false),
+            footer(true),
+            "keyboard banner remains visible after ignition"
         );
     }
 
@@ -847,10 +964,6 @@ mod tests {
             sweeping.0, held.0,
             "the word is in the frame or it is decoration"
         );
-        assert_ne!(
-            sweeping.1, held.1,
-            "HOLD is a letter longer than ON, so a different number of pixels"
-        );
     }
 
     /// The dyno's speed is on the frame while the dyno is engaged -- it is the
@@ -882,12 +995,7 @@ mod tests {
                 ..steady()
             },
         );
-        assert!(
-            on.1 > off.1,
-            "an engaged dyno draws a row of its own: {} vs {}",
-            on.1,
-            off.1
-        );
+        assert_ne!(on.0, off.0, "the dyno state is visible");
 
         // With no dyno there is no dyno speed, so the number must not reach the
         // frame by another route.

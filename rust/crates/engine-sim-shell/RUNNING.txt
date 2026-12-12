@@ -76,3 +76,44 @@ What is verified, and what is not
 
 No installer, no runtime to download, no DLLs: user32, gdi32 and winmm, plus the
 Rust runtime statically linked. Roughly 3 MB.
+
+F1 instrument console
+=====================
+
+At 960x540 or larger, the native F1 ivory/slate dashboard is used. The browser
+reference in docs/dashboard-f1 is not the native executable.
+
+Click ignition or dyno to toggle; hold the starter button to crank. The striped
+dyno cover stays open while engaged. Keyboard controls continue to work.
+
+Load Engine opens a native .mr picker. The filename selector lists up to eight
+recent successful loads in this session. A replacement is fully built before
+the old engine is discarded; errors/cancellation retain the old engine. New
+engines start in neutral, ignition off, starter released and dyno off. Release
+held inputs after closing a modal picker or error dialog before using controls.
+
+Wheel over telemetry, drag its scrollbar, or drag channel grips to reorder. SWAP
+is an exact swap with the main plot. VIEW cycles value+trace/value-only/trace-only;
+SIZE changes row height. Click a channel title or main SETTINGS for range,
+height and time-window controls. Overlays use the main time window and cannot
+mix time history with RPM-domain dyno data. Dyno torque/power keep the simulator's
+sign convention, including negative constraint reaction values.
+
+This native port is still undergoing visual-fidelity and Windows hardware testing.
+The bundled console font notice accompanies downloads as CONSOLE-FONT-LICENSE.txt.
+
+Dyno runs and display
+--------------------
+The dyno plot keeps up to four separate runs (up to 4096 measured points per run).
+PREV/NEXT browse runs while live capture continues. NEW RUN arms a fresh capture;
+CLEAR removes captures without changing engine/dyno controls or time history.
+These controls also appear in the dyno channel's settings. A fresh engagement,
+hold/sweep mode change or engine-clock rewind starts a new run automatically.
+Stored-run plots and readouts use that run's data, not the current engine's values.
+If a run exceeds its storage bound, the status states how many old points dropped.
+
+The engine schematic reads the loaded bank/port configuration and live solver
+piston/rod positions. It is an exploded schematic, not a dimensional CAD drawing.
+Torque/power dials and plots preserve the solver's signed reaction values.
+The console scales uniformly with slate margins when needed so gauges stay round.
+1280x800 or larger is recommended; the keyboard reference remains permanently visible.
