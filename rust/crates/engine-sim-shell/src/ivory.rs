@@ -117,10 +117,13 @@ fn plot(
     min: f64,
     max: f64,
     stepped: bool,
+    decorate: bool,
     colour: Rgba8,
 ) {
-    for i in 0..=4 {
-        f.line(x, y + i * h / 4, x + w, y + i * h / 4, GRID);
+    if decorate {
+        for i in 0..=4 {
+            f.line(x, y + i * h / 4, x + w, y + i * h / 4, GRID);
+        }
     }
     let values: Vec<_> = values.collect();
     let mut previous = None;
@@ -171,6 +174,7 @@ fn channel_plot(
     colour: Rgba8,
     ui: &Telemetry,
     window: u16,
+    decorate: bool,
 ) {
     let (min, max) = ui.bounds(c, r, history, false);
     let (power_min, power_max) = ui.bounds(Channel::Power, r, history, true);
@@ -236,6 +240,7 @@ fn channel_plot(
             min,
             max,
             c == Channel::Gear,
+            decorate,
             colour,
         );
         let end = history
@@ -247,7 +252,7 @@ fn channel_plot(
             .samples()
             .filter(|r| window == 0 || r.engine_time >= end - window as f64)
             .collect();
-        if let (Some(first), Some(last)) = (samples.first(), samples.last()) {
+        if let (true, Some(first), Some(last)) = (decorate, samples.first(), samples.last()) {
             text(
                 f,
                 x,
@@ -257,13 +262,15 @@ fn channel_plot(
             );
         }
     }
-    text(
-        f,
-        x,
-        y - 14,
-        2,
-        &format!("{min:.2} TO {max:.2} {}", c.unit()),
-    );
+    if decorate {
+        text(
+            f,
+            x,
+            y - 14,
+            2,
+            &format!("{min:.2} TO {max:.2} {}", c.unit()),
+        );
+    }
 }
 impl Dashboard {
     fn draw_primary(&self, f: &mut Framebuffer, r: &Readout, history: &History, width: i32) {
@@ -281,6 +288,7 @@ impl Dashboard {
                 SLATE,
                 &self.telemetry,
                 self.telemetry.view(self.telemetry.main).window_seconds,
+                true,
             );
             for (i, c) in self.telemetry.overlays.iter().enumerate() {
                 channel_plot(
@@ -299,6 +307,7 @@ impl Dashboard {
                     },
                     &self.telemetry,
                     self.telemetry.view(self.telemetry.main).window_seconds,
+                    false,
                 );
             }
         } else {
@@ -320,15 +329,23 @@ impl Dashboard {
             let (low, high) = self.telemetry.bounds(Channel::Power, r, history, true);
             legend.push_str(&format!(" / POWER {low:.1} TO {high:.1} KW"));
         }
-        for c in &self.telemetry.overlays {
+        let mut legends = vec![(legend, SLATE)];
+        for (i, c) in self.telemetry.overlays.iter().enumerate() {
             let (low, high) = self.telemetry.bounds(*c, r, history, false);
-            legend.push_str(&format!(
-                " / {} {low:.1} TO {high:.1} {}",
-                c.name(),
-                c.unit()
+            legends.push((
+                format!("{} {low:.1} TO {high:.1} {}", c.name(), c.unit()),
+                if i == 0 {
+                    ACCENT
+                } else {
+                    Rgba8::rgb(91, 117, 66)
+                },
             ));
         }
-        text(f, 28, 500, 1, &legend);
+        let slot_width = (width - 40) / legends.len() as i32;
+        for (i, (legend, colour)) in legends.iter().enumerate() {
+            let legend = console_font::elide(1, legend, slot_width - 8);
+            console_font::draw(f, 28 + i as i32 * slot_width, 500, 1, &legend, *colour);
+        }
         if self.telemetry.main == Channel::Dyno {
             for (x, label) in [
                 (380, "PREV"),
@@ -494,6 +511,7 @@ impl Dashboard {
                         SLATE,
                         &self.telemetry,
                         view.window_seconds,
+                        true,
                     );
                 }
                 let y = top + view.height - 25;
@@ -703,6 +721,66 @@ mod tests {
     use super::*;
     use crate::dashboard::Colours;
     #[test]
+    fn overlay_drawing_does_not_erase_previous_traces_or_repaint_axes() {
+        let mut f = Framebuffer::new(120, 90);
+        f.clear(PAPER);
+        let existing = Rgba8::rgb(150, 0, 20);
+        f.line(10, 30, 90, 30, existing);
+        let before = f.clone();
+        plot(
+            &mut f,
+            10,
+            10,
+            80,
+            40,
+            [(0., 0.1), (1., 0.2)].into_iter(),
+            0.,
+            1.,
+            false,
+            false,
+            ACCENT,
+        );
+        let mut history = History::new(4);
+        history.push(&Readout {
+            engine_time: 0.,
+            torque: 1.,
+            ..Default::default()
+        });
+        history.push(&Readout {
+            engine_time: 1.,
+            torque: 2.,
+            ..Default::default()
+        });
+        channel_plot(
+            &mut f,
+            10,
+            10,
+            80,
+            40,
+            Channel::Torque,
+            &Readout::default(),
+            &history,
+            ACCENT,
+            &Telemetry::default(),
+            0,
+            false,
+        );
+        // y=30 is an interior grid row: repainting decoration would erase it.
+        for x in 10..=90 {
+            let at = (30 * 120 + x) * 4;
+            assert_eq!(&f.pixels()[at..at + 4], &existing.channels());
+        }
+        for y in 0..90 {
+            for x in 0..120 {
+                if !(10..=90).contains(&x) || !(10..=50).contains(&y) {
+                    let at = (y * 120 + x) * 4;
+                    assert_eq!(&f.pixels()[at..at + 4], &before.pixels()[at..at + 4]);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn discrete_gear_plot_has_steps_not_intermediate_ratios() {
         let mut f = Framebuffer::new(100, 70);
         f.clear(PAPER);
@@ -716,6 +794,7 @@ mod tests {
             [(0., 1.), (1., 2.)].into_iter(),
             0.,
             4.,
+            true,
             true,
             trace,
         );
@@ -740,6 +819,7 @@ mod tests {
             0.,
             1.,
             false,
+            true,
             trace,
         );
         let pixel = |x: usize, y: usize| &f.pixels()[(y * 100 + x) * 4..(y * 100 + x + 1) * 4];

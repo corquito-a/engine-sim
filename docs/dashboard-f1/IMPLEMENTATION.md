@@ -87,9 +87,9 @@ clipped panel blits avoid per-pixel conversion work where scaling is unnecessary
 
 ## Validation
 
-- Locked/offline all-target run: 599 tests passed across 65 reported suites;
+- Locked/offline all-target run: 602 tests passed across 65 reported suites;
   separate workspace doc-test run: two passed across seven reported suites.
-- Shell subset: 137 tests passed, including channel state/input tests, pointer
+- Shell subset: 140 tests passed, including channel state/input tests, pointer
   scaling/edge consumption/focus release, independent bounded history domains,
   loaded-engine geometry and rendering without advancing the simulation.
 - Added common-dialog Unicode/cancellation/error/ABI tests; modal input tests;
@@ -181,3 +181,9 @@ soak exercises over 240,000 inputs while checking exact retained tails, bounds,
 browsing isolation and clearing during capture. Source decisions, semantics and
 validation limits are recorded in `TELEMETRY-AUDIT.md`. Rendering optimization and
 broad engine compatibility remain the next separate work packages.
+
+## Cumulative source audit
+
+`CODE-AUDIT.md` records reviewed boundaries, concrete findings/fixes, regression
+evidence and runtime limitations. This corrective pass fixes overlay repainting,
+button hit regions and destructive restoration in the Windows host-check helper.

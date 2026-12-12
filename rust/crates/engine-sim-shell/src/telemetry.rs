@@ -387,12 +387,17 @@ impl Telemetry {
             if p.pressed {
                 if !(390..890).contains(&p.x)
                     || !(210..550).contains(&p.y)
-                    || ((730..860).contains(&p.x) && (505..540).contains(&p.y))
+                    || ((730..860).contains(&p.x) && (505..537).contains(&p.y))
                 {
                     self.settings = None;
                 } else if (420..860).contains(&p.x) {
                     if (270..302).contains(&p.y) {
                         self.cycle_view(c);
+                    }
+                    if ((550..570).contains(&p.x) || (710..730).contains(&p.x))
+                        && (315..437).contains(&p.y)
+                    {
+                        return keys;
                     }
                     if c == Channel::Dyno && (405..437).contains(&p.y) {
                         self.dyno_action = Some(if p.x < 550 {
@@ -403,7 +408,7 @@ impl Telemetry {
                             DynoAction::New
                         });
                     }
-                    if c == Channel::Dyno && p.x < 550 && (505..540).contains(&p.y) {
+                    if c == Channel::Dyno && p.x < 550 && (505..537).contains(&p.y) {
                         self.dyno_action = Some(DynoAction::Clear);
                     }
                     let v = &mut self.views[c.index()];
@@ -456,7 +461,7 @@ impl Telemetry {
             }
         }
         let settings_x = if self.collapsed { 1140 } else { 810 };
-        if p.pressed && (settings_x..settings_x + 120).contains(&p.x) && (473..493).contains(&p.y) {
+        if p.pressed && (settings_x..settings_x + 110).contains(&p.x) && (473..493).contains(&p.y) {
             self.settings = Some(self.main);
             self.cancel_drag();
             return keys;
@@ -501,7 +506,7 @@ impl Telemetry {
             }
             return keys;
         }
-        if !self.collapsed && p.pressed && (1254..1268).contains(&p.x) && (154..654).contains(&p.y)
+        if !self.collapsed && p.pressed && (1259..1264).contains(&p.x) && (154..654).contains(&p.y)
         {
             let (top, height) = self.scrollbar();
             let offset = if (top..top + height).contains(&p.y) {
@@ -549,7 +554,7 @@ impl Telemetry {
                 return keys;
             }
         }
-        if !self.collapsed && (948..1254).contains(&p.x) && (154..654).contains(&p.y) {
+        if !self.collapsed && (958..1257).contains(&p.x) && (154..654).contains(&p.y) {
             self.scroll = self
                 .scroll
                 .saturating_sub(p.wheel.saturating_mul(36))
@@ -560,26 +565,26 @@ impl Telemetry {
                     let c = self.slots[i];
                     let bottom = top + self.view(c).height;
                     if (bottom - 25..bottom - 3).contains(&p.y) {
-                        match p.x - 10 {
-                            950..=985 => {
+                        match p.x - 958 {
+                            0..=33 => {
                                 if i > 0 {
                                     self.reorder(i, i - 1);
                                 }
                             }
-                            986..=1021 => {
+                            36..=69 => {
                                 self.reorder(i, i + 1);
                             }
-                            1022..=1070 => {
+                            72..=105 => {
                                 self.cycle_view(c);
                             }
-                            1071..=1110 => {
+                            121..=154 => {
                                 let v = &mut self.views[c.index()];
                                 v.height = if v.height == 132 { 180 } else { 132 };
                             }
-                            1111..=1188 => {
+                            161..=235 => {
                                 self.overlay(c);
                             }
-                            1189..=1260 => {
+                            239..=298 => {
                                 self.swap(i);
                             }
                             _ => {}
@@ -1031,5 +1036,70 @@ mod tests {
         assert_eq!(ui.view(Channel::Gear), view);
         assert!(ui.overlay(Channel::Rpm));
         assert!(!ui.overlay(Channel::Dyno));
+    }
+    #[test]
+    fn row_buttons_use_drawn_edges_and_ignore_gaps() {
+        for offset in [34, 35, 70, 71, 106, 120, 155, 160, 236, 238] {
+            let mut ui = Telemetry::default();
+            let old = ui.slots.clone();
+            let c = ui.slots[0];
+            let before = ui.view(c);
+            ui.input(Pointer {
+                x: 958 + offset,
+                y: ui.row_top(0) + 110,
+                pressed: true,
+                ..Default::default()
+            });
+            assert_eq!(ui.slots, old);
+            assert_eq!(ui.view(c), before);
+            assert!(ui.overlays.is_empty());
+            assert_eq!(ui.main, Channel::Dyno);
+        }
+        let mut ui = Telemetry::default();
+        ui.input(Pointer {
+            x: 958 + 239,
+            y: ui.row_top(0) + 110,
+            pressed: true,
+            ..Default::default()
+        });
+        assert_eq!(ui.main, Channel::Torque);
+    }
+    #[test]
+    fn modal_button_gaps_do_not_change_state_or_queue_destructive_actions() {
+        let mut ui = Telemetry::default();
+        ui.settings = Some(Channel::Dyno);
+        for x in [550, 560, 569, 710, 720, 729] {
+            ui.input(Pointer {
+                x,
+                y: 405,
+                pressed: true,
+                ..Default::default()
+            });
+            assert_eq!(ui.take_dyno_action(), None);
+            let before = ui.view(Channel::Dyno);
+            ui.input(Pointer {
+                x,
+                y: 360,
+                pressed: true,
+                ..Default::default()
+            });
+            assert_eq!(ui.view(Channel::Dyno), before);
+        }
+        // The mode button spans the full width; its centre is not a gap.
+        let before = ui.view(Channel::Dyno);
+        ui.input(Pointer {
+            x: 560,
+            y: 280,
+            pressed: true,
+            ..Default::default()
+        });
+        assert_ne!(ui.view(Channel::Dyno), before);
+        ui.input(Pointer {
+            x: 450,
+            y: 537,
+            pressed: true,
+            ..Default::default()
+        });
+        assert_eq!(ui.take_dyno_action(), None);
     }
 }
