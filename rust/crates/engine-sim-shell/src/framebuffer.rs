@@ -88,6 +88,9 @@ impl Framebuffer {
     pub fn pixels(&self) -> &[u8] {
         &self.pixels
     }
+    pub(crate) fn pixels_mut(&mut self) -> &mut [u8] {
+        &mut self.pixels
+    }
 
     pub fn clear(&mut self, colour: Rgba8) {
         let c = colour.channels();
@@ -102,6 +105,25 @@ impl Framebuffer {
             return false;
         }
         self.pixels.copy_from_slice(&source.pixels);
+        true
+    }
+    /// Exact-sized Win32 DIB conversion, shared with device-free benchmarks.
+    /// Word masks permit vectorization without unaligned pointer casts or CPU
+    /// feature assumptions. Output alpha stays 255, like the scalar Win32 loop.
+    /// A mismatched destination is left unchanged.
+    pub fn copy_bgra_to(&self, destination: &mut [u8]) -> bool {
+        if destination.len() != self.pixels.len() {
+            return false;
+        }
+        for (source, target) in self
+            .pixels
+            .chunks_exact(4)
+            .zip(destination.chunks_exact_mut(4))
+        {
+            let rgba = u32::from_le_bytes([source[0], source[1], source[2], source[3]]);
+            let bgra = ((rgba & 0xff) << 16) | (rgba & 0xff00) | ((rgba >> 16) & 0xff) | 0xff000000;
+            target.copy_from_slice(&bgra.to_le_bytes());
+        }
         true
     }
     /// O(visible rows) clipped RGBA blit, including negative offsets. Source and
@@ -148,9 +170,21 @@ impl Framebuffer {
     }
 
     pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, colour: Rgba8) {
-        for row in y..y + h {
-            for column in x..x + w {
-                self.put(column, row, colour);
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let left = (x as i64).max(0).min(self.width as i64) as usize;
+        let right = (x as i64 + w as i64).max(0).min(self.width as i64) as usize;
+        let top = (y as i64).max(0).min(self.height as i64) as usize;
+        let bottom = (y as i64 + h as i64).max(0).min(self.height as i64) as usize;
+        if right <= left || bottom <= top {
+            return;
+        }
+        let pixel = colour.channels();
+        for row in top..bottom {
+            let at = (row * self.width + left) * 4;
+            for p in self.pixels[at..at + (right - left) * 4].chunks_exact_mut(4) {
+                p.copy_from_slice(&pixel);
             }
         }
     }
@@ -184,6 +218,84 @@ impl Framebuffer {
             if e2 <= dx {
                 error += dx;
                 y += sy;
+            }
+        }
+    }
+
+    /// Coverage-filtered one-pixel mechanical line. Traversal is clipped on the
+    /// major axis BEFORE iteration, so even extreme off-canvas endpoints cost
+    /// at most max(width,height) steps. Canonical endpoint ordering makes reverse
+    /// strokes pixel-identical. Integer axis-aligned lines remain crisp.
+    pub fn line_aa(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, colour: Rgba8) {
+        let steep = (y1 as i64 - y0 as i64).abs() > (x1 as i64 - x0 as i64).abs();
+        let (mut a, mut b) = if steep {
+            ((y0 as i64, x0 as i64), (y1 as i64, x1 as i64))
+        } else {
+            ((x0 as i64, y0 as i64), (x1 as i64, y1 as i64))
+        };
+        if a.0 > b.0 {
+            std::mem::swap(&mut a, &mut b);
+        }
+        if a.0 == b.0 {
+            self.put(x0, y0, colour);
+            return;
+        }
+        let major = if steep { self.height } else { self.width } as i64;
+        let minor = if steep { self.width } else { self.height } as i64;
+        let slope = (b.1 - a.1) as f64 / (b.0 - a.0) as f64;
+        for u in a.0.max(0)..=b.0.min(major - 1) {
+            let v = a.1 as f64 + (u - a.0) as f64 * slope;
+            if v < -1. || v >= minor as f64 {
+                continue;
+            }
+            let low = v.floor() as i32;
+            let alpha = ((v - v.floor()) * 255.).round() as u8;
+            let mut blend = |v, coverage| {
+                if steep {
+                    self.blend(v, u as i32, colour, coverage)
+                } else {
+                    self.blend(u as i32, v, colour, coverage)
+                }
+            };
+            blend(low, 255 - alpha);
+            if alpha > 0 {
+                blend(low + 1, alpha);
+            }
+        }
+    }
+
+    /// Filled disc with a one-pixel coverage edge. Only the edge uses sqrt;
+    /// fully covered pixels remain exact. Clipped bounds avoid radius-sized
+    /// loops for offscreen/extreme circles. Negative radii draw nothing.
+    pub fn disc_aa(&mut self, x: i32, y: i32, r: i32, colour: Rgba8) {
+        if r < 0 {
+            return;
+        }
+        if r == 0 {
+            self.put(x, y, colour);
+            return;
+        }
+        let outer = r as f64 + 0.5;
+        let inner = r as f64 - 0.5;
+        let x0 = (x as i64 - r as i64).max(0);
+        let x1 = (x as i64 + r as i64).min(self.width as i64 - 1);
+        let y0 = (y as i64 - r as i64).max(0);
+        let y1 = (y as i64 + r as i64).min(self.height as i64 - 1);
+        for py in y0..=y1 {
+            for px in x0..=x1 {
+                let dx = (px - x as i64) as f64;
+                let dy = (py - y as i64) as f64;
+                let distance2 = dx * dx + dy * dy;
+                if distance2 <= inner * inner {
+                    self.put(px as i32, py as i32, colour);
+                } else if distance2 < outer * outer {
+                    self.blend(
+                        px as i32,
+                        py as i32,
+                        colour,
+                        ((outer - distance2.sqrt()) * 255.).round() as u8,
+                    );
+                }
             }
         }
     }
@@ -421,5 +533,115 @@ mod tests {
         let before = copy.xorshift();
         assert!(!copy.copy_from(&wrong));
         assert_eq!(copy.xorshift(), before);
+    }
+    #[test]
+    fn coverage_lines_are_reversible_clipped_and_keep_axis_strokes_crisp() {
+        for endpoints in [
+            (1, 2, 17, 9),
+            (2, 1, 9, 17),
+            (-100, 3, 100, 9),
+            (i32::MIN, i32::MIN, i32::MAX, i32::MAX),
+        ] {
+            let (x0, y0, x1, y1) = endpoints;
+            let mut a = Framebuffer::new(20, 20);
+            a.clear(Rgba8::WHITE);
+            let mut b = a.clone();
+            a.line_aa(x0, y0, x1, y1, Rgba8::BLACK);
+            b.line_aa(x1, y1, x0, y0, Rgba8::BLACK);
+            assert_eq!(a.pixels(), b.pixels());
+        }
+        let mut aa = Framebuffer::new(20, 20);
+        aa.clear(Rgba8::WHITE);
+        let mut crisp = aa.clone();
+        for (x0, y0, x1, y1) in [(1, 3, 18, 3), (4, 1, 4, 18), (6, 6, 6, 6)] {
+            aa.line_aa(x0, y0, x1, y1, Rgba8::BLACK);
+            crisp.line(x0, y0, x1, y1, Rgba8::BLACK);
+        }
+        assert_eq!(aa.pixels(), crisp.pixels());
+        aa.clear(Rgba8::WHITE);
+        aa.line_aa(1, 1, 17, 7, Rgba8::BLACK);
+        assert!(aa.pixels().chunks_exact(4).any(|p| p[0] > 0 && p[0] < 255));
+        let before = aa.xorshift();
+        aa.line_aa(i32::MIN, 20, i32::MAX, 20, Rgba8::BLACK);
+        assert_eq!(before, aa.xorshift());
+    }
+
+    #[test]
+    fn coverage_discs_are_symmetric_with_solid_interiors_and_bounded_extremes() {
+        let mut f = Framebuffer::new(21, 21);
+        f.clear(Rgba8::WHITE);
+        f.disc_aa(10, 10, 8, Rgba8::BLACK);
+        for y in 0..21 {
+            for x in 0..21 {
+                let pixel =
+                    |x: usize, y: usize| &f.pixels()[(y * 21 + x) * 4..(y * 21 + x + 1) * 4];
+                assert_eq!(pixel(x, y), pixel(20 - x, y));
+                assert_eq!(pixel(x, y), pixel(x, 20 - y));
+            }
+        }
+        assert_eq!(
+            &f.pixels()[(10 * 21 + 10) * 4..(10 * 21 + 10) * 4 + 4],
+            &Rgba8::BLACK.channels()
+        );
+        assert!(f.pixels().chunks_exact(4).any(|p| p[0] > 0 && p[0] < 255));
+        let before = f.xorshift();
+        f.disc_aa(i32::MIN, i32::MAX, 4, Rgba8::BLACK);
+        f.disc_aa(10, 10, -1, Rgba8::BLACK);
+        assert_eq!(before, f.xorshift());
+        f.disc_aa(0, 0, i32::MAX, Rgba8::BLACK);
+        assert!(f
+            .pixels()
+            .chunks_exact(4)
+            .all(|p| p == Rgba8::BLACK.channels()));
+    }
+    #[test]
+    fn clipped_rectangle_rows_match_original_individual_pixels() {
+        let mut seed = 23u32;
+        for _ in 0..300 {
+            let mut random = || {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                seed
+            };
+            let x = (random() % 100) as i32 - 50;
+            let y = (random() % 80) as i32 - 40;
+            let w = (random() % 100) as i32 - 10;
+            let h = (random() % 80) as i32 - 10;
+            let c = Rgba8::rgb(random() as u8, random() as u8, random() as u8);
+            let mut expected = Framebuffer::new(40, 30);
+            expected.clear(Rgba8::WHITE);
+            let mut actual = expected.clone();
+            for py in y..y + h {
+                for px in x..x + w {
+                    expected.put(px, py, c);
+                }
+            }
+            actual.fill_rect(x, y, w, h, c);
+            assert_eq!(actual.pixels(), expected.pixels());
+        }
+        let mut f = Framebuffer::new(40, 30);
+        f.clear(Rgba8::WHITE);
+        let before = f.xorshift();
+        f.fill_rect(i32::MAX, i32::MIN, i32::MAX, i32::MAX, Rgba8::BLACK);
+        assert_eq!(before, f.xorshift());
+    }
+    #[test]
+    fn bgra_word_conversion_matches_scalar_for_all_channels_and_alpha_values() {
+        let mut frame = Framebuffer::new(257, 4);
+        let mut seed = 45u32;
+        for (i, p) in frame.pixels.chunks_exact_mut(4).enumerate() {
+            for c in p.iter_mut() {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                *c = (seed >> 24) as u8;
+            }
+            p[3] = i as u8;
+        }
+        let mut actual = vec![0; frame.pixels.len()];
+        assert!(frame.copy_bgra_to(&mut actual));
+        for (a, b) in frame.pixels.chunks_exact(4).zip(actual.chunks_exact(4)) {
+            assert_eq!(b, &[a[2], a[1], a[0], 255]);
+        }
+        let mut short = vec![123; 3];
+        assert!(!frame.copy_bgra_to(&mut short));
+        assert_eq!(short, vec![123; 3]);
     }
 }

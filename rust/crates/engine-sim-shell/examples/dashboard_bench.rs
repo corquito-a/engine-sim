@@ -7,13 +7,22 @@ use engine_sim_shell::{Dashboard, Framebuffer, History, Readout};
 use std::time::Instant;
 fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let frames = match args.as_slice() {
-        [] => 60,
-        [flag, n] if flag == "--frames" => n.parse::<usize>().map_err(|_| "invalid frame count")?,
-        _ => return Err("usage: dashboard_bench [--frames 1..120]".into()),
-    };
-    if !(1..=120).contains(&frames) {
-        return Err("frame count must be 1..120".into());
+    let (mut frames, mut samples) = (60, 1800);
+    if args.len() % 2 != 0 {
+        return Err("usage: dashboard_bench [--frames 1..120] [--samples 2..18000]".into());
+    }
+    for pair in args.chunks_exact(2) {
+        let n = pair[1]
+            .parse::<usize>()
+            .map_err(|_| "invalid benchmark count")?;
+        match pair[0].as_str() {
+            "--frames" => frames = n,
+            "--samples" => samples = n,
+            _ => return Err("unknown benchmark option".into()),
+        }
+    }
+    if !(1..=120).contains(&frames) || !(2..=18000).contains(&samples) {
+        return Err("frames must be 1..120 and samples 2..18000".into());
     }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../..")
@@ -33,10 +42,10 @@ fn main() -> Result<(), String> {
             .ok_or("invalid repository path")?,
         &options,
     )?;
-    let mut history = History::for_dashboard(60.);
+    let mut history = History::for_dashboard(samples as f64 / 30.);
     let mut last = Readout::default();
-    for i in 0..1800 {
-        let t = i as f64 / 60.;
+    for i in 0..samples {
+        let t = i as f64 / (samples as f64 / 30.);
         last = Readout {
             engine_time: t,
             rpm: 4200. + 1500. * (t * 0.3).sin(),
@@ -45,12 +54,12 @@ fn main() -> Result<(), String> {
             power: 83. + 20. * t.sin(),
             throttle: 0.32,
             exhaust_flow: 0.4 + 0.05 * t.cos(),
-            dyno: i < 1000,
+            dyno: true,
             ..Default::default()
         };
         history.push(&last);
     }
-    println!("Render-only / synthetic 1800-sample history / {frames} measured frames per case; no physics, GDI or audio");
+    println!("Render-only / synthetic {samples}-sample history / {frames} measured frames per case; no physics, GDI or audio");
     for (w, h) in [(960, 540), (1280, 800), (1600, 1000)] {
         for scenario in ["normal", "collapsed", "overlays", "settings"] {
             let mut d = Dashboard::new(w, h, Colours::default_palette())

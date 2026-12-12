@@ -523,6 +523,7 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     let mut audio_queued = 0usize;
 
     loop {
+        let started = std::time::Instant::now();
         if !window.pump() {
             break;
         }
@@ -609,8 +610,6 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
                 reported.push(item);
             }
         }
-
-        let started = std::time::Instant::now();
 
         if !simulator.start_frame(frame_time) {
             return Err("frame clock or step count is outside the supported range".to_string());

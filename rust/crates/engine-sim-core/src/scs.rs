@@ -244,6 +244,18 @@ impl SparseMatrix {
 
     /// `target = this * transpose(b_T)`
     pub fn multiply_transpose(&self, b_t: &SparseMatrix, target: &mut Matrix) {
+        self.multiply_transpose_scratch(b_t, target, &mut Vec::new(), &mut Vec::new());
+    }
+
+    // Workspace changes storage lifetime only. Every active element is reset,
+    // and the original (k,l,m) arithmetic order below is unchanged.
+    fn multiply_transpose_scratch(
+        &self,
+        b_t: &SparseMatrix,
+        target: &mut Matrix,
+        rows: &mut Vec<u32>,
+        acc: &mut Vec<f64>,
+    ) {
         target.initialize(b_t.height, self.height, 0.0);
 
         // `b_t` rows bucketed by the body they hold, so the pairs that share a
@@ -272,7 +284,8 @@ impl SparseMatrix {
         }
 
         let mut cursor = starts;
-        let mut rows = vec![0u32; starts[BODIES] as usize];
+        rows.clear();
+        rows.resize(starts[BODIES] as usize, 0u32);
         for j in 0..b_t.height {
             let b0 = b_t.blocks[j * ENTRIES];
             let b1 = b_t.blocks[j * ENTRIES + 1];
@@ -286,7 +299,8 @@ impl SparseMatrix {
             }
         }
 
-        let mut acc = vec![0.0; b_t.height];
+        acc.clear();
+        acc.resize(b_t.height, 0.0);
 
         for i in 0..self.height {
             acc.fill(0.0);
@@ -649,6 +663,16 @@ impl Default for GaussSeidelSleSolver {
     }
 }
 
+// Kept on each rigid-body system: no shared/global state, no cached numerical
+// answers and no change to the public solver's construction/API.
+#[derive(Default)]
+struct SolveScratch {
+    reg: SparseMatrix,
+    matrix: Matrix,
+    rows: Vec<u32>,
+    accumulator: Vec<f64>,
+}
+
 impl GaussSeidelSleSolver {
     pub fn solve_with_limits(
         &self,
@@ -658,19 +682,33 @@ impl GaussSeidelSleSolver {
         limits: &Matrix,
         result: &mut Matrix,
     ) -> bool {
+        self.solve_with_scratch(j, w, right, limits, result, &mut SolveScratch::default())
+    }
+
+    fn solve_with_scratch(
+        &self,
+        j: &SparseMatrix,
+        w: &Matrix,
+        right: &Matrix,
+        limits: &Matrix,
+        result: &mut Matrix,
+        scratch: &mut SolveScratch,
+    ) -> bool {
         let n = right.height();
         if result.height() != n {
             result.initialize(1, n, 0.0);
         }
 
-        let mut reg = SparseMatrix::new();
-        let mut m = Matrix::default();
-
-        j.right_scale(w, &mut reg);
-        reg.multiply_transpose(j, &mut m);
+        j.right_scale(w, &mut scratch.reg);
+        scratch.reg.multiply_transpose_scratch(
+            j,
+            &mut scratch.matrix,
+            &mut scratch.rows,
+            &mut scratch.accumulator,
+        );
 
         for _ in 0..self.max_iterations {
-            if self.solve_iteration(&m, right, limits, result) {
+            if self.solve_iteration(&scratch.matrix, right, limits, result) {
                 return true;
             }
         }
@@ -740,6 +778,7 @@ pub struct RigidBodySystem {
     pub state: SystemState,
 
     sle_solver: GaussSeidelSleSolver,
+    solve_scratch: SolveScratch,
     pub bias_factor: f64,
     pub t: f64,
 
@@ -774,6 +813,7 @@ impl RigidBodySystem {
             constraints: Vec::new(),
             state: SystemState::default(),
             sle_solver: GaussSeidelSleSolver::default(),
+            solve_scratch: SolveScratch::default(),
             bias_factor: 1.0,
             t: 0.0,
             j_sparse: SparseMatrix::new(),
@@ -1028,12 +1068,13 @@ impl RigidBodySystem {
         self.reg1.add_matrix(&self.b_err, &mut self.reg0);
         self.reg0.negate(&mut self.right);
 
-        let solvable = self.sle_solver.solve_with_limits(
+        let solvable = self.sle_solver.solve_with_scratch(
             &self.j_sparse,
             &self.m_inv,
             &self.right,
             &self.limits,
             &mut self.lambda,
+            &mut self.solve_scratch,
         );
         debug_assert!(solvable);
 
@@ -1614,4 +1655,127 @@ impl Constraint for ClutchConstraint {
     }
 
     constraint_any!(ClutchConstraint);
+}
+
+#[cfg(test)]
+mod scratch_tests {
+    use super::*;
+    fn jacobian(height: usize, seed: usize) -> SparseMatrix {
+        let mut m = SparseMatrix::new();
+        m.initialize(36, height);
+        for row in 0..height {
+            for entry in 0..ENTRIES {
+                if (row + entry + seed) % 5 == 0 {
+                    continue;
+                }
+                let offset = if (row + seed) % 3 == 0 { 0 } else { entry * 3 };
+                m.set_block(row, entry, ((row + offset + seed) % 12) as u8);
+                for axis in 0..STRIDE {
+                    m.set(
+                        row,
+                        entry,
+                        axis,
+                        ((row * 7 + entry * 3 + axis + seed) % 19) as f64 * 0.125 - 1.,
+                    );
+                }
+            }
+        }
+        m
+    }
+    #[test]
+    fn reusable_sparse_product_matches_original_sum_order_across_shape_changes() {
+        let mut target = Matrix::default();
+        let mut rows = vec![u32::MAX; 200];
+        let mut acc = vec![f64::NAN; 200];
+        for (seed, height) in [0, 1, 33, 4, 17, 0, 33].into_iter().enumerate() {
+            let a = jacobian(height, seed);
+            let b = jacobian(height, seed + 2);
+            a.multiply_transpose_scratch(&b, &mut target, &mut rows, &mut acc);
+            // Independent original dense scan: preserves each cell's (k,l,m)
+            // accumulation order and compares bits, not a floating tolerance.
+            for i in 0..height {
+                for j in 0..height {
+                    let mut expected = 0.;
+                    for k in 0..ENTRIES {
+                        let block = a.blocks[i * ENTRIES + k];
+                        if block == 0xFF {
+                            continue;
+                        }
+                        for l in 0..ENTRIES {
+                            if b.blocks[j * ENTRIES + l] == block {
+                                for m in 0..STRIDE {
+                                    expected += a.get(i, k, m) * b.get(j, l, m);
+                                }
+                            }
+                        }
+                    }
+                    assert_eq!(target.get(j, i).to_bits(), expected.to_bits());
+                }
+            }
+        }
+    }
+    #[test]
+    fn scratch_solver_matches_fresh_solver_and_reuses_buffers() {
+        let solver = GaussSeidelSleSolver::default();
+        let mut scratch = SolveScratch::default();
+        for height in [1, 12, 4, 12, 0, 12] {
+            let j = jacobian(height, 3);
+            let w = Matrix::new(1, 36, 1.);
+            let right = Matrix::new(1, height, 0.25);
+            let mut limits = Matrix::new(2, height, 0.);
+            for i in 0..height {
+                limits.set(0, i, -2.);
+                limits.set(1, i, 2.);
+            }
+            let mut expected = Matrix::default();
+            let mut actual = Matrix::default();
+            let a = solver.solve_with_limits(&j, &w, &right, &limits, &mut expected);
+            let b = solver.solve_with_scratch(&j, &w, &right, &limits, &mut actual, &mut scratch);
+            assert_eq!(a, b);
+            assert_eq!(
+                actual.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                expected
+                    .data
+                    .iter()
+                    .map(|v| v.to_bits())
+                    .collect::<Vec<_>>()
+            );
+            // Reuse warm-started lambda while coefficients and block IDs
+            // change at the same dimensions; stale reg data must remain inert.
+            for seed in 0..6 {
+                let next = jacobian(height, seed);
+                let rhs = Matrix::new(1, height, (seed as f64 - 2.) * 0.125);
+                let a = solver.solve_with_limits(&next, &w, &rhs, &limits, &mut expected);
+                let b =
+                    solver.solve_with_scratch(&next, &w, &rhs, &limits, &mut actual, &mut scratch);
+                assert_eq!(a, b);
+                assert_eq!(
+                    actual.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                    expected
+                        .data
+                        .iter()
+                        .map(|v| v.to_bits())
+                        .collect::<Vec<_>>()
+                );
+            }
+            let ptrs = (
+                scratch.reg.data.as_ptr(),
+                scratch.reg.blocks.as_ptr(),
+                scratch.matrix.data.as_ptr(),
+                scratch.rows.as_ptr(),
+                scratch.accumulator.as_ptr(),
+            );
+            solver.solve_with_scratch(&j, &w, &right, &limits, &mut actual, &mut scratch);
+            assert_eq!(
+                ptrs,
+                (
+                    scratch.reg.data.as_ptr(),
+                    scratch.reg.blocks.as_ptr(),
+                    scratch.matrix.data.as_ptr(),
+                    scratch.rows.as_ptr(),
+                    scratch.accumulator.as_ptr()
+                )
+            );
+        }
+    }
 }

@@ -43,6 +43,7 @@ pub struct Schematic {
     pub intake_count: usize,
     pub exhaust_count: usize,
     pub engine_name: String,
+    canvas: std::cell::RefCell<Option<Framebuffer>>,
 }
 fn finite(p: Point) -> Option<Point> {
     if p.0.is_finite() && p.1.is_finite() {
@@ -120,6 +121,7 @@ impl Schematic {
             intake_count: sim.engine.intakes.len(),
             exhaust_count: sim.engine.exhausts.len(),
             engine_name: sim.engine.name.clone(),
+            canvas: Default::default(),
         };
         out.update_pose(sim);
         out
@@ -149,7 +151,8 @@ impl Schematic {
         (-b.axis.1 * spread, b.axis.0 * spread)
     }
     pub fn draw(&self, target: &mut Framebuffer) {
-        let mut f = Framebuffer::new(434, 250);
+        let mut canvas = self.canvas.borrow_mut();
+        let mut f = canvas.get_or_insert_with(|| Framebuffer::new(434, 250));
         f.clear(PAPER);
         let faint = Rgba8::rgb(242, 241, 229);
         for x in (0..434).step_by(20) {
@@ -270,7 +273,7 @@ impl Schematic {
                             let p = add(pin, mul(b.axis, height * t));
                             let a = project(add(p, mul(side, -b.bore * 0.39)));
                             let z = project(add(p, mul(side, b.bore * 0.39)));
-                            f.line(a.0, a.1, z.0, z.1, INK);
+                            f.line_aa(a.0, a.1, z.0, z.1, INK);
                         }
                         let p = project(pin);
                         disc(&mut f, p, 3, INK);
@@ -340,10 +343,7 @@ fn pipe(f: &mut Framebuffer, a: (i32, i32), b: (i32, i32), colour: Rgba8) {
     }
 }
 fn disc(f: &mut Framebuffer, p: (i32, i32), r: i32, c: Rgba8) {
-    for y in -r..=r {
-        let x = ((r * r - y * y) as f64).sqrt() as i32;
-        f.fill_rect(p.0 - x, p.1 + y, 2 * x + 1, 1, c);
-    }
+    f.disc_aa(p.0, p.1, r, c);
 }
 fn rect(
     f: &mut Framebuffer,
@@ -369,14 +369,18 @@ fn rect(
         .unwrap()
         .min(f.height() as i32 - 1);
     for y in top..=bottom {
-        let mut xs = Vec::with_capacity(4);
+        let mut xs = [0; 4];
+        let mut count = 0;
         for i in 0..4 {
             let a = points[i];
             let b = points[(i + 1) % 4];
             if (a.1 <= y && b.1 > y) || (b.1 <= y && a.1 > y) {
-                xs.push(a.0 + ((y - a.1) as f64 * (b.0 - a.0) as f64 / (b.1 - a.1) as f64) as i32);
+                xs[count] =
+                    a.0 + ((y - a.1) as f64 * (b.0 - a.0) as f64 / (b.1 - a.1) as f64) as i32;
+                count += 1;
             }
         }
+        let xs = &mut xs[..count];
         xs.sort_unstable();
         if let (Some(a), Some(b)) = (xs.first(), xs.last()) {
             f.fill_rect(*a, y, b - a + 1, 1, colour);
@@ -385,6 +389,6 @@ fn rect(
     for i in 0..4 {
         let a = points[i];
         let b = points[(i + 1) % 4];
-        f.line(a.0, a.1, b.0, b.1, INK);
+        f.line_aa(a.0, a.1, b.0, b.1, INK);
     }
 }

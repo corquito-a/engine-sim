@@ -72,9 +72,10 @@ requests do not modify state. Keyboard bindings remain available independently.
 
 ## Outstanding before acceptance
 
-- Further fidelity pass: engine geometry detail, instrument/plot styling, spacing
-  and antialiased mechanical primitives (text is antialiased already).
-- Additional supported native channels.
+- Further visual review on physical displays, especially compact-size legibility
+  and more complex engine configurations. Schematic remains deliberately exploded,
+  not a dimensional CAD model.
+- Additional simulator-backed native channels beyond the newly added Gear channel.
 - Further display/DPI and physical Windows verification. Render-only performance
   has been measured separately; it is not whole-application performance.
 
@@ -86,8 +87,9 @@ clipped panel blits avoid per-pixel conversion work where scaling is unnecessary
 
 ## Validation
 
-- Entire Rust workspace: 592 tests passed across 47 reported suites.
-- Shell subset: 129 tests passed, including channel state/input tests, pointer
+- Locked/offline all-target run: 602 tests passed across 65 reported suites;
+  separate workspace doc-test run: two passed across seven reported suites.
+- Shell subset: 140 tests passed, including channel state/input tests, pointer
   scaling/edge consumption/focus release, independent bounded history domains,
   loaded-engine geometry and rendering without advancing the simulation.
 - Added common-dialog Unicode/cancellation/error/ABI tests; modal input tests;
@@ -149,3 +151,39 @@ cargo run --manifest-path rust/Cargo.toml --release -p engine-sim-shell \
 
 Generated captures stay under ignored `build/` by default. They are review aids,
 not checked-in golden images or evidence of physical Windows verification.
+
+## Mechanical drawing polish
+
+Gauge rims/hubs, needles and tick strokes, plus schematic joints, rods and angled
+cylinder outlines now use coverage antialiasing. Panel borders, grids and existing
+legacy renderer primitives remain crisp/pixel-exact. New drawing primitives clip
+iteration bounds before walking pixels, including extreme offscreen coordinates,
+and tests protect reversal symmetry, solid interiors and exact axis strokes.
+
+Instrument tick/readout formatting uses compact scientific notation for large
+values, fits the value to the available dial width, and shows `--` for nonfinite
+values rather than printing NaN/infinity or substituting a fabricated zero.
+Tests protect extreme-value readout boundaries. No telemetry channels or fabricated
+measurements were added in this pass.
+
+The bounded native review was rerun for EJ25, Ferrari F136 V8 and Radial 9, including
+all seven scenes per engine. Visual inspection confirmed smoother mechanical
+edges without changing the approved F1 arrangement. Physical Windows validation
+remains outstanding; see `PERFORMANCE.md` for the measured render-only cost.
+
+## First integrity/plot/telemetry work package
+
+Added the Gear channel from the existing transmission readout (neutral and
+forward ratios), with discrete steps, ordinary channel settings and promotion.
+Fixed dyno invalid-sample interruptions, preserved sweep acquisition order, and
+added explicit missing-value breaks to time traces. The deterministic capture
+soak exercises over 240,000 inputs while checking exact retained tails, bounds,
+browsing isolation and clearing during capture. Source decisions, semantics and
+validation limits are recorded in `TELEMETRY-AUDIT.md`. Rendering optimization and
+broad engine compatibility remain the next separate work packages.
+
+## Cumulative source audit
+
+`CODE-AUDIT.md` records reviewed boundaries, concrete findings/fixes, regression
+evidence and runtime limitations. This corrective pass fixes overlay repainting,
+button hit regions and destructive restoration in the Windows host-check helper.
