@@ -145,4 +145,6 @@ The keyboard banner stays visible. Larger clients retain the F1 arrangement,
 with smoothly interpolated enlargement of the existing antialiased font atlas.
 Graph right-hand CURRENT columns show live values independently of held dyno
 results. See rust/tools/windows/WINDOWS-TESTING.txt for verification and the
-known high-resolution render-cost limitation; this source work is not v0.1.5.
+retained-rendering measurements and remaining Windows/resize acceptance checks;
+this source work is not v0.1.5. Unchanged regions reuse the retained projection;
+steady-state savings do not establish cold-resize or Windows playback performance.

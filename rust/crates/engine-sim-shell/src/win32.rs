@@ -60,6 +60,9 @@ const IDC_ARROW: usize = 32512;
 const SM_CXSCREEN: i32 = 0;
 const SM_CYSCREEN: i32 = 1;
 
+// A paint may be dispatched inside Windows' modal sizing loop, not only pump().
+thread_local! { static PAINT_EPOCH: std::cell::Cell<u64> = const {std::cell::Cell::new(0)}; }
+
 /// `WNDCLASSW`.
 #[repr(C)]
 struct WndClassW {
@@ -219,9 +222,10 @@ unsafe extern "system" fn wnd_proc(
         // pump observes destruction with IsWindow. Do not leave a thread-wide
         // WM_QUIT behind when a failed open or Drop destroys this window.
         WM_DESTROY => 0,
-        // The loop blits every frame, so a paint message only has to be
-        // validated: drawing here as well would be a second, racy copy.
+        // Validate here; the next present restores the retained image in full.
+        // Track even reentrant paints from Windows' modal sizing loop.
         WM_PAINT => {
+            PAINT_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
             ValidateRect(hwnd, ptr::null());
             0
         }
@@ -249,6 +253,9 @@ pub struct Window {
     pointer: crate::telemetry::Pointer,
     input_blocked: bool,
     wheel_remainder: i32,
+    repaint: bool,
+    paint_epoch: u64,
+    damage: Vec<(usize, usize, usize, usize)>,
 }
 
 // No unsafe Send/Sync implementation: HWND/message-pump ownership is tied to
@@ -324,6 +331,9 @@ impl Window {
                 pointer: crate::telemetry::Pointer::default(),
                 input_blocked: false,
                 wheel_remainder: 0,
+                repaint: true,
+                paint_epoch: 0,
+                damage: Vec::new(),
             };
             let title = format!("{title}\0").encode_utf16().collect::<Vec<u16>>();
 
@@ -485,6 +495,7 @@ impl Window {
             let old = self.bitmap;
             self.bitmap = bitmap;
             self.bits = bits.cast();
+            self.repaint = true;
             self.width = width;
             self.height = height;
             DeleteObject(old);
@@ -586,7 +597,15 @@ impl Window {
             // open() validated dimensions and allocated an exact-sized DIB.
             // The frame owns a distinct Vec, so source and destination cannot alias.
             let dib = std::slice::from_raw_parts_mut(self.bits, self.width * self.height * 4);
-            let converted = frame.copy_bgra_to(dib);
+            let epoch = PAINT_EPOCH.with(|epoch| epoch.get());
+            let full = self.repaint || epoch != self.paint_epoch;
+            let converted = if full {
+                self.damage.clear();
+                self.damage.push((0, 0, self.width, self.height));
+                frame.copy_bgra_to(dib)
+            } else {
+                frame.update_bgra_to(dib, &mut self.damage)
+            };
             debug_assert!(converted);
 
             // The DIB is exactly the framebuffer, but the *client area* is
@@ -598,28 +617,44 @@ impl Window {
             let copy_width = self.width.min(client_width) as i32;
             let copy_height = self.height.min(client_height) as i32;
             if copy_width == 0 || copy_height == 0 {
+                self.repaint = true;
                 return;
             }
 
-            let dc = GetDC(self.hwnd);
-            if dc == 0 {
+            if self.damage.is_empty() {
                 return;
             }
-            BitBlt(
-                dc,
-                0,
-                0,
-                copy_width,
-                copy_height,
-                self.memory_dc,
-                0,
-                0,
-                SRCCOPY,
-            );
+            let dc = GetDC(self.hwnd);
+            if dc == 0 {
+                // DIB now contains new pixels but the screen does not. Retry all.
+                self.repaint = true;
+                return;
+            }
+            let mut succeeded = true;
+            for &(x, y, w, h) in &self.damage {
+                let w = w.min((copy_width as usize).saturating_sub(x));
+                let h = h.min((copy_height as usize).saturating_sub(y));
+                if w == 0 || h == 0 {
+                    continue;
+                }
+                succeeded &= BitBlt(
+                    dc,
+                    x as i32,
+                    y as i32,
+                    w as i32,
+                    h as i32,
+                    self.memory_dc,
+                    x as i32,
+                    y as i32,
+                    SRCCOPY,
+                ) != 0;
+            }
+            self.repaint = !succeeded;
+            self.paint_epoch = epoch;
             // GDI may batch the blit and retain access to the DIB. Complete
             // this thread's batch before a later frame overwrites its pixels.
             // A zero result reports a batch error, not an unexecuted batch.
-            GdiFlush();
+            self.repaint |= GdiFlush() == 0;
             ReleaseDC(self.hwnd, dc);
         }
     }
@@ -834,9 +869,11 @@ mod fake {
         pub dc: bool,
         pub selected: bool,
         pub screen_dcs: usize,
+        pub client_size: Option<(i32, i32)>,
         pub pixels: Vec<u8>,
         pub messages: std::collections::VecDeque<u32>,
         pub pending_blits: usize,
+        pub blit_rects: Vec<(i32, i32, i32, i32, i32, i32)>,
         pub displayed: Vec<Vec<u8>>,
     }
     thread_local! { pub static STATE: RefCell<State> = RefCell::new(State::default()); }
@@ -1045,21 +1082,23 @@ mod fake {
         1
     }
     pub unsafe fn GetClientRect(_: Hwnd, rect: *mut Rect) -> i32 {
-        (*rect).right = 32;
-        (*rect).bottom = 24;
+        let (w, h) = STATE.with(|s| s.borrow().client_size.unwrap_or((32, 24)));
+        (*rect).right = w;
+        (*rect).bottom = h;
         1
     }
     pub unsafe fn BitBlt(
         _: Hdc,
-        _: i32,
-        _: i32,
-        _: i32,
-        _: i32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
         _: Hdc,
-        _: i32,
-        _: i32,
+        sx: i32,
+        sy: i32,
         _: u32,
     ) -> i32 {
+        STATE.with(|state| state.borrow_mut().blit_rects.push((x, y, w, h, sx, sy)));
         let success = call("blit");
         if success {
             STATE.with(|s| s.borrow_mut().pending_blits += 1);
@@ -1107,6 +1146,44 @@ mod lifecycle_tests {
             assert!(!s.dc, "memory DC leaked: {:?}", s.calls);
             assert_eq!(s.screen_dcs, 0);
         });
+    }
+    #[test]
+    fn partial_presentation_uses_matching_source_and_destination_rectangles() {
+        reset();
+        let mut window = Window::open("test", 192, 96).unwrap();
+        let mut frame = Framebuffer::new(192, 96);
+        STATE.with(|s| s.borrow_mut().client_size = Some((192, 96)));
+        frame.clear(crate::Rgba8::WHITE);
+        window.present(&frame);
+        STATE.with(|s| s.borrow_mut().blit_rects.clear());
+        frame.fill_rect(130, 40, 1, 1, crate::Rgba8::BLACK);
+        window.present(&frame);
+        STATE.with(|s| assert_eq!(s.borrow().blit_rects, vec![(128, 32, 64, 32, 128, 32)]));
+    }
+    #[test]
+    fn unchanged_frames_skip_blits_but_paint_and_failure_force_refresh() {
+        reset();
+        let mut window = Window::open("test", 32, 24).unwrap();
+        let mut frame = Framebuffer::new(32, 24);
+        frame.clear(crate::Rgba8::WHITE);
+        window.present(&frame);
+        let blits = || STATE.with(|s| s.borrow().calls.iter().filter(|c| **c == "blit").count());
+        let first = blits();
+        window.present(&frame);
+        assert_eq!(blits(), first);
+        unsafe {
+            wnd_proc(window.hwnd, WM_PAINT, 0, 0);
+        }
+        window.present(&frame);
+        assert_eq!(blits(), first + 1);
+        frame.clear(crate::Rgba8::BLACK);
+        STATE.with(|s| s.borrow_mut().fail = "getdc");
+        window.present(&frame);
+        assert!(window.repaint);
+        STATE.with(|s| s.borrow_mut().fail = "");
+        window.present(&frame);
+        assert!(!window.repaint);
+        assert_eq!(blits(), first + 2);
     }
     #[test]
     fn failed_resize_keeps_the_existing_backing_storage() {

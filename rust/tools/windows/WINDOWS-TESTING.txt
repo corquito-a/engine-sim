@@ -287,11 +287,57 @@ Device queue acceptance does not prove glitch-free audio: listen and/or capture
 loopback during the resize run. Programmatic resize does not emulate the Windows
 modal border-drag loop. Host Windows API typechecking is not a Windows runtime test.
 
-Local sandbox evidence (not Windows acceptance): 30 measured renders after three
-warmups per state, 1800 synthetic history samples, real loaded engine geometry.
-Compact normal medians 1.55--1.87 ms; 1280x800 normal 1.74 ms; smooth projection
-1920x1080 11.31 ms, 2560x1440 18.79 ms, 3840x2160 42.17 ms. The latter two exceed
-a 16.67 ms draw-only budget: high-resolution projection still needs optimization
-before claiming smooth 4K performance. No audio/physics/pacing optimization is
-included. Bilinear projection improves enlarged atlas edges; it is NOT native
-resolution font rasterization or full per-monitor DPI support.
+Retained projection follow-up (not Windows acceptance)
+-----------------------------------------------------
+The renderer retains one target-sized projected image and the preceding logical
+canvas. Disjoint 64x32 output blocks are refreshed only when an exact comparison
+finds changed source pixels, including the extra right/bottom interpolation taps.
+No hashes or state-change guesses are used. New dimensions or returning from
+compact/native-size rendering force refresh. Every caller target receives the
+complete retained image, so new/reused/externally cleared framebuffers work too.
+The logical 1280x800 scene is still redrawn to discover damage; this is not yet
+per-widget static-layer caching. Full target copying and DIB comparison still
+scan output memory. One 4K projection adds about 31.6 MiB plus 3.9 MiB for the
+previous logical canvas; only one projected size is retained per dashboard.
+
+Windows retains its existing DIB, compares/converts changed tiles and merges
+adjacent changed tiles into horizontal blits. Identical frames skip GDI calls.
+First presentation, resize, WM_PAINT (including modal sizing-loop paints), lost
+DC, failed blit/flush or zero client extent cause full refresh/retry. This avoids
+trusting damage hints from arbitrary Framebuffer users. Source/destination blit
+origins match; tests cover offsets, unchanged frames, paint and failure retries.
+Physical Windows behaviour remains unverified; mock tests are not scanout tests.
+
+Matched sandbox comparison: prior full-projection renderer vs retained renderer,
+same release build settings and animated benchmark code, five sequential runs
+per version, 30 measured frames/state after three warmups. Initial 1800 history
+samples; RPM/torque/power, history and synthetic piston/rod endpoints change each
+frame. No physics, native conversion/GDI, audio, devices or pacing is timed.
+Baseline runs preceded candidate runs, not randomized; these numbers establish
+local renderer savings only, not Windows FPS or cold-resize smoothness.
+
+Size/state        median of run medians ms    worst run p95 ms
+                  full     retained          full     retained
+1920 normal       11.299    3.432             16.325    5.359
+1920 settings     11.456    3.420             15.614    4.515
+1920 overlays     11.476    4.059             15.943    5.957
+2560 normal       19.268    5.261             21.855    7.587
+2560 settings     19.566    5.030             21.763    7.689
+2560 overlays     19.203    6.139             30.048   10.359
+3840 normal       41.335    7.260             49.276   11.561
+3840 settings     41.527    6.544             44.955   11.042
+3840 overlays     41.401    8.043             43.718   11.767
+
+Tests compare retained projection pixel-for-pixel with forced full projection
+through values, layout/modal/overlay changes, repeated frames, externally cleared
+targets and size transitions (including 4K). Separate integer four-tap tests pin
+the projection formula. Retained BGRA conversion is checked against full BGRA
+conversion, including tile boundaries, edge sizes and unchanged images.
+
+Bounded before/after application runs: assets/main.mr, 30 frames per scenario,
+640x480 and 3840x2160, crank/no ignition, fire/throttle lift, and dyno/timed keys.
+All six groups matched CSV, WAV and final PPM SHA-256 byte-for-byte (18 artifact
+comparisons). This is a short regression check, not long-run/device acceptance.
+Bilinear projection remains atlas enlargement, not native-resolution text or
+full per-monitor DPI support. First render and size changes still require full
+projection; measure actual border dragging and cold resize separately.

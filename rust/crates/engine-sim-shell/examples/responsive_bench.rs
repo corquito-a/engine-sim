@@ -32,6 +32,7 @@ fn main() -> Result<(), String> {
     )?;
     let mut dashboard =
         Dashboard::new(1280, 800, Colours::default_palette()).with_engine(&prepared.simulator);
+    let pose = dashboard.schematic.cylinders.clone();
     let mut history = History::for_dashboard(60.);
     let mut readout = Readout {
         rpm: 4200.,
@@ -46,7 +47,7 @@ fn main() -> Result<(), String> {
         readout.engine_time = i as f64 / 60.;
         history.push(&readout);
     }
-    println!("Synthetic 1800-sample history; real loaded geometry; {frames} measured + 3 warmup frames; no physics/device/pacing. Reuses one dashboard across resize transitions.");
+    println!("Animated synthetic history (initial 1800 samples), changing RPM/torque/power and synthetic piston/rod endpoints every frame; real loaded geometry; {frames} measured + 3 warmup frames; no physics/device/pacing. Reuses one dashboard across resize transitions.");
     println!("width,height,state,median_ms,p95_ms,p99_ms,max_ms,over_16_67ms,frames");
     for (width, height) in [
         (640, 480),
@@ -75,6 +76,24 @@ fn main() -> Result<(), String> {
             };
             let mut timings = Vec::with_capacity(frames);
             for index in 0..frames + 3 {
+                readout.engine_time += 1. / 60.;
+                readout.rpm = 4200. + 1200. * (readout.engine_time * 2.).sin();
+                readout.torque = 130. + 30. * readout.engine_time.sin();
+                readout.power = readout.torque * readout.rpm / 9549.;
+                history.push(&readout);
+                // Synthetic moving piston/rod endpoints; no solver time is measured.
+                for (index, (c, initial)) in dashboard
+                    .schematic
+                    .cylinders
+                    .iter_mut()
+                    .zip(&pose)
+                    .enumerate()
+                {
+                    let dy = 0.01 * (readout.engine_time * 20. + index as f64).sin();
+                    c.piston = initial.piston.map(|(x, y)| (x, y + dy));
+                    c.wrist = initial.wrist.map(|(x, y)| (x, y + dy));
+                    c.rod_end = initial.rod_end.map(|(x, y)| (x, y - dy));
+                }
                 let start = Instant::now();
                 dashboard.draw(&mut frame, &readout, &history);
                 let ms = start.elapsed().as_secs_f64() * 1000.;

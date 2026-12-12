@@ -12,6 +12,8 @@ pub(crate) struct RenderScratch {
     engine: Option<Framebuffer>,
     x_map: Vec<usize>,
     x_fraction: Vec<u16>,
+    previous: Option<Framebuffer>,
+    projected: Option<Framebuffer>,
 }
 const INK: Rgba8 = Rgba8::rgb(41, 58, 67);
 const SLATE: Rgba8 = Rgba8::rgb(58, 80, 94);
@@ -455,6 +457,8 @@ impl Dashboard {
             engine,
             x_map,
             x_fraction,
+            previous,
+            projected,
         } = &mut *scratch;
         let mut f = canvas.get_or_insert_with(|| Framebuffer::new(1280, 800));
         f.clear(SLATE);
@@ -785,6 +789,7 @@ impl Dashboard {
             );
         }
         if let Some(layout) = layout {
+            *previous = None;
             if let Some(tile) = layout.modal(
                 self.telemetry.settings.is_some(),
                 self.telemetry
@@ -796,34 +801,19 @@ impl Dashboard {
             return;
         }
         if target.copy_from(&f) {
+            *previous = None;
             return;
         }
         let view = crate::viewport::Viewport::new(target.width(), target.height());
-        // All viewport pixels are overwritten. Only clear letterbox margins;
-        // preserve the exact integer nearest-neighbour mapping of the old loop.
         let (tw, th) = (target.width(), target.height());
-        target.fill_rect(0, 0, tw as i32, view.top as i32, SLATE);
-        target.fill_rect(
-            0,
-            (view.top + view.height) as i32,
-            tw as i32,
-            (th - view.top - view.height) as i32,
-            SLATE,
-        );
-        target.fill_rect(
-            0,
-            view.top as i32,
-            view.left as i32,
-            view.height as i32,
-            SLATE,
-        );
-        target.fill_rect(
-            (view.left + view.width) as i32,
-            view.top as i32,
-            (tw - view.left - view.width) as i32,
-            view.height as i32,
-            SLATE,
-        );
+        let rebuild = projected
+            .as_ref()
+            .is_none_or(|p| p.width() != tw || p.height() != th);
+        if rebuild {
+            *projected = Some(Framebuffer::new(tw, th));
+            projected.as_mut().unwrap().clear(SLATE);
+        }
+        let output = projected.as_mut().unwrap();
         if x_map.len() != view.width {
             x_map.clear();
             x_map.extend((0..view.width).map(|x| (x * 1280 / view.width) * 4));
@@ -834,38 +824,65 @@ impl Dashboard {
         // Upscale the antialiased atlas smoothly, not as enlarged square pixels.
         // Compact layouts never downsample text; desktop native pixels stay exact.
         let smooth = view.width > 1280 || view.height > 800;
-        for y in 0..view.height {
-            let source = (y * 800 / view.height) * 1280 * 4;
-            let source = &f.pixels()[source..source + 1280 * 4];
-            let at = ((y + view.top) * tw + view.left) * 4;
-            let row = &mut target.pixels_mut()[at..at + view.width * 4];
-            if smooth {
-                let y0 = y * 800 / view.height;
-                let y1 = (y0 + 1).min(799);
-                let lower = &f.pixels()[y1 * 1280 * 4..(y1 + 1) * 1280 * 4];
-                let wy = ((y * 800 * 256 / view.height) % 256) as u32;
-                for ((pixel, offset), wx) in row
-                    .chunks_exact_mut(4)
-                    .zip(x_map.iter())
-                    .zip(x_fraction.iter())
-                {
-                    let next = (*offset + 4).min(1279 * 4);
-                    let wx = *wx as u32;
-                    for c in 0..3 {
-                        let upper =
-                            source[*offset + c] as u32 * (256 - wx) + source[next + c] as u32 * wx;
-                        let below =
-                            lower[*offset + c] as u32 * (256 - wx) + lower[next + c] as u32 * wx;
-                        pixel[c] = ((upper * (256 - wy) + below * wy + 32768) >> 16) as u8;
-                    }
-                    pixel[3] = 255;
+        // Compare exact source pixels, not UI state guesses or collision-prone hashes.
+        // Output blocks own disjoint pixels; comparisons include both bilinear taps.
+        for by in (0..view.height).step_by(32) {
+            let end_y = (by + 32).min(view.height);
+            for bx in (0..view.width).step_by(64) {
+                let end_x = (bx + 64).min(view.width);
+                let sx = bx * 1280 / view.width;
+                let ex = (((end_x - 1) * 1280 / view.width) + if smooth { 2 } else { 1 }).min(1280);
+                let sy = by * 800 / view.height;
+                let ey = (((end_y - 1) * 800 / view.height) + if smooth { 2 } else { 1 }).min(800);
+                let changed = rebuild
+                    || previous.as_ref().is_none_or(|old| {
+                        (sy..ey).any(|y| {
+                            let start = (y * 1280 + sx) * 4;
+                            let end = (y * 1280 + ex) * 4;
+                            f.pixels()[start..end] != old.pixels()[start..end]
+                        })
+                    });
+                if !changed {
+                    continue;
                 }
-            } else {
-                for (pixel, offset) in row.chunks_exact_mut(4).zip(x_map.iter()) {
-                    pixel.copy_from_slice(&source[*offset..*offset + 4]);
+                for y in by..end_y {
+                    let source = (y * 800 / view.height) * 1280 * 4;
+                    let source = &f.pixels()[source..source + 1280 * 4];
+                    let at = ((y + view.top) * tw + view.left + bx) * 4;
+                    let row = &mut output.pixels_mut()[at..at + (end_x - bx) * 4];
+                    if smooth {
+                        let y0 = y * 800 / view.height;
+                        let y1 = (y0 + 1).min(799);
+                        let lower = &f.pixels()[y1 * 1280 * 4..(y1 + 1) * 1280 * 4];
+                        let wy = ((y * 800 * 256 / view.height) % 256) as u32;
+                        for ((pixel, offset), wx) in row
+                            .chunks_exact_mut(4)
+                            .zip(x_map[bx..end_x].iter())
+                            .zip(x_fraction[bx..end_x].iter())
+                        {
+                            let next = (*offset + 4).min(1279 * 4);
+                            let wx = *wx as u32;
+                            for c in 0..3 {
+                                let upper = source[*offset + c] as u32 * (256 - wx)
+                                    + source[next + c] as u32 * wx;
+                                let below = lower[*offset + c] as u32 * (256 - wx)
+                                    + lower[next + c] as u32 * wx;
+                                pixel[c] = ((upper * (256 - wy) + below * wy + 32768) >> 16) as u8;
+                            }
+                            pixel[3] = 255;
+                        }
+                    } else {
+                        for (pixel, offset) in row.chunks_exact_mut(4).zip(x_map[bx..end_x].iter())
+                        {
+                            pixel.copy_from_slice(&source[*offset..*offset + 4]);
+                        }
+                    }
                 }
             }
         }
+        let old = previous.get_or_insert_with(|| Framebuffer::new(1280, 800));
+        old.copy_from(&f);
+        target.copy_from(output);
     }
 }
 
@@ -873,6 +890,54 @@ impl Dashboard {
 mod tests {
     use super::*;
     use crate::dashboard::Colours;
+    #[test]
+    fn retained_projection_matches_full_redraw_across_changes_and_resize() {
+        let mut cached = Dashboard::new(1280, 800, Colours::default_palette());
+        let mut reference = cached.clone();
+        let mut history = History::new(30);
+        for (i, (w, h)) in [
+            (1281, 801),
+            (1920, 1080),
+            (1920, 1080),
+            (640, 480),
+            (3840, 2160),
+            (3840, 2160),
+            (1280, 800),
+            (1920, 1080),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = Readout {
+                rpm: 1000. + i as f64 * 321.,
+                torque: -20. + i as f64 * 13.,
+                engine_time: i as f64 / 60.,
+                ..Default::default()
+            };
+            history.push(&r);
+            for d in [&mut cached, &mut reference] {
+                d.resize(w, h);
+                d.telemetry.collapsed = i % 3 == 0;
+                d.telemetry.settings = (i % 3 == 1).then_some(Channel::Torque);
+                d.telemetry.overlays = if i % 2 == 0 {
+                    vec![Channel::Power]
+                } else {
+                    vec![]
+                };
+            }
+            // Force the independent reference to project every pixel each frame.
+            reference.scratch.borrow_mut().previous = None;
+            let mut actual = Framebuffer::new(w, h);
+            let mut expected = Framebuffer::new(w, h);
+            cached.draw(&mut actual, &r, &history);
+            reference.draw(&mut expected, &r, &history);
+            assert_eq!(actual.pixels(), expected.pixels(), "frame {i} at {w}x{h}");
+            // A caller may supply a new or externally modified target.
+            actual.clear(Rgba8::BLACK);
+            cached.draw(&mut actual, &r, &history);
+            assert_eq!(actual.pixels(), expected.pixels(), "unchanged frame {i}");
+        }
+    }
     #[test]
     fn plot_traversal_is_linear_and_does_not_collect_sample_vectors() {
         use std::cell::Cell;

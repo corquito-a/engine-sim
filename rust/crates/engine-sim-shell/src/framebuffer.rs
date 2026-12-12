@@ -126,6 +126,51 @@ impl Framebuffer {
         }
         true
     }
+    /// Update a retained DIB and return disjoint changed rectangles. Exact pixel
+    /// comparisons avoid trusting caller-side damage hints; alpha is opaque in GDI.
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    pub(crate) fn update_bgra_to(
+        &self,
+        destination: &mut [u8],
+        damage: &mut Vec<(usize, usize, usize, usize)>,
+    ) -> bool {
+        damage.clear();
+        if destination.len() != self.pixels.len() {
+            return false;
+        }
+        for top in (0..self.height).step_by(32) {
+            let bottom = (top + 32).min(self.height);
+            let mut run = None;
+            for left in (0..self.width).step_by(64) {
+                let right = (left + 64).min(self.width);
+                let mut changed = false;
+                for y in top..bottom {
+                    let start = (y * self.width + left) * 4;
+                    let end = (y * self.width + right) * 4;
+                    for (src, dst) in self.pixels[start..end]
+                        .chunks_exact(4)
+                        .zip(destination[start..end].chunks_exact_mut(4))
+                    {
+                        let value = [src[2], src[1], src[0], 255];
+                        if dst != value {
+                            dst.copy_from_slice(&value);
+                            changed = true;
+                        }
+                    }
+                }
+                if changed {
+                    run.get_or_insert(left);
+                }
+                if !changed || right == self.width {
+                    if let Some(start) = run.take() {
+                        let end = if changed { right } else { left };
+                        damage.push((start, top, end - start, bottom - top));
+                    }
+                }
+            }
+        }
+        true
+    }
     /// O(visible rows) clipped RGBA blit, including negative offsets. Source and
     /// destination are distinct borrows, so overlapping memory cannot alias.
     pub fn blit(&mut self, source: &Self, x: i32, y: i32) {
@@ -416,6 +461,30 @@ impl Framebuffer {
 mod tests {
     use super::*;
 
+    #[test]
+    fn retained_bgra_matches_full_conversion_and_tracks_disjoint_edges() {
+        let mut frame = Framebuffer::new(139, 71);
+        let mut retained = vec![0; 139 * 71 * 4];
+        let mut reference = retained.clone();
+        let mut damage = vec![];
+        for pass in 0..5 {
+            if pass > 0 {
+                frame.fill_rect(63 + (pass * 17), 31, 2, 35, Rgba8::rgb(pass as u8, 42, 73));
+            }
+            assert!(frame.update_bgra_to(&mut retained, &mut damage));
+            assert!(frame.copy_bgra_to(&mut reference));
+            assert_eq!(retained, reference);
+            for (i, &(x, y, w, h)) in damage.iter().enumerate() {
+                assert!(x + w <= 139 && y + h <= 71);
+                for &(xx, yy, ww, hh) in &damage[i + 1..] {
+                    assert!(x + w <= xx || xx + ww <= x || y + h <= yy || yy + hh <= y);
+                }
+            }
+            frame.update_bgra_to(&mut retained, &mut damage);
+            assert!(damage.is_empty());
+        }
+        assert!(!frame.update_bgra_to(&mut [0; 4], &mut damage));
+    }
     #[test]
     fn drawing_stays_inside_the_frame() {
         let mut frame = Framebuffer::new(8, 8);
