@@ -367,6 +367,22 @@ fn channel_plot(
                 prev = Some((px, py));
             }
         }
+        // Wheel contact power is independent of crank output and absorber-only
+        // power. Use the same power axis, including both sets in its bounds.
+        let mut previous = None;
+        for (rpm, kw) in history.dyno_wheel_points() {
+            let px = x + (crate::dashboard::fraction(*rpm, rpm_max) * w as f64) as i32;
+            let py = y + h
+                - (crate::dashboard::fraction(*kw - power_min, power_max - power_min) * h as f64)
+                    as i32;
+            let col = Rgba8::rgb(91, 117, 66);
+            if let Some((a, b)) = previous.filter(|_| !hold) {
+                f.line(a, b, px, py, col);
+            } else {
+                circle(f, px, py, 1, col);
+            }
+            previous = Some((px, py));
+        }
         text(f, x, y + h + 5, 2, &format!("0-{rpm_max:.0} RPM"));
     } else {
         // Compute the cutoff ONCE, not once per sample (which was quadratic).
@@ -428,7 +444,20 @@ fn channel_plot(
 impl Dashboard {
     fn draw_primary(&self, f: &mut Framebuffer, r: &Readout, history: &History, width: i32) {
         let units = self.telemetry.units;
-        plate(f, 12, 466, width, 214, self.telemetry.main.name());
+        plate(
+            f,
+            12,
+            466,
+            width,
+            214,
+            if self.telemetry.main == Channel::Dyno
+                && (r.rolling_road || history.dyno_wheel_points().next().is_some())
+            {
+                "ROLLING ROAD / CRANK + WHEEL"
+            } else {
+                self.telemetry.main.name()
+            },
+        );
         if self.telemetry.view(self.telemetry.main).trace {
             channel_plot(
                 f,
@@ -486,6 +515,9 @@ impl Dashboard {
         live[0] = Some(first);
         if self.telemetry.main == Channel::Dyno {
             live[1] = Some(Channel::Power);
+            if r.rolling_road || history.dyno_wheel_points().next().is_some() {
+                live[2] = Some(Channel::WheelPower);
+            }
         } else {
             for (i, c) in self.telemetry.overlays.iter().take(2).enumerate() {
                 live[i + 1] = Some(*c);
@@ -539,6 +571,15 @@ impl Dashboard {
             let legend = console_font::elide(1, legend, slot_width - 8);
             console_font::draw(f, 28 + i as i32 * slot_width, 500, 1, &legend, *colour);
         }
+        if r.rolling_road && self.telemetry.main == Channel::Dyno {
+            text(
+                f,
+                28,
+                514,
+                1,
+                "CRANK TORQUE / CRANK POWER / WHEEL POWER (GREEN)",
+            );
+        }
         if self.telemetry.main == Channel::Dyno {
             for (i, label) in ["PREV", "NEXT", "NEW RUN", "CLEAR"].into_iter().enumerate() {
                 let x = if width < 740 {
@@ -553,7 +594,13 @@ impl Dashboard {
         let sx = width - 116;
         f.stroke_rect(sx, 473, 110, 20, GRID);
         text(f, sx + 8, 479, 1, "SETTINGS");
-        let run_label = history.dyno_run_label();
+        let run_label = if r.rolling_road && r.gear < 0 {
+            "ROLLING ROAD / SELECT A GEAR".into()
+        } else if r.rolling_road && r.clutch < 0.95 {
+            "ROLLING ROAD / CLUTCH OPEN - CAPTURE PAUSED".into()
+        } else {
+            history.dyno_run_label()
+        };
         text(
             f,
             60,
@@ -689,7 +736,7 @@ impl Dashboard {
                 Channel::Torque,
                 self.telemetry.range(Channel::Torque, r, history),
             ),
-            "TORQUE",
+            if r.rolling_road { "CRANK TQ" } else { "TORQUE" },
             units.unit(Channel::Torque),
         );
         dial(
@@ -706,7 +753,11 @@ impl Dashboard {
                 Channel::Power,
                 self.telemetry.range(Channel::Power, r, history),
             ),
-            "POWER",
+            if r.rolling_road {
+                "CRANK POWER"
+            } else {
+                "POWER"
+            },
             units.unit(Channel::Power),
         );
         console_font::draw(

@@ -95,6 +95,13 @@ pub struct Simulator {
     pub starter_constraint: usize,
 
     pub vehicle_mass_body: usize,
+    pub(crate) transmission_constraint: usize,
+    pub(crate) road_drag_constraint: usize,
+    pub(crate) road_config: Option<crate::rolling_road::RollingRoadConfig>,
+    pub(crate) road_session: Option<crate::rolling_road::Session>,
+    pub(crate) road_meter: crate::rolling_road::Meter,
+    pub(crate) road_hold: bool,
+    pub(crate) road_error: Option<String>,
 
     pub fluid_simulation_steps: usize,
     pub exhaust_flow_staging_buffer: Vec<f64>,
@@ -136,6 +143,13 @@ impl Simulator {
             dyno_constraint: usize::MAX,
             starter_constraint: usize::MAX,
             vehicle_mass_body: usize::MAX,
+            transmission_constraint: usize::MAX,
+            road_drag_constraint: usize::MAX,
+            road_config: None,
+            road_session: None,
+            road_meter: Default::default(),
+            road_hold: false,
+            road_error: None,
             fluid_simulation_steps: 8,
             exhaust_flow_staging_buffer: Vec::new(),
             chamber_volumes: Vec::new(),
@@ -260,10 +274,10 @@ impl Simulator {
             transmission: self.transmission.clone(),
             forces: Default::default(),
         };
-        self.add_constraint(clutch);
+        self.transmission_constraint = self.add_constraint(clutch);
 
         self.vehicle.add_to_system(vehicle_mass_body);
-        self.add_constraint(VehicleDragConstraint::new(
+        self.road_drag_constraint = self.add_constraint(VehicleDragConstraint::new(
             vehicle_mass_body,
             self.vehicle.clone(),
         ));
@@ -494,6 +508,9 @@ impl Simulator {
         self.simulation_start = Instant::now();
         self.current_iteration = 0;
         self.steps = 0;
+        if self.road_config.is_some() {
+            self.road_meter = Default::default();
+        }
         let timestep = self.get_timestep();
         if !dt.is_finite()
             || dt < 0.0
@@ -535,6 +552,9 @@ impl Simulator {
     /// Runs exactly `steps` simulation steps of the current timestep. This is
     /// the headless equivalent of `startFrame` + `simulateStep` × n + `endFrame`.
     pub fn step(&mut self, steps: usize) {
+        if self.road_config.is_some() {
+            self.road_meter = Default::default();
+        }
         self.current_iteration = 0;
         self.steps = steps;
 
@@ -558,7 +578,11 @@ impl Simulator {
 
         let timestep = self.get_timestep();
 
+        let road_sample = self.road_before_step(timestep);
         self.step_solver(timestep);
+        if let Some(sample) = road_sample {
+            self.road_after_step(sample, timestep);
+        }
 
         // Exchange the per-cylinder wall forces, which the original reads
         // directly through the piston's constraint pointer.
@@ -567,7 +591,9 @@ impl Simulator {
         {
             let bodies = &self.solver.bodies;
             self.engine.update(timestep, bodies);
-            self.vehicle.update(timestep, bodies);
+            if self.road_session.is_none() {
+                self.vehicle.update(timestep, bodies);
+            }
         }
 
         self.transmission.lock().unwrap().update(timestep);
@@ -1036,6 +1062,10 @@ impl Simulator {
     // ------------------------------------------------------------ dyno setup
 
     pub fn set_dyno_enabled(&mut self, enabled: bool) {
+        if self.road_config.is_some() {
+            self.road_error = self.set_rolling_road_enabled(enabled).err();
+            return;
+        }
         if let Some(dyno) = self.solver.constraints[self.dyno_constraint]
             .as_any_mut()
             .downcast_mut::<Dynamometer>()
@@ -1045,6 +1075,10 @@ impl Simulator {
     }
 
     pub fn set_dyno_hold(&mut self, hold: bool) {
+        if self.road_config.is_some() {
+            self.set_rolling_road_hold(hold);
+            return;
+        }
         if let Some(dyno) = self.solver.constraints[self.dyno_constraint]
             .as_any_mut()
             .downcast_mut::<Dynamometer>()
@@ -1062,6 +1096,9 @@ impl Simulator {
     }
 
     pub fn set_dyno_rotation_speed(&mut self, speed: f64) {
+        if self.road_config.is_some() {
+            return;
+        }
         if let Some(dyno) = self.solver.constraints[self.dyno_constraint]
             .as_any_mut()
             .downcast_mut::<Dynamometer>()
@@ -1084,6 +1121,9 @@ impl Simulator {
             .lock()
             .unwrap()
             .change_gear(gear, &mut self.solver.bodies);
+        if self.road_session.is_some() {
+            self.road_sync_gear();
+        }
     }
 }
 
@@ -1116,7 +1156,7 @@ impl Constraint for TransmissionClutch {
     }
 
     fn forces(&self) -> &crate::scs::ConstraintForces {
-        unreachable!("forces are only read through `forces_mut` on this proxy")
+        &self.forces
     }
 
     fn forces_mut(&mut self) -> &mut crate::scs::ConstraintForces {

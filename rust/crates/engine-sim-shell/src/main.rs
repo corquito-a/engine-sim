@@ -497,6 +497,7 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     };
 
     let colours = Colours::default_palette();
+    simulator.configure_rolling_road(engine_sim_core::rolling_road::RollingRoadConfig::default())?;
     let mut dashboard = Dashboard::new(width, height, colours)
         .with_engine(&simulator)
         .with_engine_name(&options.script);
@@ -572,7 +573,13 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
             };
             match selected {
                 Ok(Some(path)) => match engine_sim_shell::engine_loader::prepare(&path, &options) {
-                    Ok(prepared) => {
+                    Ok(mut prepared) => {
+                        if let Err(error) = prepared.simulator.configure_rolling_road(
+                            engine_sim_core::rolling_road::RollingRoadConfig::default(),
+                        ) {
+                            print(&format!("cannot configure rolling road: {error}\n"));
+                            continue;
+                        }
                         if let Some(mut old) = audio.take() {
                             old.close();
                         }

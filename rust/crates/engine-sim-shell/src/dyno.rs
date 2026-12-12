@@ -7,6 +7,8 @@ const MAX_RUNS: usize = 4;
 pub struct Run {
     pub id: u64,
     pub hold: bool,
+    pub gear: Option<i32>,
+    pub wheel_points: VecDeque<(f64, f64)>,
     pub points: VecDeque<(f64, f64, f64)>,
     pub discarded: u64,
     last_time: Option<f64>,
@@ -61,7 +63,7 @@ impl Capture {
             .clamp(0, self.runs.len() as i32 - 1) as usize;
         self.selected = Some(self.runs[next].id);
     }
-    fn allocate(&mut self, hold: bool) {
+    fn allocate(&mut self, hold: bool, gear: Option<i32>) {
         if self.runs.len() == MAX_RUNS {
             self.runs.pop_front();
         }
@@ -70,6 +72,8 @@ impl Capture {
         self.runs.push_back(Run {
             id,
             hold,
+            gear,
+            wheel_points: VecDeque::new(),
             points: VecDeque::new(),
             discarded: 0,
             last_time: None,
@@ -78,7 +82,7 @@ impl Capture {
         self.selected = Some(id);
     }
     pub fn begin(&mut self) {
-        self.allocate(false);
+        self.allocate(false, None);
         self.armed = true;
     }
     /// Clearing the captures does not affect ignition, dyno or the time history.
@@ -90,7 +94,9 @@ impl Capture {
         self.interrupted = false;
     }
     pub fn push(&mut self, r: &Readout) {
+        let gear = r.rolling_road.then_some(r.gear);
         let valid = r.dyno
+            && (!r.rolling_road || (r.gear >= 0 && r.clutch >= 0.95 && r.wheel_power.is_finite()))
             && r.rpm.is_finite()
             && r.torque.is_finite()
             && r.power.is_finite()
@@ -100,18 +106,27 @@ impl Capture {
             let boundary = self.interrupted
                 || !self.engaged
                 || active.is_none_or(|run| {
-                    run.hold != r.dyno_hold || run.last_time.is_some_and(|t| r.engine_time < t)
+                    run.hold != r.dyno_hold
+                        || run.gear != gear
+                        || run.last_time.is_some_and(|t| r.engine_time < t)
                 });
             if boundary && !self.armed {
-                self.allocate(r.dyno_hold);
+                self.allocate(r.dyno_hold, gear);
             }
             let run = self.runs.back_mut().expect("valid dyno capture has a run");
             run.hold = r.dyno_hold;
+            run.gear = gear;
             if run.points.len() == self.capacity {
                 run.points.pop_front();
+                if !run.wheel_points.is_empty() {
+                    run.wheel_points.pop_front();
+                }
                 run.discarded = run.discarded.saturating_add(1);
             }
             run.points.push_back((r.rpm, r.torque, r.power));
+            if r.rolling_road {
+                run.wheel_points.push_back((r.rpm, r.wheel_power));
+            }
             run.last_time = Some(r.engine_time);
             self.armed = false;
             self.interrupted = false;
@@ -136,6 +151,56 @@ mod tests {
             power: -20.,
             ..Default::default()
         }
+    }
+    #[test]
+    fn road_runs_keep_wheel_results_but_never_join_gears_or_open_clutch() {
+        let mut capture = Capture::new(3);
+        let base = Readout {
+            dyno: true,
+            rolling_road: true,
+            gear: 3,
+            clutch: 1.,
+            rpm: 3000.,
+            torque: 150.,
+            power: 45.,
+            wheel_power: 42.,
+            ..Default::default()
+        };
+        for i in 0..5 {
+            capture.push(&Readout {
+                engine_time: i as f64,
+                ..base
+            });
+        }
+        assert_eq!(capture.selected().unwrap().points.len(), 3);
+        assert_eq!(capture.selected().unwrap().wheel_points.len(), 3);
+        assert_eq!(capture.selected().unwrap().gear, Some(3));
+        capture.push(&Readout {
+            engine_time: 5.,
+            gear: 4,
+            ..base
+        });
+        assert_eq!(capture.len(), 2);
+        assert_eq!(capture.selected().unwrap().points.len(), 1);
+        capture.push(&Readout {
+            engine_time: 6.,
+            gear: 4,
+            clutch: 0.,
+            ..base
+        });
+        capture.push(&Readout {
+            engine_time: 7.,
+            gear: 4,
+            ..base
+        });
+        assert_eq!(capture.len(), 3);
+        assert_eq!(capture.selected().unwrap().wheel_points[0], (3000., 42.));
+        capture.push(&Readout {
+            engine_time: 8.,
+            gear: -1,
+            ..base
+        });
+        assert_eq!(capture.selected().unwrap().points.len(), 1);
     }
     #[test]
     fn engagement_and_mode_changes_start_distinct_runs() {

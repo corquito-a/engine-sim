@@ -42,12 +42,19 @@ pub struct Readout {
     pub fuel_used: f64,
     /// -1 is neutral, 0.. are forward ratio indices -- `Transmission::gear`.
     pub gear: i32,
-    /// `Simulator::get_filtered_dyno_torque`, in newton-metres.
+    /// N.m at the crank-to-clutch plane in rolling-road-configured mode;
+    /// legacy crank-brake reaction in unconfigured/reference mode.
     pub torque: f64,
-    /// `Simulator::get_dyno_power`, in kilowatts -- the simulator publishes watts,
-    /// which this panel used to print under a `KW` label, making every reading a
-    /// thousand times too large.
+    /// kW transmitted at crank-to-clutch plane in rolling-road-configured mode;
+    /// legacy crank-brake absorption power otherwise. Not indicated cylinder power.
     pub power: f64,
+    /// Power at tyre/roller contact, kW; unavailable without an active road.
+    pub wheel_power: f64,
+    pub absorber_power: f64,
+    pub clutch_heat: f64,
+    pub roller_storage: f64,
+    pub power_balance_error: f64,
+    pub rolling_road: bool,
     /// Signed actual exhaust volume rate in L/s, estimated at each exhaust
     /// runner's live gas pressure/temperature over the last physics timestep.
     pub exhaust_flow: f64,
@@ -101,6 +108,8 @@ impl Readout {
             .map(|t| (t.gear, t.gear_ratios.len(), t.clutch_pressure))
             .unwrap_or((-1, 0, f64::NAN));
         let afr = simulator.engine.get_intake_afr();
+        let crank = simulator.crank_output();
+        let road = simulator.rolling_road_measurement();
 
         Self {
             engine_time,
@@ -113,7 +122,7 @@ impl Readout {
                 .get(simulator.vehicle.rotating_mass.get())
                 .is_some()
             {
-                simulator.vehicle.get_speed(&simulator.solver.bodies) * 3.6
+                simulator.measured_surface_speed() * 3.6
             } else {
                 f64::NAN
             },
@@ -123,8 +132,32 @@ impl Readout {
             clutch,
             fuel_used: simulator.engine.get_total_volume_fuel_consumed() * 1000.,
             gear,
-            torque: simulator.get_filtered_dyno_torque(),
-            power: kilowatts(simulator.get_dyno_power()),
+            torque: crank.map_or_else(
+                || {
+                    if simulator.rolling_road_configured() {
+                        f64::NAN
+                    } else {
+                        simulator.get_filtered_dyno_torque()
+                    }
+                },
+                |c| c.0,
+            ),
+            power: crank.map_or_else(
+                || {
+                    if simulator.rolling_road_configured() {
+                        f64::NAN
+                    } else {
+                        kilowatts(simulator.get_dyno_power())
+                    }
+                },
+                |c| kilowatts(c.1),
+            ),
+            wheel_power: road.map_or(f64::NAN, |r| kilowatts(r.wheel_power_w)),
+            absorber_power: road.map_or(f64::NAN, |r| kilowatts(r.absorber_power_w)),
+            clutch_heat: road.map_or(f64::NAN, |r| kilowatts(r.clutch_heat_w)),
+            roller_storage: road.map_or(f64::NAN, |r| kilowatts(r.roller_storage_w)),
+            power_balance_error: road.map_or(f64::NAN, |r| r.balance_error_w),
+            rolling_road: simulator.rolling_road_active(),
             exhaust_flow: exhaust_litres_per_second(simulator),
             ignition: simulator.engine.ignition.enabled,
             // The starter and the dyno are write-only on the simulator's public
@@ -259,6 +292,12 @@ impl History {
             .into_iter()
             .flat_map(|run| run.points.iter())
     }
+    pub fn dyno_wheel_points(&self) -> impl Iterator<Item = &(f64, f64)> {
+        self.dyno
+            .selected()
+            .into_iter()
+            .flat_map(|run| run.wheel_points.iter())
+    }
     pub fn dyno_latest_point(&self) -> Option<&(f64, f64, f64)> {
         self.dyno.selected().and_then(|run| run.points.back())
     }
@@ -306,6 +345,9 @@ impl History {
                     run.id,
                     run.points.len()
                 );
+                if let Some(gear) = run.gear {
+                    label.push_str(&format!(" / GEAR {}", gear + 1));
+                }
                 if run.discarded > 0 {
                     label.push_str(&format!(" / {} OLDER POINTS DROPPED", run.discarded));
                 }
