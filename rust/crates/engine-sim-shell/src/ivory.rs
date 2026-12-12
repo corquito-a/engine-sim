@@ -44,6 +44,14 @@ fn instrument_number(value: f64, decimals: usize) -> String {
         format!("{value:.decimals$}")
     }
 }
+// Whole-RPM presentation must not magnify residual solver roundoff at rest.
+// Keep the source readout/history untouched; this is rounding, not an RPM floor.
+fn rpm_number(value: f64) -> String {
+    if !value.is_finite() {
+        return "--".into();
+    }
+    format!("{:.0}", if value.abs() < 0.5 { 0. } else { value })
+}
 fn instrument_value(f: &mut Framebuffer, x: i32, y: i32, width: i32, value: &str) {
     let size = (1..=3)
         .rev()
@@ -86,6 +94,11 @@ fn dial(
     }
     let divisions = if r < 80 { 4 } else { 8 };
     for i in 0..=divisions {
+        // The auxiliary speed face has a numeric readout; crowded scale text
+        // must not collide with its title/value at this smaller radius.
+        if r < 60 {
+            continue;
+        }
         let a = (140. + i as f64 * 260. / divisions as f64).to_radians();
         let tick = min + (max - min) * i as f64 / divisions as f64;
         let label = if unit == "RPM X1000" {
@@ -101,15 +114,33 @@ fn dial(
             &label,
         );
     }
-    text(f, x - console_font::width(2, label) / 2, y - 25, 2, label);
-    let v = instrument_number(value, if unit == "RPM X1000" { 0 } else { 1 });
-    let readout_y = if r < 80 { 35 } else { 22 };
-    instrument_value(f, x, y + readout_y, r * 6 / 5, &v);
+    let title_size = if r < 60 { 1 } else { 2 };
     text(
         f,
-        x - console_font::width(2, unit) / 2,
+        x - console_font::width(title_size, label) / 2,
+        y - if r < 60 { 17 } else { 25 },
+        title_size,
+        label,
+    );
+    let v = if unit == "RPM X1000" {
+        rpm_number(value)
+    } else {
+        instrument_number(value, 1)
+    };
+    let readout_y = if r < 60 {
+        14
+    } else if r < 80 {
+        35
+    } else {
+        22
+    };
+    instrument_value(f, x, y + readout_y, r * 6 / 5, &v);
+    let unit_size = if r < 60 { 1 } else { 2 };
+    text(
+        f,
+        x - console_font::width(unit_size, unit) / 2,
         y + readout_y + 21,
-        2,
+        unit_size,
         unit,
     );
     let a = (140. + super::dashboard::fraction(value - min, max - min) * 260.).to_radians();
@@ -122,11 +153,12 @@ fn dial(
     );
     circle(f, x, y, 4, INK);
 }
-fn gear_gate(f: &mut Framebuffer, r: &Readout) {
+fn gear_gate(f: &mut Framebuffer, r: &Readout, centre_x: i32, centre_y: i32) {
+    let (dx, dy) = (centre_x - 241, centre_y - 235);
     let count = r.gear_count;
-    text(f, 215, 168, 1, "GEAR");
+    text(f, 215 + dx, 168 + dy, 1, "GEAR");
     if count == 0 {
-        text(f, 217, 223, 1, "N/A");
+        text(f, 217 + dx, 223 + dy, 1, "N/A");
         return;
     }
     // Page very large custom gearboxes rather than inventing reverse or crowding labels.
@@ -134,15 +166,15 @@ fn gear_gate(f: &mut Framebuffer, r: &Readout) {
     let page = selected.map_or(0, |g| g / 8 * 8);
     let shown = count.saturating_sub(page).min(8);
     let lanes = shown.div_ceil(2);
-    let left = if lanes > 1 { 213 } else { 241 };
+    let left = if lanes > 1 { 213 + dx } else { 241 + dx };
     let spacing = if lanes > 1 {
         56 / (lanes - 1) as i32
     } else {
         0
     };
-    let (top, mid, bottom) = (205, 235, 265);
-    f.fill_rect(208, 184, 66, 104, Rgba8::rgb(230, 232, 221));
-    f.stroke_rect(208, 184, 66, 104, GRID);
+    let (top, mid, bottom) = (205 + dy, 235 + dy, 265 + dy);
+    f.fill_rect(208 + dx, 184 + dy, 66, 104, Rgba8::rgb(230, 232, 221));
+    f.stroke_rect(208 + dx, 184 + dy, 66, 104, GRID);
     for d in -1..=1 {
         f.line(
             left,
@@ -172,14 +204,20 @@ fn gear_gate(f: &mut Framebuffer, r: &Readout) {
         }
     }
     if r.gear < 0 {
-        circle(f, 241, mid, 5, ACCENT);
+        circle(f, 241 + dx, mid, 5, ACCENT);
     }
     let label = if r.gear >= 0 && selected.is_none() {
         "?".into()
     } else {
         super::dashboard::gear_label(r.gear)
     };
-    text(f, 241 - console_font::width(2, &label) / 2, 291, 2, &label);
+    text(
+        f,
+        241 + dx - console_font::width(2, &label) / 2,
+        291 + dy,
+        2,
+        &label,
+    );
 }
 
 fn plot(
@@ -253,8 +291,10 @@ fn current_readout(
         "NO DATA".into()
     } else if c == Channel::Gear {
         units.format_value(c, c.value(r))
+    } else if c == Channel::Rpm {
+        rpm_number(value)
     } else {
-        instrument_number(value, if c == Channel::Rpm { 0 } else { 2 })
+        instrument_number(value, 2)
     };
     let number = console_font::elide(2, &number, width);
     text(
@@ -611,9 +651,9 @@ impl Dashboard {
         plate(&mut f, 480, 112, 458, 344, "ENGINE CONFIGURATION");
         dial(
             &mut f,
-            130,
+            241,
             235,
-            70,
+            92,
             r.rpm,
             0.,
             super::dashboard::rev_scale(r.redline),
@@ -622,9 +662,9 @@ impl Dashboard {
         );
         dial(
             &mut f,
-            352,
-            235,
-            70,
+            90,
+            190,
+            50,
             units.convert(Channel::Speed, r.speed),
             0.,
             units.convert(
@@ -634,7 +674,7 @@ impl Dashboard {
             "SPEED",
             units.unit(Channel::Speed),
         );
-        gear_gate(&mut f, r);
+        gear_gate(&mut f, r, 383, 213);
         dial(
             &mut f,
             130,
@@ -1015,6 +1055,17 @@ mod tests {
     use super::*;
     use crate::dashboard::Colours;
     #[test]
+    fn rpm_presentation_rounds_solver_residuals_without_changing_low_flow() {
+        assert_eq!(rpm_number(1e-17), "0");
+        assert_eq!(rpm_number(-1e-17), "0");
+        assert_eq!(rpm_number(0.49), "0");
+        assert_eq!(rpm_number(0.51), "1");
+        assert_eq!(rpm_number(4200.4), "4200");
+        assert_eq!(rpm_number(f64::NAN), "--");
+        assert_eq!(Channel::Rpm.format_value(1e-17), "0 RPM");
+        assert!(Channel::Flow.format_value(1e-17).contains("e-17"));
+    }
+    #[test]
     fn gated_shift_indicator_tracks_neutral_and_actual_gear_count() {
         for gear in -1..6 {
             let mut f = Framebuffer::new(480, 344);
@@ -1025,6 +1076,8 @@ mod tests {
                     gear_count: 6,
                     ..Default::default()
                 },
+                241,
+                235,
             );
             let (x, y) = if gear < 0 {
                 (241, 235)
@@ -1042,6 +1095,8 @@ mod tests {
                     gear_count,
                     ..Default::default()
                 },
+                241,
+                235,
             );
         }
     }

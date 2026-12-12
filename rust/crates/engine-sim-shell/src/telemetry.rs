@@ -146,6 +146,9 @@ impl Channel {
         if !value.is_finite() {
             return "NO DATA".into();
         }
+        if self == Self::Rpm {
+            return format!("{:.0} {unit}", if value.abs() < 0.5 { 0. } else { value });
+        }
         if self == Self::Gear {
             if value <= 0. {
                 "N".into()
