@@ -81,6 +81,16 @@ jobs:
           # is missing, so the submodules are not optional here.
           submodules: recursive
 
+      - name: Windows harness regression tests (PowerShell 5.1)
+        if: matrix.os == 'windows-latest'
+        shell: powershell
+        run: .\tools\windows\Test-Harness.ps1
+
+      - name: Windows harness regression tests (PowerShell 7)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: .\tools\windows\Test-Harness.ps1
+
       - name: Install the pinned toolchain
         run: rustup show
 

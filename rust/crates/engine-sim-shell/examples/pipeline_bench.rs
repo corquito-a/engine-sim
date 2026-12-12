@@ -39,8 +39,10 @@ fn main() -> Result<(), String> {
     if !(10..=180).contains(&frames) {
         return Err("frames must be 10..180".into());
     }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
+    // Release ZIPs run away from the build machine's manifest directory.
+    let root = std::env::var_os("ENGINE_SIM_BENCH_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
         .canonicalize()
         .map_err(|e| e.to_string())?;
     println!("Instrumented CPU pipeline; EJ25; 1280x800; {frames} measured + 8 warmup frames/case; 60 Hz requested. No pacing, WinMM or GDI. Allocator counters include worker threads; timings include instrumentation.");
