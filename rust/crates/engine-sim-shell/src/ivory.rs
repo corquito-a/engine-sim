@@ -16,10 +16,32 @@ fn plate(f: &mut Framebuffer, x: i32, y: i32, w: i32, h: i32, title: &str) {
     text(f, x + 12, y + 12, 2, title);
 }
 fn circle(f: &mut Framebuffer, x: i32, y: i32, r: i32, c: Rgba8) {
-    for dy in -r..=r {
-        let dx = ((r * r - dy * dy) as f64).sqrt() as i32;
-        f.fill_rect(x - dx, y + dy, 2 * dx + 1, 1, c);
+    f.disc_aa(x, y, r, c);
+}
+// Engineering-sized labels keep loaded high-output engines inside the same
+// instrument face. Nonfinite solver values are missing data, never a zero.
+fn instrument_number(value: f64, decimals: usize) -> String {
+    if !value.is_finite() {
+        "--".into()
+    } else if value.abs() >= 10_000. {
+        format!("{value:.1e}")
+    } else {
+        format!("{value:.decimals$}")
     }
+}
+fn instrument_value(f: &mut Framebuffer, x: i32, y: i32, width: i32, value: &str) {
+    let size = (1..=3)
+        .rev()
+        .find(|s| console_font::width(*s, value) <= width)
+        .unwrap_or(1);
+    let value = console_font::elide(size, value, width);
+    text(
+        f,
+        x - console_font::width(size, &value) / 2,
+        y,
+        size,
+        &value,
+    );
 }
 #[allow(clippy::too_many_arguments)]
 fn dial(
@@ -39,7 +61,7 @@ fn dial(
     for i in 0..=40 {
         let a = (140. + i as f64 * 6.5).to_radians();
         let inner = r - if i % 5 == 0 { 13 } else { 7 };
-        f.line(
+        f.line_aa(
             x + (a.cos() * r as f64) as i32,
             y + (a.sin() * r as f64) as i32,
             x + (a.cos() * inner as f64) as i32,
@@ -52,9 +74,9 @@ fn dial(
         let a = (140. + i as f64 * 260. / divisions as f64).to_radians();
         let tick = min + (max - min) * i as f64 / divisions as f64;
         let label = if unit == "RPM X1000" {
-            format!("{:.0}", tick / 1000.)
+            instrument_number(tick / 1000., 0)
         } else {
-            format!("{tick:.0}")
+            instrument_number(tick, 0)
         };
         text(
             f,
@@ -65,13 +87,9 @@ fn dial(
         );
     }
     text(f, x - console_font::width(2, label) / 2, y - 25, 2, label);
-    let v = if unit == "RPM X1000" {
-        format!("{value:.0}")
-    } else {
-        format!("{value:.1}")
-    };
+    let v = instrument_number(value, if unit == "RPM X1000" { 0 } else { 1 });
     let readout_y = if r < 80 { 35 } else { 22 };
-    text(f, x - console_font::width(3, &v) / 2, y + readout_y, 3, &v);
+    instrument_value(f, x, y + readout_y, r * 6 / 5, &v);
     text(
         f,
         x - console_font::width(2, unit) / 2,
@@ -80,7 +98,7 @@ fn dial(
         unit,
     );
     let a = (140. + super::dashboard::fraction(value - min, max - min) * 260.).to_radians();
-    f.line(
+    f.line_aa(
         x,
         y,
         x + (a.cos() * (r - 20) as f64) as i32,
@@ -654,6 +672,28 @@ impl Dashboard {
 mod tests {
     use super::*;
     use crate::dashboard::Colours;
+    #[test]
+    fn instrument_numbers_fit_without_printing_nonfinite_solver_values() {
+        assert_eq!(instrument_number(f64::NAN, 1), "--");
+        assert_eq!(instrument_number(f64::NEG_INFINITY, 0), "--");
+        assert_eq!(instrument_number(-26.3, 1), "-26.3");
+        assert_eq!(instrument_number(12_345., 1), "1.2e4");
+        // Even a missing or extreme reading stays inside its local readout box.
+        for value in [f64::MAX, -f64::MAX, 9999.9, -9999.9, f64::NAN] {
+            let mut f = Framebuffer::new(160, 60);
+            f.clear(PAPER);
+            instrument_value(&mut f, 80, 20, 84, &instrument_number(value, 1));
+            for y in 0..60 {
+                for x in 0..160 {
+                    if !(38..122).contains(&x) {
+                        let at = (y * 160 + x) * 4;
+                        assert_eq!(&f.pixels()[at..at + 4], &PAPER.channels());
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn ivory_and_slate_are_the_native_surface_colours() {
         let d = Dashboard::new(1280, 800, Colours::default_palette());

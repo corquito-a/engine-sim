@@ -72,8 +72,9 @@ requests do not modify state. Keyboard bindings remain available independently.
 
 ## Outstanding before acceptance
 
-- Further fidelity pass: engine geometry detail, instrument/plot styling, spacing
-  and antialiased mechanical primitives (text is antialiased already).
+- Further visual review on physical displays, especially compact-size legibility
+  and more complex engine configurations. Schematic remains deliberately exploded,
+  not a dimensional CAD model.
 - Additional supported native channels.
 - Further display/DPI and physical Windows verification. Render-only performance
   has been measured separately; it is not whole-application performance.
@@ -86,8 +87,9 @@ clipped panel blits avoid per-pixel conversion work where scaling is unnecessary
 
 ## Validation
 
-- Entire Rust workspace: 592 tests passed across 47 reported suites.
-- Shell subset: 129 tests passed, including channel state/input tests, pointer
+- Locked/offline all-target run: 594 tests passed across 65 reported suites;
+  separate workspace doc-test run: two passed across seven reported suites.
+- Shell subset: 132 tests passed, including channel state/input tests, pointer
   scaling/edge consumption/focus release, independent bounded history domains,
   loaded-engine geometry and rendering without advancing the simulation.
 - Added common-dialog Unicode/cancellation/error/ABI tests; modal input tests;
@@ -149,3 +151,22 @@ cargo run --manifest-path rust/Cargo.toml --release -p engine-sim-shell \
 
 Generated captures stay under ignored `build/` by default. They are review aids,
 not checked-in golden images or evidence of physical Windows verification.
+
+## Mechanical drawing polish
+
+Gauge rims/hubs, needles and tick strokes, plus schematic joints, rods and angled
+cylinder outlines now use coverage antialiasing. Panel borders, grids and existing
+legacy renderer primitives remain crisp/pixel-exact. New drawing primitives clip
+iteration bounds before walking pixels, including extreme offscreen coordinates,
+and tests protect reversal symmetry, solid interiors and exact axis strokes.
+
+Instrument tick/readout formatting uses compact scientific notation for large
+values, fits the value to the available dial width, and shows `--` for nonfinite
+values rather than printing NaN/infinity or substituting a fabricated zero.
+Tests protect extreme-value readout boundaries. No telemetry channels or fabricated
+measurements were added in this pass.
+
+The bounded native review was rerun for EJ25, Ferrari F136 V8 and Radial 9, including
+all seven scenes per engine. Visual inspection confirmed smoother mechanical
+edges without changing the approved F1 arrangement. Physical Windows validation
+remains outstanding; see `PERFORMANCE.md` for the measured render-only cost.

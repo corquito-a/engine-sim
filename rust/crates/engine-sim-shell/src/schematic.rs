@@ -270,7 +270,7 @@ impl Schematic {
                             let p = add(pin, mul(b.axis, height * t));
                             let a = project(add(p, mul(side, -b.bore * 0.39)));
                             let z = project(add(p, mul(side, b.bore * 0.39)));
-                            f.line(a.0, a.1, z.0, z.1, INK);
+                            f.line_aa(a.0, a.1, z.0, z.1, INK);
                         }
                         let p = project(pin);
                         disc(&mut f, p, 3, INK);
@@ -340,10 +340,7 @@ fn pipe(f: &mut Framebuffer, a: (i32, i32), b: (i32, i32), colour: Rgba8) {
     }
 }
 fn disc(f: &mut Framebuffer, p: (i32, i32), r: i32, c: Rgba8) {
-    for y in -r..=r {
-        let x = ((r * r - y * y) as f64).sqrt() as i32;
-        f.fill_rect(p.0 - x, p.1 + y, 2 * x + 1, 1, c);
-    }
+    f.disc_aa(p.0, p.1, r, c);
 }
 fn rect(
     f: &mut Framebuffer,
@@ -385,6 +382,6 @@ fn rect(
     for i in 0..4 {
         let a = points[i];
         let b = points[(i + 1) % 4];
-        f.line(a.0, a.1, b.0, b.1, INK);
+        f.line_aa(a.0, a.1, b.0, b.1, INK);
     }
 }
