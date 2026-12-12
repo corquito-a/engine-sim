@@ -250,6 +250,8 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             dyno: true,
             dyno_hold: false,
             dyno_rpm: 3500.0,
+            gear_count: 6,
+            ..Default::default()
         };
         for frame in 0..240 {
             let mut readout = readout;
@@ -804,6 +806,8 @@ fn selftest(dashboard: &Dashboard, width: usize, height: usize) -> Result<(), St
         dyno: true,
         dyno_hold: false,
         dyno_rpm: 3500.0,
+        gear_count: 6,
+        ..Default::default()
     };
     for _ in 0..240 {
         history.push(&readout);

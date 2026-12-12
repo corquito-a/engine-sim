@@ -30,6 +30,16 @@ pub struct Readout {
     pub redline: f64,
     /// Throttle plate position, 0 to 1.
     pub throttle: f64,
+    /// Vehicle speed in km/h, read from the vehicle solver (not inferred RPM).
+    pub speed: f64,
+    pub gear_count: usize,
+    /// Absolute manifold pressure, kPa.
+    pub manifold_pressure: f64,
+    /// Intake air/fuel mass ratio; NaN if unavailable.
+    pub intake_afr: f64,
+    pub clutch: f64,
+    /// Total consumed fuel volume in litres.
+    pub fuel_used: f64,
     /// -1 is neutral, 0.. are forward ratio indices -- `Transmission::gear`.
     pub gear: i32,
     /// `Simulator::get_filtered_dyno_torque`, in newton-metres.
@@ -38,7 +48,8 @@ pub struct Readout {
     /// which this panel used to print under a `KW` label, making every reading a
     /// thousand times too large.
     pub power: f64,
-    /// `Simulator::get_total_exhaust_flow`, in cubic metres per second.
+    /// Signed exhaust transfer in mol/s over the last physics timestep.
+    /// The core getter returns moles per step, not cubic metres per second.
     pub exhaust_flow: f64,
     pub ignition: bool,
     pub starter: bool,
@@ -53,17 +64,42 @@ pub struct Readout {
 impl Readout {
     /// Reads one frame's worth of state. Nothing here advances the simulation.
     pub fn from_simulator(simulator: &Simulator, engine_time: f64) -> Self {
-        let gear = simulator.transmission.lock().map(|t| t.gear).unwrap_or(0);
+        let (gear, gear_count, clutch) = simulator
+            .transmission
+            .lock()
+            .map(|t| (t.gear, t.gear_ratios.len(), t.clutch_pressure))
+            .unwrap_or((-1, 0, f64::NAN));
+        let timestep = simulator.get_timestep();
+        let afr = simulator.engine.get_intake_afr();
 
         Self {
             engine_time,
             rpm: simulator.engine.get_rpm(&simulator.solver.bodies),
             redline: simulator.engine.redline,
-            throttle: simulator.engine.get_throttle(),
+            throttle: 1. - simulator.engine.get_throttle(),
+            speed: if simulator
+                .solver
+                .bodies
+                .get(simulator.vehicle.rotating_mass.get())
+                .is_some()
+            {
+                simulator.vehicle.get_speed(&simulator.solver.bodies) * 3.6
+            } else {
+                f64::NAN
+            },
+            gear_count,
+            manifold_pressure: simulator.engine.get_manifold_pressure() / 1000.,
+            intake_afr: if afr > 0. { afr } else { f64::NAN },
+            clutch,
+            fuel_used: simulator.engine.get_total_volume_fuel_consumed() * 1000.,
             gear,
             torque: simulator.get_filtered_dyno_torque(),
             power: kilowatts(simulator.get_dyno_power()),
-            exhaust_flow: simulator.get_total_exhaust_flow(),
+            exhaust_flow: if timestep.is_finite() && timestep > 0. {
+                simulator.get_total_exhaust_flow() / timestep
+            } else {
+                f64::NAN
+            },
             ignition: simulator.engine.ignition.enabled,
             // The starter and the dyno are write-only on the simulator's public
             // surface -- `set_starter_enabled`, `set_dyno_enabled`,
@@ -776,6 +812,8 @@ mod tests {
             dyno: true,
             dyno_hold: false,
             dyno_rpm: 3500.0,
+            gear_count: 6,
+            ..Default::default()
         }
     }
 

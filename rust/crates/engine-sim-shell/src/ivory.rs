@@ -36,7 +36,9 @@ fn circle(f: &mut Framebuffer, x: i32, y: i32, r: i32, c: Rgba8) {
 fn instrument_number(value: f64, decimals: usize) -> String {
     if !value.is_finite() {
         "--".into()
-    } else if value.abs() >= 10_000. {
+    } else if value == 0. {
+        format!("{:.decimals$}", 0.)
+    } else if value.abs() < 0.01 || value.abs() >= 10_000. {
         format!("{value:.1e}")
     } else {
         format!("{value:.decimals$}")
@@ -120,6 +122,66 @@ fn dial(
     );
     circle(f, x, y, 4, INK);
 }
+fn gear_gate(f: &mut Framebuffer, r: &Readout) {
+    let count = r.gear_count;
+    text(f, 215, 168, 1, "GEAR");
+    if count == 0 {
+        text(f, 217, 223, 1, "N/A");
+        return;
+    }
+    // Page very large custom gearboxes rather than inventing reverse or crowding labels.
+    let selected = usize::try_from(r.gear).ok().filter(|g| *g < count);
+    let page = selected.map_or(0, |g| g / 8 * 8);
+    let shown = count.saturating_sub(page).min(8);
+    let lanes = shown.div_ceil(2);
+    let left = if lanes > 1 { 213 } else { 241 };
+    let spacing = if lanes > 1 {
+        56 / (lanes - 1) as i32
+    } else {
+        0
+    };
+    let (top, mid, bottom) = (205, 235, 265);
+    f.fill_rect(208, 184, 66, 104, Rgba8::rgb(230, 232, 221));
+    f.stroke_rect(208, 184, 66, 104, GRID);
+    for d in -1..=1 {
+        f.line(
+            left,
+            mid + d,
+            left + spacing * (lanes - 1) as i32,
+            mid + d,
+            INK,
+        );
+    }
+    for i in 0..shown {
+        let x = left + (i / 2) as i32 * spacing;
+        let y = if i % 2 == 0 { top } else { bottom };
+        for d in -1..=1 {
+            f.line(x + d, mid, x + d, y, INK);
+        }
+        circle(f, x, y, 2, INK);
+        let label = (page + i + 1).to_string();
+        text(
+            f,
+            x - console_font::width(1, &label) / 2,
+            if i % 2 == 0 { top - 13 } else { bottom + 6 },
+            1,
+            &label,
+        );
+        if r.gear == (page + i) as i32 {
+            circle(f, x, y, 5, ACCENT);
+        }
+    }
+    if r.gear < 0 {
+        circle(f, 241, mid, 5, ACCENT);
+    }
+    let label = if r.gear >= 0 && selected.is_none() {
+        "?".into()
+    } else {
+        super::dashboard::gear_label(r.gear)
+    };
+    text(f, 241 - console_font::width(2, &label) / 2, 291, 2, &label);
+}
+
 fn plot(
     f: &mut Framebuffer,
     x: i32,
@@ -521,15 +583,27 @@ impl Dashboard {
         plate(&mut f, 480, 112, 458, 344, "ENGINE CONFIGURATION");
         dial(
             &mut f,
-            241,
+            130,
             235,
-            92,
+            70,
             r.rpm,
             0.,
             super::dashboard::rev_scale(r.redline),
             "RPM",
             "RPM X1000",
         );
+        dial(
+            &mut f,
+            352,
+            235,
+            70,
+            r.speed,
+            0.,
+            self.telemetry.range(Channel::Speed, r, history),
+            "SPEED",
+            "KM/H",
+        );
+        gear_gate(&mut f, r);
         dial(
             &mut f,
             130,
@@ -890,6 +964,46 @@ impl Dashboard {
 mod tests {
     use super::*;
     use crate::dashboard::Colours;
+    #[test]
+    fn gated_shift_indicator_tracks_neutral_and_actual_gear_count() {
+        for gear in -1..6 {
+            let mut f = Framebuffer::new(480, 344);
+            gear_gate(
+                &mut f,
+                &Readout {
+                    gear,
+                    gear_count: 6,
+                    ..Default::default()
+                },
+            );
+            let (x, y) = if gear < 0 {
+                (241, 235)
+            } else {
+                (213 + (gear / 2) * 28, if gear % 2 == 0 { 205 } else { 265 })
+            };
+            let at = (y as usize * 480 + x as usize) * 4;
+            assert_eq!(&f.pixels()[at..at + 4], &ACCENT.channels());
+        }
+        for (gear, gear_count) in [(12, 2), (8, 9), (-1, 0), (0, 1)] {
+            gear_gate(
+                &mut Framebuffer::new(480, 344),
+                &Readout {
+                    gear,
+                    gear_count,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    #[test]
+    fn tiny_flow_values_remain_visible_and_true_zero_has_no_sign() {
+        assert_eq!(instrument_number(-0., 2), "0.00");
+        assert_eq!(instrument_number(0.000_012, 2), "1.2e-5");
+        assert_eq!(instrument_number(-0.000_012, 2), "-1.2e-5");
+        assert_eq!(Channel::Flow.unit(), "MOL/S");
+        assert!(Channel::Flow.format_value(-0.).starts_with("0.00"));
+        assert!(Channel::Flow.format_value(0.000_012).contains("e-5"));
+    }
     #[test]
     fn retained_projection_matches_full_redraw_across_changes_and_resize() {
         let mut cached = Dashboard::new(1280, 800, Colours::default_palette());

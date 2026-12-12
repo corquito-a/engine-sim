@@ -303,3 +303,33 @@ fn selected_dyno_run_does_not_mix_live_history_values_or_power_scales() {
     assert_eq!(h.samples().count(), time_samples);
     assert_eq!(ui.readout(Channel::Dyno, &live, &h), None);
 }
+
+#[test]
+fn displayed_channels_use_live_sources_and_correct_engine_conventions() {
+    use engine_sim_shell::{telemetry::Channel, Readout};
+    let mut sim = build_simulator();
+    for (raw, wanted) in [(1., 0.), (0., 1.), (0.25, 0.75)] {
+        sim.engine.set_throttle(raw);
+        let r = Readout::from_simulator(&sim, 0.);
+        assert_eq!(r.throttle, wanted);
+        assert_eq!(Channel::Throttle.value(&r), wanted * 100.);
+    }
+    let r = Readout::from_simulator(&sim, 0.);
+    let t = sim.transmission.lock().unwrap();
+    assert_eq!(r.gear, t.gear);
+    assert_eq!(r.gear_count, t.gear_ratios.len());
+    assert_eq!(r.clutch, t.clutch_pressure);
+    assert_eq!(r.speed, sim.vehicle.get_speed(&sim.solver.bodies) * 3.6);
+    assert_eq!(
+        r.manifold_pressure,
+        sim.engine.get_manifold_pressure() / 1000.
+    );
+    assert_eq!(
+        r.fuel_used,
+        sim.engine.get_total_volume_fuel_consumed() * 1000.
+    );
+    assert_eq!(
+        r.exhaust_flow,
+        sim.get_total_exhaust_flow() / sim.get_timestep()
+    );
+}
