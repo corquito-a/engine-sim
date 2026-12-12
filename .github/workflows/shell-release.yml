@@ -137,6 +137,7 @@ jobs:
           if (-not $symbols.Count) { throw "No PDB generated for native profiling" }
           $symbols | Copy-Item -Destination "$root\"
           Copy-Item ..\rust\tools\windows\*.ps1 $root\
+          Copy-Item ..\rust\tools\windows\*.py $root\
           Copy-Item ..\rust\tools\windows\WINDOWS-TESTING.txt $root\
           # The script tree the loader searches by default, plus the assets the
           # scripts import: 7 MB, which is the difference between "runs" and
