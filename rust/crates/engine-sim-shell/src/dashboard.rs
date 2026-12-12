@@ -30,7 +30,7 @@ pub struct Readout {
     pub redline: f64,
     /// Throttle plate position, 0 to 1.
     pub throttle: f64,
-    /// 0 is neutral, 1.. are the ratios, -1 is reverse -- `Transmission::gear`.
+    /// -1 is neutral, 0.. are forward ratio indices -- `Transmission::gear`.
     pub gear: i32,
     /// `Simulator::get_filtered_dyno_torque`, in newton-metres.
     pub torque: f64,

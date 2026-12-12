@@ -75,7 +75,7 @@ requests do not modify state. Keyboard bindings remain available independently.
 - Further visual review on physical displays, especially compact-size legibility
   and more complex engine configurations. Schematic remains deliberately exploded,
   not a dimensional CAD model.
-- Additional supported native channels.
+- Additional simulator-backed native channels beyond the newly added Gear channel.
 - Further display/DPI and physical Windows verification. Render-only performance
   has been measured separately; it is not whole-application performance.
 
@@ -87,9 +87,9 @@ clipped panel blits avoid per-pixel conversion work where scaling is unnecessary
 
 ## Validation
 
-- Locked/offline all-target run: 594 tests passed across 65 reported suites;
+- Locked/offline all-target run: 599 tests passed across 65 reported suites;
   separate workspace doc-test run: two passed across seven reported suites.
-- Shell subset: 132 tests passed, including channel state/input tests, pointer
+- Shell subset: 137 tests passed, including channel state/input tests, pointer
   scaling/edge consumption/focus release, independent bounded history domains,
   loaded-engine geometry and rendering without advancing the simulation.
 - Added common-dialog Unicode/cancellation/error/ABI tests; modal input tests;
@@ -170,3 +170,14 @@ The bounded native review was rerun for EJ25, Ferrari F136 V8 and Radial 9, incl
 all seven scenes per engine. Visual inspection confirmed smoother mechanical
 edges without changing the approved F1 arrangement. Physical Windows validation
 remains outstanding; see `PERFORMANCE.md` for the measured render-only cost.
+
+## First integrity/plot/telemetry work package
+
+Added the Gear channel from the existing transmission readout (neutral and
+forward ratios), with discrete steps, ordinary channel settings and promotion.
+Fixed dyno invalid-sample interruptions, preserved sweep acquisition order, and
+added explicit missing-value breaks to time traces. The deterministic capture
+soak exercises over 240,000 inputs while checking exact retained tails, bounds,
+browsing isolation and clearing during capture. Source decisions, semantics and
+validation limits are recorded in `TELEMETRY-AUDIT.md`. Rendering optimization and
+broad engine compatibility remain the next separate work packages.

@@ -116,6 +116,7 @@ fn plot(
     values: impl Iterator<Item = (f64, f64)>,
     min: f64,
     max: f64,
+    stepped: bool,
     colour: Rgba8,
 ) {
     for i in 0..=4 {
@@ -123,15 +124,36 @@ fn plot(
     }
     let values: Vec<_> = values.collect();
     let mut previous = None;
-    let start = values.first().map_or(0.0, |p| p.0);
-    let end = values.last().map_or(start, |p| p.0);
+    let start = values.iter().find(|p| p.0.is_finite()).map_or(0.0, |p| p.0);
+    let end = values
+        .iter()
+        .rev()
+        .find(|p| p.0.is_finite())
+        .map_or(start, |p| p.0);
+    let mut previous_time = None;
     for (time, v) in &values {
+        if !time.is_finite() || !v.is_finite() {
+            previous = None;
+            previous_time = None;
+            continue;
+        }
+        if previous_time.is_some_and(|last| *time < last) {
+            previous = None;
+        }
+        previous_time = Some(*time);
         let px = x
             + (crate::dashboard::fraction(*time - start, (end - start).max(f64::EPSILON))
                 * w as f64) as i32;
         let py = y + h - (super::dashboard::fraction(*v - min, max - min) * h as f64) as i32;
         if let Some((a, b)) = previous {
-            f.line(a, b, px, py, colour);
+            if stepped {
+                f.line(a, b, px, b, colour);
+                f.line(px, b, px, py, colour);
+            } else {
+                f.line(a, b, px, py, colour);
+            }
+        } else {
+            f.put(px, py, colour);
         }
         previous = Some((px, py));
     }
@@ -157,11 +179,12 @@ fn channel_plot(
             f.line(x, y + i * h / 4, x + w, y + i * h / 4, GRID);
         }
         let rpm_max = crate::dashboard::rev_scale(r.redline);
-        let mut points: Vec<_> = history.dyno_points().copied().collect();
+        let points: Vec<_> = history.dyno_points().copied().collect();
         if points.is_empty() {
             text(f, x + 12, y + 12, 2, "NO DYNO SAMPLES");
         }
-        points.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Keep measured acquisition order; sorting by RPM invents connections
+        // when a sweep reverses or revisits the same speed.
         for power in [false, true] {
             let mut prev = None;
             for (rpm, torque, kw) in &points {
@@ -199,17 +222,27 @@ fn channel_plot(
             history
                 .samples()
                 .filter(|r| {
-                    window == 0
+                    !r.engine_time.is_finite()
+                        || window == 0
                         || r.engine_time
-                            >= history.samples().last().map_or(0., |last| last.engine_time)
+                            >= history
+                                .samples()
+                                .filter(|r| r.engine_time.is_finite())
+                                .last()
+                                .map_or(0., |last| last.engine_time)
                                 - window as f64
                 })
                 .map(|r| (r.engine_time, c.value(r))),
             min,
             max,
+            c == Channel::Gear,
             colour,
         );
-        let end = history.samples().last().map_or(0., |r| r.engine_time);
+        let end = history
+            .samples()
+            .filter(|r| r.engine_time.is_finite())
+            .last()
+            .map_or(0., |r| r.engine_time);
         let samples: Vec<_> = history
             .samples()
             .filter(|r| window == 0 || r.engine_time >= end - window as f64)
@@ -272,10 +305,7 @@ impl Dashboard {
             let value = self
                 .telemetry
                 .readout(self.telemetry.main, r, history)
-                .map_or_else(
-                    || "NO DATA".into(),
-                    |v| format!("{v:.2} {}", self.telemetry.main.unit()),
-                );
+                .map_or_else(|| "NO DATA".into(), |v| self.telemetry.main.format_value(v));
             text(f, 60, 560, 4, &value);
         }
         let (low, high) = self
@@ -447,7 +477,7 @@ impl Dashboard {
                         &self
                             .telemetry
                             .readout(*c, r, history)
-                            .map_or_else(|| "NO DATA".into(), |v| format!("{v:.2} {}", c.unit())),
+                            .map_or_else(|| "NO DATA".into(), |v| c.format_value(v)),
                     );
                 }
                 text(&mut panel, 275, top + 2, 2, "...");
@@ -672,6 +702,56 @@ impl Dashboard {
 mod tests {
     use super::*;
     use crate::dashboard::Colours;
+    #[test]
+    fn discrete_gear_plot_has_steps_not_intermediate_ratios() {
+        let mut f = Framebuffer::new(100, 70);
+        f.clear(PAPER);
+        let trace = Rgba8::rgb(200, 0, 100);
+        plot(
+            &mut f,
+            10,
+            10,
+            80,
+            40,
+            [(0., 1.), (1., 2.)].into_iter(),
+            0.,
+            4.,
+            true,
+            trace,
+        );
+        let pixel = |x: usize, y: usize| &f.pixels()[(y * 100 + x) * 4..(y * 100 + x + 1) * 4];
+        assert_eq!(pixel(50, 40), &trace.channels());
+        assert_ne!(pixel(50, 35), &trace.channels());
+        assert_eq!(pixel(90, 35), &trace.channels());
+    }
+
+    #[test]
+    fn time_plot_breaks_at_missing_samples_instead_of_drawing_false_zeroes() {
+        let mut f = Framebuffer::new(100, 70);
+        f.clear(PAPER);
+        let trace = Rgba8::rgb(200, 0, 100);
+        plot(
+            &mut f,
+            10,
+            10,
+            80,
+            40,
+            [(0., 0.25), (1., f64::NAN), (2., 0.75)].into_iter(),
+            0.,
+            1.,
+            false,
+            trace,
+        );
+        let pixel = |x: usize, y: usize| &f.pixels()[(y * 100 + x) * 4..(y * 100 + x + 1) * 4];
+        assert_eq!(pixel(10, 40), &trace.channels());
+        assert_eq!(pixel(90, 20), &trace.channels());
+        for x in 11..90 {
+            for y in 10..=50 {
+                assert_ne!(pixel(x, y), &trace.channels());
+            }
+        }
+    }
+
     #[test]
     fn instrument_numbers_fit_without_printing_nonfinite_solver_values() {
         assert_eq!(instrument_number(f64::NAN, 1), "--");

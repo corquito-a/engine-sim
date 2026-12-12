@@ -9,6 +9,7 @@ pub enum Channel {
     Throttle,
     Flow,
     Dyno,
+    Gear,
 }
 impl Channel {
     pub fn name(self) -> &'static str {
@@ -19,6 +20,7 @@ impl Channel {
             Self::Throttle => "THROTTLE",
             Self::Flow => "EXHAUST FLOW",
             Self::Dyno => "DYNO SWEEP",
+            Self::Gear => "GEAR",
         }
     }
     pub fn unit(self) -> &'static str {
@@ -29,6 +31,7 @@ impl Channel {
             Self::Throttle => "%",
             Self::Flow => "M3/S",
             Self::Dyno => "N.M",
+            Self::Gear => "",
         }
     }
     pub fn value(self, r: &Readout) -> f64 {
@@ -38,6 +41,13 @@ impl Channel {
             Self::Power => r.power,
             Self::Throttle => r.throttle * 100.,
             Self::Flow => r.exhaust_flow,
+            Self::Gear => {
+                if r.gear < 0 {
+                    0.
+                } else {
+                    r.gear as f64 + 1.
+                }
+            }
         }
     }
     pub fn ceiling(self, r: &Readout) -> f64 {
@@ -47,6 +57,21 @@ impl Channel {
             Self::Power => 150.,
             Self::Throttle => 100.,
             Self::Flow => 0.1,
+            Self::Gear => 6.,
+        }
+    }
+    pub fn format_value(self, value: f64) -> String {
+        if !value.is_finite() {
+            return "NO DATA".into();
+        }
+        if self == Self::Gear {
+            if value <= 0. {
+                "N".into()
+            } else {
+                format!("{value:.0}")
+            }
+        } else {
+            format!("{value:.2} {}", self.unit())
         }
     }
     pub fn compatible(self, other: Self) -> bool {
@@ -126,7 +151,7 @@ pub struct Telemetry {
     pub slots: Vec<Channel>,
     pub overlays: Vec<Channel>,
     pub scroll: i32,
-    views: [Presentation; 6],
+    views: [Presentation; 7],
     starter_held: bool,
     pub collapsed: bool,
     load_requested: bool,
@@ -149,10 +174,11 @@ impl Default for Telemetry {
                 Channel::Throttle,
                 Channel::Flow,
                 Channel::Rpm,
+                Channel::Gear,
             ],
             overlays: vec![],
             scroll: 0,
-            views: [Presentation::default(); 6],
+            views: [Presentation::default(); 7],
             starter_held: false,
             collapsed: false,
             load_requested: false,
@@ -987,5 +1013,23 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(ui.scroll, 0);
+    }
+    #[test]
+    fn gear_is_solver_backed_discrete_and_keeps_settings_on_promotion() {
+        let mut ui = Telemetry::default();
+        let r = Readout {
+            gear: -1,
+            ..Default::default()
+        };
+        assert_eq!(Channel::Gear.value(&r), 0.);
+        assert_eq!(Channel::Gear.format_value(1.), "1");
+        assert_eq!(Channel::Gear.format_value(0.), "N");
+        let slot = ui.slots.iter().position(|c| *c == Channel::Gear).unwrap();
+        let view = ui.view(Channel::Gear);
+        assert!(ui.swap(slot));
+        assert_eq!(ui.main, Channel::Gear);
+        assert_eq!(ui.view(Channel::Gear), view);
+        assert!(ui.overlay(Channel::Rpm));
+        assert!(!ui.overlay(Channel::Dyno));
     }
 }
