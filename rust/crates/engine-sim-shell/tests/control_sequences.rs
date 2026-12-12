@@ -328,8 +328,22 @@ fn displayed_channels_use_live_sources_and_correct_engine_conventions() {
         r.fuel_used,
         sim.engine.get_total_volume_fuel_consumed() * 1000.
     );
-    assert_eq!(
-        r.exhaust_flow,
-        sim.get_total_exhaust_flow() / sim.get_timestep()
-    );
+    let expected: f64 = sim
+        .engine
+        .chambers
+        .iter()
+        .map(|c| {
+            let n = c.last_timestep_exhaust_flow();
+            if n == 0. {
+                0.
+            } else {
+                n / sim.get_timestep()
+                    * engine_sim_core::constants::R
+                    * c.exhaust_runner_and_primary.temperature()
+                    / c.exhaust_runner_and_primary.pressure()
+                    * 1000.
+            }
+        })
+        .sum();
+    assert_eq!(r.exhaust_flow, expected);
 }

@@ -91,7 +91,12 @@ impl Layout {
             y: (self.height - h) / 2,
         })
     }
-    pub fn paint(&self, target: &mut Framebuffer, source: &Framebuffer) {
+    pub fn paint(
+        &self,
+        target: &mut Framebuffer,
+        source: &Framebuffer,
+        units: crate::telemetry::UnitSystem,
+    ) {
         target.clear(Rgba8::rgb(58, 80, 94));
         for tile in &self.tiles[..self.count] {
             let mut tile = *tile;
@@ -99,14 +104,9 @@ impl Layout {
             copy_tile(target, source, tile);
         }
         target.fill_rect(0, 0, self.width, 36, Rgba8::rgb(41, 58, 67));
-        console_font::draw(
-            target,
-            12,
-            10,
-            2,
-            "ENGINE SIM / SCROLLABLE F1",
-            Rgba8::WHITE,
-        );
+        console_font::draw(target, 12, 10, 2, "ENGINE SIM / F1", Rgba8::WHITE);
+        target.stroke_rect(self.width - 330, 3, 172, 29, Rgba8::WHITE);
+        console_font::draw(target, self.width - 322, 10, 2, units.label(), Rgba8::WHITE);
         console_font::draw(target, self.width - 150, 10, 2, "TELEMETRY", Rgba8::WHITE);
         target.fill_rect(0, self.height - 24, self.width, 24, Rgba8::rgb(41, 58, 67));
         console_font::draw(
@@ -114,7 +114,7 @@ impl Layout {
             8,
             self.height - 18,
             2,
-            "S START / A IGNITION / W R THROTTLE / D DYNO / WHEEL BACKGROUND",
+            "S START / A IGN / W R THROTTLE / D DYNO / WHEEL SCROLL",
             Rgba8::WHITE,
         );
         target.fill_rect(
@@ -191,6 +191,14 @@ impl Dashboard {
             }
             return self.telemetry.input(p);
         }
+        if p.pressed
+            && (3..32).contains(&p.y)
+            && (self.width as i32 - 330..self.width as i32 - 158).contains(&p.x)
+        {
+            self.telemetry.units.toggle();
+            self.telemetry.cancel_pointer();
+            return vec![];
+        }
         if p.pressed && p.y < 36 && p.x >= self.width as i32 - 154 {
             self.telemetry.collapsed = !self.telemetry.collapsed;
             self.telemetry.cancel_pointer();
@@ -242,6 +250,36 @@ impl Dashboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unit_button_hitboxes_work_at_compact_and_scaled_desktop_sizes() {
+        use crate::telemetry::UnitSystem;
+        let mut d = Dashboard::new(640, 480, crate::dashboard::Colours::default_palette());
+        d.input(Pointer {
+            x: 320,
+            y: 15,
+            pressed: true,
+            ..Default::default()
+        });
+        assert_eq!(d.telemetry.units, UnitSystem::Imperial);
+        d.resize(1920, 1080);
+        assert_eq!(d.telemetry.units, UnitSystem::Imperial);
+        let v = crate::viewport::Viewport::new(1920, 1080);
+        d.input(Pointer {
+            x: (v.left + 830 * v.width / 1280) as i32,
+            y: (v.top + 60 * v.height / 800) as i32,
+            pressed: true,
+            ..Default::default()
+        });
+        assert_eq!(d.telemetry.units, UnitSystem::Metric);
+        d.telemetry.settings = Some(crate::telemetry::Channel::Flow);
+        d.input(Pointer {
+            x: (v.left + 830 * v.width / 1280) as i32,
+            y: (v.top + 60 * v.height / 800) as i32,
+            pressed: true,
+            ..Default::default()
+        });
+        assert_eq!(d.telemetry.units, UnitSystem::Metric);
+    }
     #[test]
     fn resize_sweep_preserves_card_bounds_and_hit_testing() {
         for width in (640..1280).step_by(13) {

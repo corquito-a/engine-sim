@@ -159,10 +159,15 @@ retain their diagnostic fallback for compatibility.
 
 Throttle display is opening: 0% closed, 100% open. The engine's internal closure
 convention is inverted only at the dashboard readout, not in controls/physics.
-Exhaust flow is signed mol/s over the LAST PHYSICS TIMESTEP: the underlying
-getter returns moles per step, not the previously labelled m3/s. Small nonzero
-values use scientific notation and true signed zero is displayed unsigned.
-Real negative transfer/backflow and timestep pulsation are not suppressed.
+Exhaust flow is signed actual L/s (CFM in imperial mode), not standard L/s or
+SCFM. The core getter returns moles per step, not the previously labelled m3/s.
+For each cylinder, the display estimates volume using n*R*T/P at that cylinder's
+exhaust runner's live pressure and temperature, divided by the last PHYSICS
+TIMESTEP, then sums the runner rates. This is a last-step snapshot estimate,
+not an integrated volume meter or tailpipe measurement; rapidly changing gas
+conditions can affect it. It is not an engine-frame average. Invalid nonzero
+flow conditions show NO DATA. Small nonzero values use scientific notation;
+true signed zero is displayed unsigned. Backflow/pulsation are not suppressed.
 
 Additional telemetry: vehicle speed (km/h), absolute manifold pressure (kPa),
 intake air/fuel mass ratio (NO DATA when unavailable), clutch pressure (%), and
@@ -173,3 +178,24 @@ actual vehicle speed, configured transmission gear count and selected gear.
 Neutral uses the centre rail; no reverse gear is invented. Custom gearboxes
 above eight ratios show the selected eight-ratio page. An unavailable gearbox
 shows N/A. The gate is an indicator, not a click-to-shift control.
+
+Metric / imperial display switch (development)
+---------------------------------------------
+Click UNITS in the desktop header or the pinned compact header. Metric is the
+default. The preference stays across resizing and engine reloads in this session;
+it is not yet persisted between program launches. Dials, current values, numeric
+views, legends, range/settings labels and retained/held dyno values use the same
+selection. History and simulation state are never converted in place; changing
+units cannot shift, reset or rescale stored physical samples or alter controls.
+Plots retain canonical coordinates; their labelled bounds are converted by the
+same linear factors as their readings.
+
+Metric          Imperial
+km/h            mph (1 mile = 1.609344 km)
+N.m             lb.ft
+kW              mechanical hp (1 hp = 745.6998715822702 W)
+L/s, actual     CFM, actual (1 ft3 = 28.316846592 L)
+kPa absolute    psi absolute (not boost/gauge pressure)
+L, fuel used    US gal (1 US gallon = 3.785411784 L)
+RPM, percentages, AFR and gear numbering are unchanged. No UK gallon or SCFM
+conversion is implied by the IMPERIAL button label.

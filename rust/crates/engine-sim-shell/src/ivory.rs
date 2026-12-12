@@ -1,6 +1,6 @@
 //! Approved F1 console renderer. Only simulator-published channels are drawn.
 use crate::console_font;
-use crate::telemetry::{Channel, Telemetry};
+use crate::telemetry::{Channel, Telemetry, UnitSystem};
 use crate::{Dashboard, Framebuffer, History, Readout, Rgba8};
 // Lazily allocated, fixed-size scratch storage. It belongs to the dashboard,
 // not global state, and is reused only by its single-threaded draw call.
@@ -239,13 +239,22 @@ fn plot(
     }
 }
 #[allow(clippy::too_many_arguments)]
-fn current_readout(f: &mut Framebuffer, x: i32, y: i32, width: i32, c: Channel, r: &Readout) {
-    let number = if !c.value(r).is_finite() {
+fn current_readout(
+    f: &mut Framebuffer,
+    x: i32,
+    y: i32,
+    width: i32,
+    c: Channel,
+    r: &Readout,
+    units: UnitSystem,
+) {
+    let value = units.convert(c, c.value(r));
+    let number = if !value.is_finite() {
         "NO DATA".into()
     } else if c == Channel::Gear {
-        c.format_value(c.value(r))
+        units.format_value(c, c.value(r))
     } else {
-        instrument_number(c.value(r), if c == Channel::Rpm { 0 } else { 2 })
+        instrument_number(value, if c == Channel::Rpm { 0 } else { 2 })
     };
     let number = console_font::elide(2, &number, width);
     text(
@@ -255,7 +264,7 @@ fn current_readout(f: &mut Framebuffer, x: i32, y: i32, width: i32, c: Channel, 
         2,
         &number,
     );
-    let unit = console_font::elide(1, c.unit(), width);
+    let unit = console_font::elide(1, units.unit(c), width);
     text(
         f,
         x + width - console_font::width(1, &unit),
@@ -367,9 +376,9 @@ fn channel_plot(
                 2,
                 &format!(
                     "{}..{} {}",
-                    instrument_number(min, 1),
-                    instrument_number(max, 1),
-                    c.unit()
+                    instrument_number(ui.units.convert(c, min), 1),
+                    instrument_number(ui.units.convert(c, max), 1),
+                    ui.units.unit(c)
                 ),
                 w,
             ),
@@ -378,6 +387,7 @@ fn channel_plot(
 }
 impl Dashboard {
     fn draw_primary(&self, f: &mut Framebuffer, r: &Readout, history: &History, width: i32) {
+        let units = self.telemetry.units;
         plate(f, 12, 466, width, 214, self.telemetry.main.name());
         if self.telemetry.view(self.telemetry.main).trace {
             channel_plot(
@@ -418,7 +428,10 @@ impl Dashboard {
             let value = self
                 .telemetry
                 .readout(self.telemetry.main, r, history)
-                .map_or_else(|| "NO DATA".into(), |v| self.telemetry.main.format_value(v));
+                .map_or_else(
+                    || "NO DATA".into(),
+                    |v| units.format_value(self.telemetry.main, v),
+                );
             text(f, 60, 560, 4, &value);
         }
         let value_x = width - 112;
@@ -442,26 +455,38 @@ impl Dashboard {
             if let Some(c) = c {
                 let y = 532 + i as i32 * 36;
                 text(f, value_x, y, 1, c.name());
-                current_readout(f, value_x, y + 10, 108, c, r);
+                current_readout(f, value_x, y + 10, 108, c, r, self.telemetry.units);
             }
         }
         let (low, high) = self
             .telemetry
             .bounds(self.telemetry.main, r, history, false);
+        let (low, high) = (
+            units.convert(self.telemetry.main, low),
+            units.convert(self.telemetry.main, high),
+        );
         let mut legend = format!(
             "{} {low:.1} TO {high:.1} {}",
             self.telemetry.main.name(),
-            self.telemetry.main.unit()
+            units.unit(self.telemetry.main)
         );
         if self.telemetry.main == Channel::Dyno {
             let (low, high) = self.telemetry.bounds(Channel::Power, r, history, true);
-            legend.push_str(&format!(" / POWER {low:.1} TO {high:.1} KW"));
+            let (low, high) = (
+                units.convert(Channel::Power, low),
+                units.convert(Channel::Power, high),
+            );
+            legend.push_str(&format!(
+                " / POWER {low:.1} TO {high:.1} {}",
+                units.unit(Channel::Power)
+            ));
         }
         let mut legends = vec![(legend, SLATE)];
         for (i, c) in self.telemetry.overlays.iter().enumerate() {
             let (low, high) = self.telemetry.bounds(*c, r, history, false);
+            let (low, high) = (units.convert(*c, low), units.convert(*c, high));
             legends.push((
-                format!("{} {low:.1} TO {high:.1} {}", c.name(), c.unit()),
+                format!("{} {low:.1} TO {high:.1} {}", c.name(), units.unit(*c)),
                 if i == 0 {
                     ACCENT
                 } else {
@@ -502,6 +527,7 @@ impl Dashboard {
         );
     }
     pub(crate) fn draw_ivory(&self, target: &mut Framebuffer, r: &Readout, history: &History) {
+        let units = self.telemetry.units;
         let compact = crate::responsive::compact(target.width(), target.height());
         let layout = compact.then(|| {
             crate::responsive::Layout::new(
@@ -579,6 +605,8 @@ impl Dashboard {
         f.fill_rect(1010, 72, 250, 30, PAPER);
         f.stroke_rect(1010, 72, 250, 30, GRID);
         text(&mut f, 1022, 82, 2, "LOAD ENGINE...");
+        f.stroke_rect(820, 46, 170, 30, GRID);
+        console_font::draw(&mut f, 832, 57, 2, units.label(), PAPER);
         plate(&mut f, 12, 112, 458, 344, "ENGINE INSTRUMENTS");
         plate(&mut f, 480, 112, 458, 344, "ENGINE CONFIGURATION");
         dial(
@@ -597,11 +625,14 @@ impl Dashboard {
             352,
             235,
             70,
-            r.speed,
+            units.convert(Channel::Speed, r.speed),
             0.,
-            self.telemetry.range(Channel::Speed, r, history),
+            units.convert(
+                Channel::Speed,
+                self.telemetry.range(Channel::Speed, r, history),
+            ),
             "SPEED",
-            "KM/H",
+            units.unit(Channel::Speed),
         );
         gear_gate(&mut f, r);
         dial(
@@ -609,22 +640,34 @@ impl Dashboard {
             130,
             373,
             70,
-            r.torque,
-            -self.telemetry.range(Channel::Torque, r, history),
-            self.telemetry.range(Channel::Torque, r, history),
+            units.convert(Channel::Torque, r.torque),
+            -units.convert(
+                Channel::Torque,
+                self.telemetry.range(Channel::Torque, r, history),
+            ),
+            units.convert(
+                Channel::Torque,
+                self.telemetry.range(Channel::Torque, r, history),
+            ),
             "TORQUE",
-            "N.M",
+            units.unit(Channel::Torque),
         );
         dial(
             &mut f,
             352,
             373,
             70,
-            r.power,
-            -self.telemetry.range(Channel::Power, r, history),
-            self.telemetry.range(Channel::Power, r, history),
+            units.convert(Channel::Power, r.power),
+            -units.convert(
+                Channel::Power,
+                self.telemetry.range(Channel::Power, r, history),
+            ),
+            units.convert(
+                Channel::Power,
+                self.telemetry.range(Channel::Power, r, history),
+            ),
             "POWER",
-            "KW",
+            units.unit(Channel::Power),
         );
         console_font::draw(
             &mut f,
@@ -654,7 +697,13 @@ impl Dashboard {
                 text(&mut panel, 2, top + 2, 2, ":");
                 text(&mut panel, 22, top + 2, 2, c.name());
                 if view.numeric {
-                    text(&mut panel, 2, top + 20, 2, &c.format_value(c.value(r)));
+                    text(
+                        &mut panel,
+                        2,
+                        top + 20,
+                        2,
+                        &units.format_value(*c, c.value(r)),
+                    );
                 }
                 text(&mut panel, 275, top + 2, 2, "...");
                 if view.trace {
@@ -675,7 +724,7 @@ impl Dashboard {
                 }
                 panel.line(196, top + 46, 196, top + view.height - 30, GRID);
                 text(&mut panel, 204, top + 48, 1, "CURRENT");
-                current_readout(&mut panel, 202, top + 63, 94, *c, r);
+                current_readout(&mut panel, 202, top + 63, 94, *c, r, units);
                 let y = top + view.height - 25;
                 for (x, label) in [
                     (0, "UP"),
@@ -783,7 +832,7 @@ impl Dashboard {
             }
         }
         if let Some(layout) = layout.as_ref() {
-            layout.paint(target, &f);
+            layout.paint(target, &f, units);
         }
         if self.telemetry.recent_open {
             let height = (self.telemetry.recent.len().max(1) * 26) as i32;
@@ -848,7 +897,8 @@ impl Dashboard {
             text(&mut f, 575, 326, 2, &format!("{} PX", v.height));
             text(&mut f, 420, 452, 2, &{
                 let (low, high) = self.telemetry.bounds(c, r, history, false);
-                format!("RANGE {low:.3} TO {high:.3} {}", c.unit())
+                let (low, high) = (units.convert(c, low), units.convert(c, high));
+                format!("RANGE {low:.3} TO {high:.3} {}", units.unit(c))
             });
             text(
                 &mut f,
@@ -1000,7 +1050,7 @@ mod tests {
         assert_eq!(instrument_number(-0., 2), "0.00");
         assert_eq!(instrument_number(0.000_012, 2), "1.2e-5");
         assert_eq!(instrument_number(-0.000_012, 2), "-1.2e-5");
-        assert_eq!(Channel::Flow.unit(), "MOL/S");
+        assert_eq!(Channel::Flow.unit(), "L/S");
         assert!(Channel::Flow.format_value(-0.).starts_with("0.00"));
         assert!(Channel::Flow.format_value(0.000_012).contains("e-5"));
     }
@@ -1031,6 +1081,11 @@ mod tests {
             history.push(&r);
             for d in [&mut cached, &mut reference] {
                 d.resize(w, h);
+                d.telemetry.units = if i % 2 == 0 {
+                    UnitSystem::Metric
+                } else {
+                    UnitSystem::Imperial
+                };
                 d.telemetry.collapsed = i % 3 == 0;
                 d.telemetry.settings = (i % 3 == 1).then_some(Channel::Torque);
                 d.telemetry.overlays = if i % 2 == 0 {
