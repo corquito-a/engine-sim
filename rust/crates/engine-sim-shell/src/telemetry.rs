@@ -1,0 +1,991 @@
+//! Device-independent F1 channel inventory, exact swaps and pointer hit testing.
+use crate::Readout;
+use engine_sim_app::input::Key;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    Rpm,
+    Torque,
+    Power,
+    Throttle,
+    Flow,
+    Dyno,
+}
+impl Channel {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Rpm => "ENGINE SPEED",
+            Self::Torque => "TORQUE",
+            Self::Power => "POWER",
+            Self::Throttle => "THROTTLE",
+            Self::Flow => "EXHAUST FLOW",
+            Self::Dyno => "DYNO SWEEP",
+        }
+    }
+    pub fn unit(self) -> &'static str {
+        match self {
+            Self::Rpm => "RPM",
+            Self::Torque => "N.M",
+            Self::Power => "KW",
+            Self::Throttle => "%",
+            Self::Flow => "M3/S",
+            Self::Dyno => "N.M",
+        }
+    }
+    pub fn value(self, r: &Readout) -> f64 {
+        match self {
+            Self::Rpm => r.rpm,
+            Self::Torque | Self::Dyno => r.torque,
+            Self::Power => r.power,
+            Self::Throttle => r.throttle * 100.,
+            Self::Flow => r.exhaust_flow,
+        }
+    }
+    pub fn ceiling(self, r: &Readout) -> f64 {
+        match self {
+            Self::Rpm => crate::dashboard::rev_scale(r.redline),
+            Self::Torque | Self::Dyno => 300.,
+            Self::Power => 150.,
+            Self::Throttle => 100.,
+            Self::Flow => 0.1,
+        }
+    }
+    pub fn compatible(self, other: Self) -> bool {
+        (self == Self::Dyno) == (other == Self::Dyno)
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+fn automatic_range(base: f64, peak: f64) -> f64 {
+    if peak <= base {
+        return base;
+    }
+    let value = (peak + peak / 10.).min(f64::MAX);
+    let magnitude = 10f64.powf(value.log10().floor());
+    let normalized = value / magnitude;
+    let rounded = magnitude
+        * if normalized <= 1. {
+            1.
+        } else if normalized <= 2. {
+            2.
+        } else if normalized <= 5. {
+            5.
+        } else {
+            10.
+        };
+    if rounded.is_finite() {
+        rounded
+    } else {
+        value
+    }
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Pointer {
+    pub x: i32,
+    pub y: i32,
+    pub down: bool,
+    pub pressed: bool,
+    pub wheel: i32,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Presentation {
+    pub trace: bool,
+    pub numeric: bool,
+    /// None is automatic; otherwise a percentage of the channel base range.
+    pub range_percent: Option<u16>,
+    /// Zero means all retained history. Overlays always use the main window.
+    pub window_seconds: u16,
+    pub height: i32,
+}
+impl Default for Presentation {
+    fn default() -> Self {
+        Self {
+            trace: true,
+            numeric: true,
+            range_percent: None,
+            window_seconds: 10,
+            height: 132,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DynoAction {
+    Previous,
+    Next,
+    New,
+    Clear,
+}
+#[derive(Clone, Debug)]
+enum Drag {
+    Scrollbar { offset: i32 },
+    Channel { channel: Channel },
+}
+#[derive(Clone, Debug)]
+pub struct Telemetry {
+    pub main: Channel,
+    pub slots: Vec<Channel>,
+    pub overlays: Vec<Channel>,
+    pub scroll: i32,
+    views: [Presentation; 6],
+    starter_held: bool,
+    pub collapsed: bool,
+    load_requested: bool,
+    dyno_action: Option<DynoAction>,
+    pub recent: Vec<String>,
+    pub recent_open: bool,
+    recent_requested: Option<String>,
+    pub settings: Option<Channel>,
+    drag: Option<Drag>,
+    cover_open: f64,
+    cover_target: bool,
+}
+impl Default for Telemetry {
+    fn default() -> Self {
+        Self {
+            main: Channel::Dyno,
+            slots: vec![
+                Channel::Torque,
+                Channel::Power,
+                Channel::Throttle,
+                Channel::Flow,
+                Channel::Rpm,
+            ],
+            overlays: vec![],
+            scroll: 0,
+            views: [Presentation::default(); 6],
+            starter_held: false,
+            collapsed: false,
+            load_requested: false,
+            dyno_action: None,
+            recent: Vec::new(),
+            recent_open: false,
+            recent_requested: None,
+            settings: None,
+            drag: None,
+            cover_open: 0.,
+            cover_target: false,
+        }
+    }
+}
+impl Telemetry {
+    pub fn record_engine(&mut self, path: &str) {
+        self.recent.retain(|p| p != path);
+        self.recent.insert(0, path.into());
+        self.recent.truncate(8);
+        self.recent_open = false;
+    }
+    pub fn take_recent_request(&mut self) -> Option<String> {
+        self.recent_requested.take()
+    }
+    pub fn cycle_view(&mut self, c: Channel) {
+        let v = &mut self.views[c.index()];
+        (v.trace, v.numeric) = match (v.trace, v.numeric) {
+            (true, true) => (false, true),
+            (false, true) => (true, false),
+            _ => (true, true),
+        };
+    }
+    pub fn range(&self, c: Channel, r: &Readout, history: &crate::History) -> f64 {
+        let base = c.ceiling(r);
+        if let Some(percent) = self.view(c).range_percent {
+            return base * percent as f64 / 100.;
+        }
+        let peak = if c == Channel::Dyno {
+            history
+                .dyno_points()
+                .map(|p| p.1.abs())
+                .filter(|v| v.is_finite())
+                .fold(0., f64::max)
+        } else {
+            history
+                .samples()
+                .map(|r| c.value(r).abs())
+                .filter(|v| v.is_finite())
+                .fold(0., f64::max)
+        };
+        automatic_range(base, peak)
+    }
+
+    /// Keep the simulator's torque/power sign convention visible. A constraint
+    /// driving against the crank can publish negative torque; never flatten it.
+    pub fn bounds(
+        &self,
+        c: Channel,
+        r: &Readout,
+        history: &crate::History,
+        dyno_power: bool,
+    ) -> (f64, f64) {
+        let max;
+        let negative;
+        if dyno_power {
+            let peak = history
+                .dyno_points()
+                .map(|p| p.2.abs())
+                .filter(|p| p.is_finite())
+                .fold(0., f64::max);
+            max = if let Some(percent) = self.view(c).range_percent {
+                c.ceiling(r) * percent as f64 / 100.
+            } else {
+                automatic_range(c.ceiling(r), peak)
+            };
+            negative = history.dyno_points().any(|p| p.2 < 0.);
+        } else {
+            max = self.range(c, r, history);
+            negative = if c == Channel::Dyno {
+                history.dyno_points().any(|p| p.1 < 0.)
+            } else {
+                history.samples().any(|r| c.value(r) < 0.)
+            };
+        }
+        (if negative { -max } else { 0. }, max)
+    }
+    pub fn readout(&self, c: Channel, r: &Readout, history: &crate::History) -> Option<f64> {
+        let value = if c == Channel::Dyno {
+            history.dyno_latest_point().map(|p| p.1)
+        } else {
+            Some(c.value(r))
+        };
+        value.filter(|v| v.is_finite())
+    }
+    pub fn take_dyno_action(&mut self) -> Option<DynoAction> {
+        self.dyno_action.take()
+    }
+    pub fn take_load_request(&mut self) -> bool {
+        std::mem::take(&mut self.load_requested)
+    }
+    fn cancel_drag(&mut self) {
+        self.starter_held = false;
+        self.drag = None;
+    }
+    pub fn cancel_pointer(&mut self) {
+        self.starter_held = false;
+        self.drag = None;
+        self.settings = None;
+        self.recent_open = false;
+    }
+    pub fn advance_cover(&mut self, engaged: bool, seconds: f64) {
+        self.cover_target = engaged;
+        let step = if seconds.is_finite() {
+            seconds.clamp(0., 0.1) / 0.35
+        } else {
+            0.
+        };
+        self.cover_open = if engaged {
+            (self.cover_open + step).min(1.)
+        } else {
+            (self.cover_open - step).max(0.)
+        };
+    }
+    pub fn cover_fraction(&self, engaged: bool) -> f64 {
+        let v = if engaged == self.cover_target {
+            self.cover_open
+        } else if engaged {
+            1.
+        } else {
+            0.
+        };
+        v * v * (3. - 2. * v)
+    }
+    pub fn scrollbar(&self) -> (i32, i32) {
+        let max = self.max_scroll();
+        let height = (500 * 500 / (500 + max)).max(20);
+        let top = 154
+            + if max > 0 {
+                self.scroll * (500 - height) / max
+            } else {
+                0
+            };
+        (top, height)
+    }
+    pub fn view(&self, c: Channel) -> Presentation {
+        self.views[c.index()]
+    }
+    pub fn swap(&mut self, slot: usize) -> bool {
+        if slot >= self.slots.len() {
+            return false;
+        }
+        std::mem::swap(&mut self.main, &mut self.slots[slot]);
+        let main = self.main;
+        self.overlays.retain(|c| *c != main && c.compatible(main));
+        true
+    }
+    pub fn reorder(&mut self, from: usize, to: usize) -> bool {
+        if from >= self.slots.len() || to >= self.slots.len() {
+            return false;
+        }
+        let c = self.slots.remove(from);
+        self.slots.insert(to, c);
+        true
+    }
+    pub fn overlay(&mut self, c: Channel) -> bool {
+        if let Some(i) = self.overlays.iter().position(|a| *a == c) {
+            self.overlays.remove(i);
+            return true;
+        }
+        if c == self.main || !self.main.compatible(c) || self.overlays.len() >= 2 {
+            return false;
+        }
+        self.overlays.push(c);
+        true
+    }
+    pub fn max_scroll(&self) -> i32 {
+        (self.slots.iter().map(|c| self.view(*c).height).sum::<i32>() - 500).max(0)
+    }
+    pub fn row_top(&self, index: usize) -> i32 {
+        154 - self.scroll
+            + self
+                .slots
+                .iter()
+                .take(index)
+                .map(|c| self.view(*c).height)
+                .sum::<i32>()
+    }
+    /// Logical 1280x800 coordinates shared with the renderer. Returns normal
+    /// application keys: mouse and keyboard use the same controller safety path.
+    pub fn input(&mut self, p: Pointer) -> Vec<Key> {
+        let mut keys = Vec::new();
+        if self.recent_open {
+            if p.pressed {
+                if (1010..1260).contains(&p.x) && p.y >= 72 {
+                    let row = ((p.y - 72) / 26) as usize;
+                    if let Some(path) = self.recent.get(row) {
+                        self.recent_requested = Some(path.clone());
+                    }
+                }
+                self.recent_open = false;
+                self.starter_held = false;
+            }
+            return keys;
+        }
+        if let Some(c) = self.settings {
+            if p.pressed {
+                if !(390..890).contains(&p.x)
+                    || !(210..550).contains(&p.y)
+                    || ((730..860).contains(&p.x) && (505..540).contains(&p.y))
+                {
+                    self.settings = None;
+                } else if (420..860).contains(&p.x) {
+                    if (270..302).contains(&p.y) {
+                        self.cycle_view(c);
+                    }
+                    if c == Channel::Dyno && (405..437).contains(&p.y) {
+                        self.dyno_action = Some(if p.x < 550 {
+                            DynoAction::Previous
+                        } else if p.x < 730 {
+                            DynoAction::Next
+                        } else {
+                            DynoAction::New
+                        });
+                    }
+                    if c == Channel::Dyno && p.x < 550 && (505..540).contains(&p.y) {
+                        self.dyno_action = Some(DynoAction::Clear);
+                    }
+                    let v = &mut self.views[c.index()];
+                    if (315..347).contains(&p.y) {
+                        if p.x < 550 {
+                            v.height = (v.height - 24).max(132);
+                        } else if p.x >= 730 {
+                            v.height = (v.height + 24).min(252);
+                        }
+                    }
+                    if (360..392).contains(&p.y) {
+                        if p.x < 550 {
+                            v.range_percent = Some((v.range_percent.unwrap_or(100) / 2).max(25));
+                        } else if p.x >= 730 {
+                            v.range_percent = Some((v.range_percent.unwrap_or(100) * 2).min(1600));
+                        } else {
+                            v.range_percent = None;
+                        }
+                    }
+                    if c != Channel::Dyno && (405..437).contains(&p.y) {
+                        v.window_seconds = if p.x < 550 {
+                            2
+                        } else if p.x < 730 {
+                            10
+                        } else {
+                            0
+                        };
+                    }
+                }
+                self.scroll = self.scroll.clamp(0, self.max_scroll());
+            }
+            return keys;
+        }
+        if p.pressed && (1010..1260).contains(&p.x) && (44..69).contains(&p.y) {
+            self.recent_open = true;
+            self.starter_held = false;
+            return keys;
+        }
+        if self.main == Channel::Dyno && p.pressed && (473..493).contains(&p.y) {
+            self.dyno_action = match p.x {
+                380..=459 => Some(DynoAction::Previous),
+                470..=549 => Some(DynoAction::Next),
+                560..=639 => Some(DynoAction::New),
+                650..=729 => Some(DynoAction::Clear),
+                _ => None,
+            };
+            if self.dyno_action.is_some() {
+                self.cancel_drag();
+                return keys;
+            }
+        }
+        let settings_x = if self.collapsed { 1140 } else { 810 };
+        if p.pressed && (settings_x..settings_x + 120).contains(&p.x) && (473..493).contains(&p.y) {
+            self.settings = Some(self.main);
+            self.cancel_drag();
+            return keys;
+        }
+        if p.pressed && (1010..1260).contains(&p.x) && (72..102).contains(&p.y) {
+            self.load_requested = true;
+            self.cancel_pointer();
+            return keys;
+        }
+        if p.pressed && (1228..1266).contains(&p.x) && (116..145).contains(&p.y) {
+            self.collapsed = !self.collapsed;
+            self.cancel_pointer();
+            return keys;
+        }
+        if let Some(drag) = self.drag.take() {
+            match drag {
+                Drag::Scrollbar { offset } if p.down => {
+                    let (_, height) = self.scrollbar();
+                    self.scroll = ((p.y - 154 - offset).clamp(0, 500 - height) * self.max_scroll()
+                        / (500 - height).max(1))
+                    .clamp(0, self.max_scroll());
+                    self.drag = Some(Drag::Scrollbar { offset });
+                }
+                Drag::Channel { channel } => {
+                    if !p.down {
+                        if (958..1254).contains(&p.x) && (154..654).contains(&p.y) {
+                            if let (Some(from), Some(to)) = (
+                                self.slots.iter().position(|c| *c == channel),
+                                (0..self.slots.len()).find(|i| {
+                                    let top = self.row_top(*i);
+                                    p.y >= top && p.y < top + self.view(self.slots[*i]).height
+                                }),
+                            ) {
+                                self.reorder(from, to);
+                            }
+                        }
+                    } else {
+                        self.drag = Some(Drag::Channel { channel });
+                    }
+                }
+                _ => {}
+            }
+            return keys;
+        }
+        if !self.collapsed && p.pressed && (1254..1268).contains(&p.x) && (154..654).contains(&p.y)
+        {
+            let (top, height) = self.scrollbar();
+            let offset = if (top..top + height).contains(&p.y) {
+                p.y - top
+            } else {
+                height / 2
+            };
+            self.scroll = ((p.y - 154 - offset).clamp(0, 500 - height) * self.max_scroll()
+                / (500 - height).max(1))
+            .clamp(0, self.max_scroll());
+            self.drag = Some(Drag::Scrollbar { offset });
+            return keys;
+        }
+        if !self.collapsed && p.pressed && (958..980).contains(&p.x) && (154..654).contains(&p.y) {
+            if let Some(i) = (0..self.slots.len())
+                .find(|i| (self.row_top(*i)..self.row_top(*i) + 18).contains(&p.y))
+            {
+                self.drag = Some(Drag::Channel {
+                    channel: self.slots[i],
+                });
+                return keys;
+            }
+        }
+        if p.pressed && (38..84).contains(&p.y) {
+            if (502..586).contains(&p.x) {
+                keys.push(Key::A)
+            }
+            if (700..790).contains(&p.x) {
+                keys.push(Key::D)
+            }
+        }
+        if p.pressed {
+            self.starter_held = (600..686).contains(&p.x) && (38..84).contains(&p.y)
+        }
+        self.starter_held &= p.down;
+        if self.starter_held {
+            keys.push(Key::S)
+        }
+        if !self.collapsed && p.pressed && (980..1254).contains(&p.x) && (154..654).contains(&p.y) {
+            if let Some(i) = (0..self.slots.len())
+                .find(|i| (self.row_top(*i)..self.row_top(*i) + 18).contains(&p.y))
+            {
+                self.settings = Some(self.slots[i]);
+                self.cancel_drag();
+                return keys;
+            }
+        }
+        if !self.collapsed && (948..1254).contains(&p.x) && (154..654).contains(&p.y) {
+            self.scroll = self
+                .scroll
+                .saturating_sub(p.wheel.saturating_mul(36))
+                .clamp(0, self.max_scroll());
+            if p.pressed {
+                for i in 0..self.slots.len() {
+                    let top = self.row_top(i);
+                    let c = self.slots[i];
+                    let bottom = top + self.view(c).height;
+                    if (bottom - 25..bottom - 3).contains(&p.y) {
+                        match p.x - 10 {
+                            950..=985 => {
+                                if i > 0 {
+                                    self.reorder(i, i - 1);
+                                }
+                            }
+                            986..=1021 => {
+                                self.reorder(i, i + 1);
+                            }
+                            1022..=1070 => {
+                                self.cycle_view(c);
+                            }
+                            1071..=1110 => {
+                                let v = &mut self.views[c.index()];
+                                v.height = if v.height == 132 { 180 } else { 132 };
+                            }
+                            1111..=1188 => {
+                                self.overlay(c);
+                            }
+                            1189..=1260 => {
+                                self.swap(i);
+                            }
+                            _ => {}
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        self.scroll = self.scroll.clamp(0, self.max_scroll());
+        keys
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn swaps_are_exact_and_reversible() {
+        let mut s = Telemetry::default();
+        let old = s.slots.clone();
+        let main = s.main;
+        s.swap(3);
+        assert_eq!(s.main, old[3]);
+        assert_eq!(s.slots[3], main);
+        s.swap(3);
+        assert_eq!(s.main, main);
+        assert_eq!(s.slots, old);
+        assert!(!s.swap(9));
+    }
+    #[test]
+    fn overlays_preserve_domains_and_inventory() {
+        let mut s = Telemetry::default();
+        s.swap(4);
+        assert!(s.overlay(Channel::Power));
+        assert!(!s.overlay(Channel::Dyno));
+        assert!(s.overlay(Channel::Torque));
+        assert!(!s.overlay(Channel::Throttle));
+        s.swap(4);
+        assert!(s.overlays.is_empty());
+        assert_eq!(s.main, Channel::Dyno);
+    }
+    #[test]
+    fn reorder_and_settings_follow_channel() {
+        let mut s = Telemetry::default();
+        s.views[Channel::Torque.index()].trace = false;
+        assert!(s.reorder(0, 3));
+        assert_eq!(s.slots[3], Channel::Torque);
+        s.swap(3);
+        assert!(!s.view(s.main).trace);
+        assert!(!s.reorder(8, 0));
+    }
+    #[test]
+    fn input_scrolls_only_telemetry_and_clamps() {
+        let mut s = Telemetry::default();
+        s.input(Pointer {
+            x: 500,
+            y: 300,
+            wheel: -50,
+            ..Pointer::default()
+        });
+        assert_eq!(s.scroll, 0);
+        s.input(Pointer {
+            x: 1000,
+            y: 300,
+            wheel: -50,
+            ..Pointer::default()
+        });
+        assert_eq!(s.scroll, s.max_scroll());
+    }
+    #[test]
+    fn mouse_starter_releases_and_toggles_are_edges() {
+        let mut s = Telemetry::default();
+        assert_eq!(
+            s.input(Pointer {
+                x: 630,
+                y: 50,
+                pressed: true,
+                down: true,
+                ..Pointer::default()
+            }),
+            vec![Key::S]
+        );
+        assert!(s.input(Pointer::default()).is_empty());
+        assert_eq!(
+            s.input(Pointer {
+                x: 730,
+                y: 50,
+                pressed: true,
+                down: true,
+                ..Pointer::default()
+            }),
+            vec![Key::D]
+        );
+        assert!(s
+            .input(Pointer {
+                x: 730,
+                y: 50,
+                down: true,
+                ..Pointer::default()
+            })
+            .is_empty());
+    }
+
+    #[test]
+    fn displayed_swap_button_hits_its_exact_originating_slot_after_scrolling() {
+        let mut s = Telemetry::default();
+        s.input(Pointer {
+            x: 1000,
+            y: 300,
+            wheel: -2,
+            ..Pointer::default()
+        });
+        let index = 2;
+        let channel = s.slots[index];
+        let main = s.main;
+        let y = s.row_top(index) + s.view(channel).height - 15;
+        s.input(Pointer {
+            x: 1220,
+            y,
+            pressed: true,
+            ..Pointer::default()
+        });
+        assert_eq!(s.main, channel);
+        assert_eq!(s.slots[index], main);
+    }
+    #[test]
+    fn presentation_buttons_and_arrow_targets_match_drawn_positions() {
+        let mut s = Telemetry::default();
+        let c = s.slots[0];
+        let y = s.row_top(0) + s.view(c).height - 15;
+        s.input(Pointer {
+            x: 1045,
+            y,
+            pressed: true,
+            ..Pointer::default()
+        });
+        assert!(!s.view(c).trace);
+        s.input(Pointer {
+            x: 1100,
+            y,
+            pressed: true,
+            ..Pointer::default()
+        });
+        assert_eq!(s.view(c).height, 180);
+        let y = s.row_top(0) + s.view(c).height - 15;
+        s.input(Pointer {
+            x: 1000,
+            y,
+            pressed: true,
+            ..Pointer::default()
+        });
+        assert_eq!(s.slots[1], c);
+    }
+
+    #[test]
+    fn load_button_has_one_consumable_request_and_cancels_starter() {
+        let mut s = Telemetry::default();
+        s.input(Pointer {
+            x: 630,
+            y: 50,
+            pressed: true,
+            down: true,
+            ..Default::default()
+        });
+        assert!(s
+            .input(Pointer {
+                x: 1100,
+                y: 85,
+                pressed: true,
+                down: true,
+                ..Default::default()
+            })
+            .is_empty());
+        assert!(s.take_load_request());
+        assert!(!s.take_load_request());
+        assert!(s
+            .input(Pointer {
+                down: true,
+                ..Default::default()
+            })
+            .is_empty());
+    }
+    #[test]
+    fn cover_animates_remains_open_and_can_reverse_without_jumping() {
+        let mut s = Telemetry::default();
+        assert_eq!(s.cover_fraction(false), 0.);
+        s.advance_cover(true, 0.1);
+        let halfway = s.cover_fraction(true);
+        assert!(halfway > 0. && halfway < 1.);
+        s.advance_cover(false, 0.01);
+        assert!(s.cover_fraction(false) < halfway);
+        for _ in 0..5 {
+            s.advance_cover(true, 0.1);
+        }
+        assert_eq!(s.cover_fraction(true), 1.);
+        s.advance_cover(true, 0.1);
+        assert_eq!(s.cover_fraction(true), 1.);
+        for _ in 0..5 {
+            s.advance_cover(false, 0.1);
+        }
+        assert_eq!(s.cover_fraction(false), 0.);
+        s.advance_cover(true, f64::NAN);
+        assert_eq!(s.cover_fraction(true), 0.);
+    }
+    #[test]
+    fn collapsed_telemetry_cannot_be_scrolled_or_modified() {
+        let mut s = Telemetry::default();
+        let main = s.main;
+        s.input(Pointer {
+            x: 1240,
+            y: 130,
+            pressed: true,
+            ..Default::default()
+        });
+        assert!(s.collapsed);
+        s.input(Pointer {
+            x: 1220,
+            y: 270,
+            pressed: true,
+            wheel: -5,
+            ..Default::default()
+        });
+        assert_eq!(s.main, main);
+        assert_eq!(s.scroll, 0);
+        s.input(Pointer {
+            x: 1240,
+            y: 130,
+            pressed: true,
+            ..Default::default()
+        });
+        assert!(!s.collapsed);
+    }
+    #[test]
+    fn scrollbar_drag_and_channel_drag_preserve_inventory_and_settings() {
+        let mut s = Telemetry::default();
+        let original = s.slots.clone();
+        s.input(Pointer {
+            x: 1260,
+            y: 170,
+            pressed: true,
+            down: true,
+            ..Default::default()
+        });
+        s.input(Pointer {
+            x: 1260,
+            y: 650,
+            down: true,
+            ..Default::default()
+        });
+        assert_eq!(s.scroll, s.max_scroll());
+        s.input(Pointer::default());
+        s.scroll = 0;
+        let c = s.slots[0];
+        s.views[c.index()].trace = false;
+        s.input(Pointer {
+            x: 965,
+            y: 160,
+            pressed: true,
+            down: true,
+            ..Default::default()
+        });
+        let target = s.row_top(2) + 40;
+        s.input(Pointer {
+            x: 1000,
+            y: target,
+            down: false,
+            ..Default::default()
+        });
+        assert_eq!(s.slots[2], c);
+        assert!(!s.view(c).trace);
+        let mut expected = original;
+        expected.remove(0);
+        expected.insert(2, c);
+        assert_eq!(s.slots, expected);
+    }
+
+    #[test]
+    fn recent_menu_is_bounded_deduplicated_and_requests_an_exact_path() {
+        let mut s = Telemetry::default();
+        for i in 0..12 {
+            s.record_engine(&format!("dir{i}/same.mr"));
+        }
+        assert_eq!(s.recent.len(), 8);
+        s.record_engine("dir8/same.mr");
+        assert_eq!(s.recent[0], "dir8/same.mr");
+        assert_eq!(s.recent.len(), 8);
+        let expected = s.recent[2].clone();
+        s.input(Pointer {
+            x: 1100,
+            y: 55,
+            pressed: true,
+            ..Default::default()
+        });
+        assert!(s.recent_open);
+        assert!(s
+            .input(Pointer {
+                x: 1100,
+                y: 72 + 26 * 2 + 10,
+                pressed: true,
+                ..Default::default()
+            })
+            .is_empty());
+        assert!(!s.recent_open);
+        assert_eq!(s.take_recent_request(), Some(expected));
+        assert_eq!(s.take_recent_request(), None);
+        assert!(!s.take_load_request());
+    }
+    #[test]
+    fn settings_modes_ranges_height_and_window_follow_the_channel() {
+        let mut s = Telemetry::default();
+        s.swap(4);
+        let c = s.main;
+        s.input(Pointer {
+            x: 850,
+            y: 482,
+            pressed: true,
+            ..Default::default()
+        });
+        assert_eq!(s.settings, Some(c));
+        let click = |s: &mut Telemetry, x, y| {
+            s.input(Pointer {
+                x,
+                y,
+                pressed: true,
+                ..Default::default()
+            });
+        };
+        click(&mut s, 500, 280);
+        assert!(!s.view(c).trace && s.view(c).numeric);
+        click(&mut s, 500, 280);
+        assert!(s.view(c).trace && !s.view(c).numeric);
+        click(&mut s, 500, 280);
+        assert!(s.view(c).trace && s.view(c).numeric);
+        click(&mut s, 800, 325);
+        assert_eq!(s.view(c).height, 156);
+        click(&mut s, 500, 370);
+        assert_eq!(s.view(c).range_percent, Some(50));
+        click(&mut s, 500, 415);
+        assert_eq!(s.view(c).window_seconds, 2);
+        click(&mut s, 800, 520);
+        assert_eq!(s.settings, None);
+        let before = s.view(c);
+        s.swap(4);
+        s.reorder(4, 0);
+        assert_eq!(s.view(c), before);
+    }
+    #[test]
+    fn auto_ranges_preserve_percent_scale_and_signed_solver_outputs() {
+        let s = Telemetry::default();
+        let mut h = crate::History::new(5);
+        let r = Readout {
+            throttle: 1.,
+            torque: -1200.,
+            power: -400.,
+            rpm: 3000.,
+            dyno: true,
+            ..Default::default()
+        };
+        h.push(&r);
+        assert_eq!(s.range(Channel::Throttle, &r, &h), 100.);
+        let (lo, hi) = s.bounds(Channel::Dyno, &r, &h, false);
+        assert!(lo <= -1200. && hi >= 1200.);
+        let (lo, hi) = s.bounds(Channel::Power, &r, &h, true);
+        assert!(lo <= -400. && hi >= 400.);
+    }
+    #[test]
+    fn settings_modal_consumes_clicks_without_toggling_engine_switches() {
+        let mut s = Telemetry::default();
+        s.settings = Some(Channel::Rpm);
+        assert!(s
+            .input(Pointer {
+                x: 730,
+                y: 50,
+                pressed: true,
+                ..Default::default()
+            })
+            .is_empty());
+        assert_eq!(s.settings, None);
+    }
+
+    #[test]
+    fn dyno_run_buttons_and_modal_actions_are_consumable_and_domain_scoped() {
+        let mut ui = Telemetry::default();
+        for (x, action) in [
+            (400, DynoAction::Previous),
+            (490, DynoAction::Next),
+            (580, DynoAction::New),
+            (670, DynoAction::Clear),
+        ] {
+            ui.input(Pointer {
+                x,
+                y: 482,
+                pressed: true,
+                ..Default::default()
+            });
+            assert_eq!(ui.take_dyno_action(), Some(action));
+            assert_eq!(ui.take_dyno_action(), None);
+        }
+        ui.settings = Some(Channel::Dyno);
+        ui.input(Pointer {
+            x: 450,
+            y: 520,
+            pressed: true,
+            ..Default::default()
+        });
+        assert_eq!(ui.take_dyno_action(), Some(DynoAction::Clear));
+        ui.settings = None;
+        ui.swap(4);
+        ui.input(Pointer {
+            x: 670,
+            y: 482,
+            pressed: true,
+            ..Default::default()
+        });
+        assert_eq!(ui.take_dyno_action(), None);
+    }
+    #[test]
+    fn accumulated_wheel_input_saturates_without_overflow() {
+        let mut ui = Telemetry::default();
+        ui.input(Pointer {
+            x: 1100,
+            y: 200,
+            wheel: i32::MIN,
+            ..Default::default()
+        });
+        assert_eq!(ui.scroll, ui.max_scroll());
+        ui.input(Pointer {
+            x: 1100,
+            y: 200,
+            wheel: i32::MAX,
+            ..Default::default()
+        });
+        assert_eq!(ui.scroll, 0);
+    }
+}

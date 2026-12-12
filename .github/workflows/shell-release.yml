@@ -132,6 +132,7 @@ jobs:
           Copy-Item -Recurse ..\es $root\es
           Copy-Item -Recurse ..\assets $root\assets
           Copy-Item ..\rust\crates\engine-sim-shell\RUNNING.txt $root\README.txt
+          Copy-Item ..\rust\crates\engine-sim-shell\assets\CONSOLE-FONT-LICENSE.txt $root\CONSOLE-FONT-LICENSE.txt
           @(
             "commit: ${{ github.sha }}",
             "run: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}",

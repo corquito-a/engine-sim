@@ -96,12 +96,55 @@ impl Framebuffer {
         }
     }
 
+    /// Exact-size copy avoids a per-pixel conversion in the native canvas path.
+    pub fn copy_from(&mut self, source: &Self) -> bool {
+        if (self.width, self.height) != (source.width, source.height) {
+            return false;
+        }
+        self.pixels.copy_from_slice(&source.pixels);
+        true
+    }
+    /// O(visible rows) clipped RGBA blit, including negative offsets. Source and
+    /// destination are distinct borrows, so overlapping memory cannot alias.
+    pub fn blit(&mut self, source: &Self, x: i32, y: i32) {
+        let dx = x.max(0) as usize;
+        let dy = y.max(0) as usize;
+        let sx = if x < 0 { x.unsigned_abs() as usize } else { 0 };
+        let sy = if y < 0 { y.unsigned_abs() as usize } else { 0 };
+        if dx >= self.width || dy >= self.height || sx >= source.width || sy >= source.height {
+            return;
+        }
+        let w = (source.width - sx).min(self.width - dx);
+        let h = (source.height - sy).min(self.height - dy);
+        for row in 0..h {
+            let a = ((dy + row) * self.width + dx) * 4;
+            let b = ((sy + row) * source.width + sx) * 4;
+            self.pixels[a..a + w * 4].copy_from_slice(&source.pixels[b..b + w * 4]);
+        }
+    }
+
     pub fn put(&mut self, x: i32, y: i32, colour: Rgba8) {
         if x < 0 || y < 0 || x as usize >= self.width || y as usize >= self.height {
             return;
         }
         let at = (y as usize * self.width + x as usize) * 4;
         self.pixels[at..at + 4].copy_from_slice(&colour.channels());
+    }
+
+    /// Coverage blend used by the bundled font. Integer arithmetic keeps
+    /// native/headless output identical; drawing outside the canvas is clipped.
+    pub fn blend(&mut self, x: i32, y: i32, colour: Rgba8, alpha: u8) {
+        if x < 0 || y < 0 || x as usize >= self.width || y as usize >= self.height {
+            return;
+        }
+        let at = (y as usize * self.width + x as usize) * 4;
+        let c = colour.channels();
+        let a = alpha as u32;
+        for (i, channel) in c.iter().take(3).enumerate() {
+            self.pixels[at + i] =
+                ((*channel as u32 * a + self.pixels[at + i] as u32 * (255 - a) + 127) / 255) as u8;
+        }
+        self.pixels[at + 3] = 255;
     }
 
     pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, colour: Rgba8) {
@@ -343,5 +386,40 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn clipped_blits_match_individual_pixel_copies() {
+        let mut src = Framebuffer::new(4, 3);
+        for y in 0..3 {
+            for x in 0..4 {
+                src.put(x, y, Rgba8::rgb(x as u8 * 40, y as u8 * 50, 90));
+            }
+        }
+        for (x, y) in [(-2, -1), (2, 1), (0, 0), (i32::MIN, i32::MAX)] {
+            let mut fast = Framebuffer::new(5, 4);
+            fast.clear(Rgba8::WHITE);
+            let mut expected = fast.clone();
+            for sy in 0..3 {
+                for sx in 0..4 {
+                    let dx = x as i64 + sx;
+                    let dy = y as i64 + sy;
+                    if (0..5).contains(&dx) && (0..4).contains(&dy) {
+                        let i = (sy * 4 + sx) as usize * 4;
+                        let p = &src.pixels()[i..i + 4];
+                        expected.put(dx as i32, dy as i32, Rgba8::rgb(p[0], p[1], p[2]));
+                    }
+                }
+            }
+            fast.blit(&src, x, y);
+            assert_eq!(fast.pixels(), expected.pixels());
+        }
+        let mut copy = Framebuffer::new(4, 3);
+        assert!(copy.copy_from(&src));
+        assert_eq!(copy.pixels(), src.pixels());
+        let wrong = Framebuffer::new(2, 2);
+        let before = copy.xorshift();
+        assert!(!copy.copy_from(&wrong));
+        assert_eq!(copy.xorshift(), before);
     }
 }

@@ -46,6 +46,7 @@ text = text.replace(
     "pub mod waveout;\npub mod win32;",
 )
 assert text != before, "lib.rs: the cfg(windows) module declarations moved"
+text = text.replace("#[cfg(any(windows, test))]\nmod file_dialog;", "mod file_dialog;")
 lib.write_text(text)
 
 # The window loop and its two siblings: the real function replaces the stub that

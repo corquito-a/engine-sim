@@ -43,6 +43,11 @@ const WM_DESTROY: u32 = 0x0002;
 const WM_QUIT: u32 = 0x0012;
 const WM_CLOSE: u32 = 0x0010;
 const WM_PAINT: u32 = 0x000F;
+const WM_KILLFOCUS: u32 = 0x0008;
+const WM_MOUSEMOVE: u32 = 0x0200;
+const WM_LBUTTONDOWN: u32 = 0x0201;
+const WM_LBUTTONUP: u32 = 0x0202;
+const WM_MOUSEWHEEL: u32 = 0x020A;
 
 const CS_HREDRAW: u32 = 0x0002;
 const CS_VREDRAW: u32 = 0x0001;
@@ -155,6 +160,7 @@ extern "system" {
     fn GetDC(hwnd: Hwnd) -> Hdc;
     fn ReleaseDC(hwnd: Hwnd, dc: Hdc) -> i32;
     fn GetClientRect(hwnd: Hwnd, rect: *mut Rect) -> i32;
+    fn ScreenToClient(hwnd: Hwnd, point: *mut Point) -> i32;
     fn GetSystemMetrics(index: i32) -> i32;
     fn GetAsyncKeyState(key: i32) -> i16;
     fn LoadCursorW(instance: Hinstance, name: usize) -> isize;
@@ -162,6 +168,7 @@ extern "system" {
     fn AdjustWindowRectEx(rect: *mut Rect, style: u32, menu: i32, ex_style: u32) -> i32;
     fn SetFocus(hwnd: Hwnd) -> Hwnd;
     fn SetProcessDPIAware() -> i32;
+    fn MessageBoxW(hwnd: Hwnd, text: *const u16, caption: *const u16, kind: u32) -> i32;
 }
 
 #[cfg(not(test))]
@@ -240,6 +247,9 @@ pub struct Window {
     /// The keys the application reads, so the poll below is one array walk
     /// rather than a list repeated in two places.
     keys: &'static [Key],
+    pointer: crate::telemetry::Pointer,
+    input_blocked: bool,
+    wheel_remainder: i32,
 }
 
 // No unsafe Send/Sync implementation: HWND/message-pump ownership is tied to
@@ -312,6 +322,9 @@ impl Window {
                 width,
                 height,
                 keys: crate::keymap::all_keys(),
+                pointer: crate::telemetry::Pointer::default(),
+                input_blocked: false,
+                wheel_remainder: 0,
             };
             let title = format!("{title}\0").encode_utf16().collect::<Vec<u16>>();
 
@@ -445,6 +458,9 @@ impl Window {
                     // so Drop can still destroy it.
                     return false;
                 }
+                if msg.hwnd == self.hwnd {
+                    self.pointer_message(msg.message, msg.w_param, msg.l_param);
+                }
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
                 if IsWindow(self.hwnd) == 0 {
@@ -454,6 +470,43 @@ impl Window {
             }
 
             true
+        }
+    }
+
+    // Wheel LPARAM uses SCREEN coordinates, unlike mouse-move/button messages.
+    // Preserve high-resolution wheel fractions across frames; dividing each
+    // message by WHEEL_DELTA would silently discard touchpad/smooth-wheel input.
+    fn pointer_message(&mut self, message: u32, w_param: Wparam, l_param: Lparam) {
+        let mut position = Point {
+            x: (l_param as u16 as i16) as i32,
+            y: ((l_param >> 16) as u16 as i16) as i32,
+        };
+        match message {
+            WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP => {
+                self.pointer.x = position.x;
+                self.pointer.y = position.y;
+                if message == WM_LBUTTONDOWN {
+                    self.pointer.pressed = true;
+                }
+            }
+            WM_MOUSEWHEEL => {
+                if unsafe { ScreenToClient(self.hwnd, &mut position) } == 0 {
+                    return;
+                }
+                self.pointer.x = position.x;
+                self.pointer.y = position.y;
+                self.wheel_remainder += ((w_param >> 16) as u16 as i16) as i32;
+                self.pointer.wheel = self
+                    .pointer
+                    .wheel
+                    .saturating_add(self.wheel_remainder / 120);
+                self.wheel_remainder %= 120;
+            }
+            WM_KILLFOCUS => {
+                self.pointer = crate::telemetry::Pointer::default();
+                self.wheel_remainder = 0;
+            }
+            _ => {}
         }
     }
 
@@ -520,7 +573,7 @@ impl Window {
     /// is only asked while this window has the focus: otherwise typing in another
     /// program would rev the engine. Alt-tabbing away releases every key, which is
     /// the behaviour a user expects of a pedal.
-    pub fn keys(&self) -> Vec<Key> {
+    pub fn keys(&mut self) -> Vec<Key> {
         if unsafe { GetActiveWindow() } != self.hwnd {
             return Vec::new();
         }
@@ -533,7 +586,61 @@ impl Window {
                 down.push(*key);
             }
         }
+        if self.input_blocked {
+            if down.is_empty() && unsafe { GetAsyncKeyState(1) } >= 0 {
+                self.input_blocked = false;
+            }
+            return Vec::new();
+        }
         down
+    }
+
+    /// Returns pending pointer edges in F1 logical coordinates. Losing focus
+    /// releases held starter state, just as keyboard focus loss releases S.
+    pub fn pointer(&mut self) -> crate::telemetry::Pointer {
+        if self.input_blocked || unsafe { GetActiveWindow() } != self.hwnd {
+            self.pointer = crate::telemetry::Pointer::default();
+            self.wheel_remainder = 0;
+            return self.pointer;
+        }
+        let mut p = self.pointer;
+        p.down = unsafe { GetAsyncKeyState(1) } < 0;
+        let (x, y) = crate::viewport::Viewport::new(self.width, self.height).logical(p.x, p.y);
+        p.x = x;
+        p.y = y;
+        self.pointer.pressed = false;
+        self.pointer.wheel = 0;
+        p
+    }
+
+    pub fn block_input_until_release(&mut self) {
+        self.input_blocked = true;
+        self.pointer = crate::telemetry::Pointer::default();
+        self.wheel_remainder = 0;
+    }
+    pub fn show_load_error(&mut self, message: &str) {
+        let text: Vec<_> = format!("The current engine has not been replaced.\n\n{message}\0")
+            .encode_utf16()
+            .collect();
+        let title: Vec<_> = "Engine load failed\0".encode_utf16().collect();
+        self.input_blocked = true;
+        self.pointer = crate::telemetry::Pointer::default();
+        self.wheel_remainder = 0;
+        unsafe {
+            MessageBoxW(self.hwnd, text.as_ptr(), title.as_ptr(), 0x10);
+        }
+    }
+
+    pub fn choose_engine(&mut self) -> Result<Option<String>, String> {
+        // A modal picker can eat button-up/key-up messages. Never carry an
+        // old click into the resumed simulator frame.
+        self.pointer = crate::telemetry::Pointer::default();
+        self.wheel_remainder = 0;
+        self.input_blocked = true;
+        let result = crate::file_dialog::choose_engine(self.hwnd);
+        self.pointer = crate::telemetry::Pointer::default();
+        self.wheel_remainder = 0;
+        result
     }
 
     /// The client area, in pixels -- the window can be resized, and the shell
@@ -655,6 +762,8 @@ mod fake {
     #[derive(Default)]
     pub struct State {
         pub fail: &'static str,
+        pub unfocused: bool,
+        pub left_down: bool,
         pub calls: Vec<&'static str>,
         pub registered: bool,
         pub alive: bool,
@@ -674,6 +783,9 @@ mod fake {
             s.calls.push(name);
             s.fail != name
         })
+    }
+    pub unsafe fn MessageBoxW(_: Hwnd, _: *const u16, _: *const u16, _: u32) -> i32 {
+        1
     }
     pub unsafe fn SetProcessDPIAware() -> i32 {
         1
@@ -861,6 +973,14 @@ mod fake {
     pub unsafe fn ValidateRect(_: Hwnd, _: *const Rect) -> i32 {
         1
     }
+    pub unsafe fn ScreenToClient(_: Hwnd, point: *mut Point) -> i32 {
+        if !call("screen_to_client") {
+            return 0;
+        }
+        (*point).x -= 100;
+        (*point).y -= 200;
+        1
+    }
     pub unsafe fn GetClientRect(_: Hwnd, rect: *mut Rect) -> i32 {
         (*rect).right = 32;
         (*rect).bottom = 24;
@@ -896,10 +1016,16 @@ mod fake {
         i32::from(success)
     }
     pub unsafe fn GetActiveWindow() -> Hwnd {
-        10
+        STATE.with(|s| if s.borrow().unfocused { 0 } else { 10 })
     }
-    pub unsafe fn GetAsyncKeyState(_: i32) -> i16 {
-        0
+    pub unsafe fn GetAsyncKeyState(key: i32) -> i16 {
+        STATE.with(|s| {
+            if key == 1 && s.borrow().left_down {
+                i16::MIN
+            } else {
+                0
+            }
+        })
     }
 }
 
@@ -941,6 +1067,86 @@ mod lifecycle_tests {
             assert_eq!(s.pending_blits, 0);
         });
     }
+    #[test]
+    fn modal_picker_discards_old_edges_and_blocks_held_input_until_release() {
+        reset();
+        let mut window = Window::open("picker", 32, 24).unwrap();
+        window.pointer = crate::telemetry::Pointer {
+            x: 16,
+            y: 12,
+            pressed: true,
+            wheel: 3,
+            ..Default::default()
+        };
+        assert_eq!(window.choose_engine().unwrap(), None);
+        STATE.with(|s| s.borrow_mut().left_down = true);
+        assert!(window.keys().is_empty());
+        assert!(window.input_blocked);
+        let p = window.pointer();
+        assert!(!p.down && !p.pressed);
+        assert_eq!(p.wheel, 0);
+        STATE.with(|s| s.borrow_mut().left_down = false);
+        window.keys();
+        assert!(!window.input_blocked);
+        window.show_load_error("test failure");
+        assert!(window.input_blocked);
+    }
+
+    #[test]
+    fn wheel_uses_screen_position_and_accumulates_fractional_deltas() {
+        reset();
+        let mut window = Window::open("wheel", 32, 24).unwrap();
+        let position = ((212u32 << 16) | 116) as Lparam;
+        for delta in [30i16, 30, 30, 30] {
+            window.pointer_message(WM_MOUSEWHEEL, (delta as u16 as usize) << 16, position);
+            let p = window.pointer();
+            assert_eq!((p.x, p.y), (640, 400));
+            if window.wheel_remainder != 0 {
+                assert_eq!(p.wheel, 0);
+            } else {
+                assert_eq!(p.wheel, 1);
+            }
+        }
+        for _ in 0..2 {
+            window.pointer_message(WM_MOUSEWHEEL, (-60i16 as u16 as usize) << 16, position);
+        }
+        assert_eq!(window.pointer().wheel, -1);
+        window.pointer_message(WM_MOUSEWHEEL, 60usize << 16, position);
+        window.pointer_message(WM_KILLFOCUS, 0, 0);
+        assert_eq!(window.wheel_remainder, 0);
+        window.pointer_message(WM_MOUSEWHEEL, 60usize << 16, position);
+        assert_eq!(window.pointer().wheel, 0);
+        STATE.with(|s| s.borrow_mut().fail = "screen_to_client");
+        window.pointer_message(WM_MOUSEWHEEL, 120usize << 16, 0);
+        assert_eq!(window.pointer().wheel, 0);
+    }
+
+    #[test]
+    fn pointer_edges_are_consumed_scaled_and_released_on_focus_loss() {
+        reset();
+        let mut window = Window::open("pointer", 32, 24).unwrap();
+        window.pointer = crate::telemetry::Pointer {
+            x: 16,
+            y: 12,
+            pressed: true,
+            wheel: -2,
+            ..Default::default()
+        };
+        STATE.with(|s| s.borrow_mut().left_down = true);
+        let p = window.pointer();
+        assert_eq!((p.x, p.y), (640, 400));
+        assert!(p.pressed && p.down);
+        assert_eq!(p.wheel, -2);
+        let p = window.pointer();
+        assert!(!p.pressed);
+        assert_eq!(p.wheel, 0);
+        assert!(p.down);
+        STATE.with(|s| s.borrow_mut().unfocused = true);
+        let p = window.pointer();
+        assert!(!p.down && !p.pressed);
+        assert_eq!(p.wheel, 0);
+    }
+
     #[test]
     fn drop_finishes_pending_gdi_access_before_destroying_bitmap() {
         reset();
