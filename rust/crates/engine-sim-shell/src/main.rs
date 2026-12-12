@@ -477,7 +477,7 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
 
     // The version is in the title bar: a screenshot and a bug report then say
     // which build they came from without anyone having to be asked.
-    let title = format!("Engine Simulator {}", env!("CARGO_PKG_VERSION"));
+    let title = format!("Engine Simulator {}", release_version());
     let mut window = engine_sim_shell::win32::Window::open(&title, width, height)?;
 
     // Actual client dimensions (including resize/DPI differences) are followed
@@ -829,7 +829,7 @@ fn selftest(dashboard: &Dashboard, width: usize, height: usize) -> Result<(), St
         }
 
         print("window    ");
-        let title = format!("Engine Simulator {}", env!("CARGO_PKG_VERSION"));
+        let title = format!("Engine Simulator {}", release_version());
         match engine_sim_shell::win32::Window::open(&title, width, height) {
             Ok(mut window) => {
                 window.present(&frame);
@@ -896,12 +896,18 @@ fn beside(folder: &std::path::Path) -> Option<Vec<String>> {
     Some(arguments)
 }
 
+/// Cargo requires SemVer. This crate uses numeric build metadata for a fourth
+/// public release part: 0.1.5+1 becomes the requested tag/display 0.1.5.1.
+fn release_version() -> String {
+    env!("CARGO_PKG_VERSION").replace('+', ".")
+}
+
 /// `engine-sim-shell 0.1.2 (windows-x86_64)` -- the version is the release tag's,
 /// and the target is the one this binary was linked for.
 fn version_line() -> String {
     format!(
         "engine-sim-shell {} ({}-{})",
-        env!("CARGO_PKG_VERSION"),
+        release_version(),
         std::env::consts::OS,
         std::env::consts::ARCH
     )
@@ -1172,21 +1178,25 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
-    /// The version line carries the crate's version, so a zip cannot be mistaken
-    /// for a newer one.
+    /// The public version derives from Cargo, including fourth-part rebuilds.
     #[test]
     fn the_version_is_the_crates() {
         let line = version_line();
         assert_eq!(
+            release_version(),
+            env!("CARGO_PKG_VERSION").replace('+', ".")
+        );
+        assert!(!release_version().contains('+'));
+        assert_eq!(
             line,
             format!(
                 "engine-sim-shell {} ({}-{})",
-                env!("CARGO_PKG_VERSION"),
+                release_version(),
                 std::env::consts::OS,
                 std::env::consts::ARCH
             )
         );
-        assert!(line.starts_with(&format!("engine-sim-shell {} ", env!("CARGO_PKG_VERSION"))));
+        assert!(line.starts_with(&format!("engine-sim-shell {} ", release_version())));
     }
 
     /// A bare key is held from the first frame to the last, which is what
