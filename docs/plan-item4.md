@@ -35,6 +35,16 @@ row must cite a commit that is on this branch — the checker verifies that the
 commit exists and is an ancestor of HEAD, so `done` cannot be a claim about work
 that was never merged.
 
+### Separate opt-in rolling-road work
+
+The current branch adds an opt-in rolling-road extension in `rolling_road.rs`
+and hooks in `simulator.rs`; this is not a change to the six completed
+performance steps or an upstream-parity claim. The unconfigured path retains
+its solver body/row ordering and operations. Enabled rolling-road outputs
+intentionally differ: a reflected roller/wheel load replaces the road-drag
+row, not an additional crank brake. Default-mode parity and opt-in power
+accounting require separate tests; no new speedup is claimed.
+
 ### Landed before this plan
 
 | what | where |

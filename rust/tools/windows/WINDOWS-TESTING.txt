@@ -356,3 +356,37 @@ volume or tailpipe flow. See RUNNING.txt for measurement and conversion details.
 Unit tests pin factors, flow sign/temperature/pressure dependence, modal blocking,
 both header hitboxes and retained/full projection equality across unit changes.
 Physical Windows validation remains necessary; no new release is implied.
+
+Post-v0.1.5.2 reporting investigation (not a new release)
+------------------------------------------------------
+Known presentation fixes: whole-RPM rounding now renders solver residues near
+1e-17 RPM as 0, without changing raw telemetry/physics. The large central RPM
+face is restored, torque/power remain diagonally below, speed is upper-left and
+the H-gate upper-right. Auxiliary speed tick labels are omitted at its small
+radius to avoid collisions with its numeric value/title.
+
+Bounded default-engine probe (assets/main.mr -> EJ25), device-free 60 Hz using
+native shell controls, real solver and audio rendering/draining. Total steps
+bounded at 1,000,000/scenario; process timeout 25 seconds/scenario. No graphics
+or tuning changes in this measurement. Captured rest (180 frames), dyno (480),
+lift (600), select sixth after neutral revving (600), successive upshifts (900).
+These are startup/control transients, not validated steady-state power curves.
+- Rest: raw RPM 2e-19..6e-17; torque and power exactly 0.
+- Dyno engagement: peak raw reaction torque about 3341 N.m / power 350 kW.
+  Last second of that sweep: about 200..212 N.m, 64..77 kW at 3000..3492 RPM.
+  Reaction torque during braking/acceleration is not a steady engine-output
+  measurement. The original C++ adds RC=0.1s gauge filtering; the shell currently
+  displays the source sensor without that additional presentation filter.
+- Sixth selected from low road speed: last second about 34..38 km/h,
+  1036..1185 RPM at full throttle. Successive upshifts reached sixth at about
+  139..144 km/h; RPM varied 4309..6721 in the final second. Neither proves all
+  engines/gears are correct or reproduces the user's exact control sequence.
+- Instantaneous runner volume estimate: roughly -302..+1801 L/s across cases;
+  even rest showed small transfer from initial gas conditions. This confirms
+  that the v0.1.5.2 runner snapshot is unsuitable as net exhaust-output flow.
+  A proper interval-integrated outlet measurement remains TODO. Do not clamp
+  negatives, take absolute values, or tune the solver to conceal the problem.
+
+Core physics and shell controls are unchanged since v0.1.5. Engine file, dyno
+state and shift sequence are still needed for the specific user report. No
+claim that the torque/power/load or net-flow issues are fixed is made here.

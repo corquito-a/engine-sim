@@ -29,7 +29,11 @@ impl UnitSystem {
                 match c {
                     Channel::Speed => 1. / 1.609344,
                     Channel::Torque | Channel::Dyno => 1. / 1.3558179483314004,
-                    Channel::Power => 1000. / 745.6998715822702,
+                    Channel::Power
+                    | Channel::WheelPower
+                    | Channel::AbsorberPower
+                    | Channel::ClutchHeat
+                    | Channel::RollerStorage => 1000. / 745.6998715822702,
                     Channel::Flow => 60. / 28.316846592,
                     Channel::ManifoldPressure => 1. / 6.894757293168361,
                     Channel::FuelUsed => 1. / 3.785411784,
@@ -44,7 +48,11 @@ impl UnitSystem {
         match c {
             Channel::Speed => "MPH",
             Channel::Torque | Channel::Dyno => "LB.FT",
-            Channel::Power => "HP",
+            Channel::Power
+            | Channel::WheelPower
+            | Channel::AbsorberPower
+            | Channel::ClutchHeat
+            | Channel::RollerStorage => "HP",
             Channel::Flow => "CFM",
             Channel::ManifoldPressure => "PSI ABS",
             Channel::FuelUsed => "US GAL",
@@ -70,6 +78,10 @@ pub enum Channel {
     IntakeAfr,
     Clutch,
     FuelUsed,
+    WheelPower,
+    AbsorberPower,
+    ClutchHeat,
+    RollerStorage,
 }
 impl Channel {
     pub fn name(self) -> &'static str {
@@ -86,13 +98,21 @@ impl Channel {
             Self::IntakeAfr => "INTAKE AFR",
             Self::Clutch => "CLUTCH",
             Self::FuelUsed => "FUEL USED",
+            Self::WheelPower => "WHEEL POWER",
+            Self::AbsorberPower => "ABSORBER POWER",
+            Self::ClutchHeat => "CLUTCH HEAT",
+            Self::RollerStorage => "ROLLER STORAGE",
         }
     }
     pub fn unit(self) -> &'static str {
         match self {
             Self::Rpm => "RPM",
             Self::Torque => "N.M",
-            Self::Power => "KW",
+            Self::Power
+            | Self::WheelPower
+            | Self::AbsorberPower
+            | Self::ClutchHeat
+            | Self::RollerStorage => "KW",
             Self::Throttle => "%",
             Self::Flow => "L/S",
             Self::Dyno => "N.M",
@@ -115,6 +135,10 @@ impl Channel {
             Self::IntakeAfr => r.intake_afr,
             Self::Clutch => r.clutch * 100.,
             Self::FuelUsed => r.fuel_used,
+            Self::WheelPower => r.wheel_power,
+            Self::AbsorberPower => r.absorber_power,
+            Self::ClutchHeat => r.clutch_heat,
+            Self::RollerStorage => r.roller_storage,
             Self::Gear => {
                 if r.gear < 0 {
                     0.
@@ -128,7 +152,11 @@ impl Channel {
         match self {
             Self::Rpm => crate::dashboard::rev_scale(r.redline),
             Self::Torque | Self::Dyno => 300.,
-            Self::Power => 150.,
+            Self::Power
+            | Self::WheelPower
+            | Self::AbsorberPower
+            | Self::ClutchHeat
+            | Self::RollerStorage => 150.,
             Self::Throttle => 100.,
             Self::Flow => 0.1,
             Self::Gear => r.gear_count.max(1) as f64,
@@ -145,6 +173,9 @@ impl Channel {
     fn format_in(self, value: f64, unit: &str) -> String {
         if !value.is_finite() {
             return "NO DATA".into();
+        }
+        if self == Self::Rpm {
+            return format!("{:.0} {unit}", if value.abs() < 0.5 { 0. } else { value });
         }
         if self == Self::Gear {
             if value <= 0. {
@@ -239,7 +270,7 @@ pub struct Telemetry {
     pub slots: Vec<Channel>,
     pub overlays: Vec<Channel>,
     pub scroll: i32,
-    views: [Presentation; 12],
+    views: [Presentation; 16],
     starter_held: bool,
     pub collapsed: bool,
     load_requested: bool,
@@ -269,10 +300,14 @@ impl Default for Telemetry {
                 Channel::IntakeAfr,
                 Channel::Clutch,
                 Channel::FuelUsed,
+                Channel::WheelPower,
+                Channel::AbsorberPower,
+                Channel::ClutchHeat,
+                Channel::RollerStorage,
             ],
             overlays: vec![],
             scroll: 0,
-            views: [Presentation::default(); 12],
+            views: [Presentation::default(); 16],
             starter_held: false,
             collapsed: false,
             load_requested: false,
@@ -341,6 +376,7 @@ impl Telemetry {
             let peak = history
                 .dyno_points()
                 .map(|p| p.2.abs())
+                .chain(history.dyno_wheel_points().map(|p| p.1.abs()))
                 .filter(|p| p.is_finite())
                 .fold(0., f64::max);
             max = if let Some(percent) = self.view(c).range_percent {
@@ -348,7 +384,8 @@ impl Telemetry {
             } else {
                 automatic_range(c.ceiling(r), peak)
             };
-            negative = history.dyno_points().any(|p| p.2 < 0.);
+            negative = history.dyno_points().any(|p| p.2 < 0.)
+                || history.dyno_wheel_points().any(|p| p.1 < 0.);
         } else {
             max = self.range(c, r, history);
             negative = if c == Channel::Dyno {
