@@ -117,3 +117,20 @@ piston/rod positions. It is an exploded schematic, not a dimensional CAD drawing
 Torque/power dials and plots preserve the solver's signed reaction values.
 The console scales uniformly with slate margins when needed so gauges stay round.
 1280x800 or larger is recommended; the keyboard reference remains permanently visible.
+
+WINDOW SIZE AND READABILITY
+---------------------------
+Normal interactive launch now defaults to 1280x800, matching the native test
+harness and the F1 logical canvas. Older builds defaulted to 960x540, which
+shrinks the bitmap lettering and can make it unreadable. On those builds use:
+
+  engine-sim-shell.exe --width 1280 --height 800
+
+Native windows support resizing and maximizing in builds containing the resize
+fix. The framebuffer and mouse mapping follow the client area at frame boundaries;
+engine/history/layout state is retained. Minimize/restore keeps simulation/audio
+running. The existing fixed-size headless/still defaults remain 960x540 so recorded
+file-render outputs are unchanged. Explicit --width/--height override defaults.
+Bitmap lettering is sharpest at 1280x800 (or an integer multiple); shrinking or
+non-integer scaling still loses fine detail. This is not a new antialiased font
+renderer, nor a claim of full per-monitor DPI support.

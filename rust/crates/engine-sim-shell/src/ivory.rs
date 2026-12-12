@@ -987,8 +987,15 @@ mod tests {
         let native = Dashboard::new(1280, 800, Colours::default_palette());
         let mut source = Framebuffer::new(1280, 800);
         native.draw(&mut source, &r, &h);
-        for (w, hgt) in [(960, 540), (1280, 720), (1024, 900), (1600, 1000)] {
-            let mut d = Dashboard::new(w, hgt, Colours::default_palette());
+        let mut d = Dashboard::new(1280, 800, Colours::default_palette());
+        for (w, hgt) in [
+            (960, 540),
+            (1280, 720),
+            (1024, 900),
+            (1600, 1000),
+            (1280, 800),
+        ] {
+            d.resize(w, hgt);
             let mut actual = Framebuffer::new(w, hgt);
             actual.clear(Rgba8::rgb(17, 231, 87)); // old contents must not leak into margins
             d.draw(&mut actual, &r, &h);

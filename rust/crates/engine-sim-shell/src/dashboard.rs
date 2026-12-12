@@ -399,6 +399,15 @@ impl Dashboard {
         self
     }
 
+    /// Change the render target without replacing controls, layout, loaded
+    /// geometry or history. The logical F1 canvas stays 1280x800.
+    pub fn resize(&mut self, width: usize, height: usize) {
+        assert!(width >= 64 && height >= 64);
+        self.width = width;
+        self.height = height;
+        self.telemetry.cancel_pointer();
+    }
+
     pub fn colours(&self) -> &Colours {
         &self.colours
     }

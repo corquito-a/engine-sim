@@ -31,10 +31,9 @@ type Wparam = usize;
 type Lparam = isize;
 type Lresult = isize;
 
-// `WS_OVERLAPPEDWINDOW` without `WS_THICKFRAME` (0x0004_0000) and
-// `WS_MAXIMIZEBOX` (0x0001_0000): the client area *is* the framebuffer, and a
-// resize would either stretch it or leave the rest of the window stale.
-const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000 & !0x0004_0000 & !0x0001_0000;
+// Full resize/maximize support; backing storage follows the client area at
+// application frame boundaries, rather than stretching the old framebuffer.
+const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
 const WS_VISIBLE: u32 = 0x1000_0000;
 const SW_SHOW: i32 = 5;
 const CW_USEDEFAULT: i32 = -2147483648;
@@ -434,6 +433,68 @@ impl Window {
         }
     }
 
+    /// Replace backing storage transactionally: allocation/selection failure
+    /// leaves the old DIB, dimensions and mouse coordinate transform intact.
+    pub fn resize(&mut self, width: usize, height: usize) -> Result<(), String> {
+        if (width, height) == (self.width, self.height) {
+            return Ok(());
+        }
+        if width < 64
+            || height < 64
+            || width > i32::MAX as usize
+            || height > i32::MAX as usize
+            || width
+                .checked_mul(height)
+                .and_then(|n| n.checked_mul(4))
+                .is_none_or(|n| n > isize::MAX as usize)
+        {
+            return Err("resize dimensions are not representable".into());
+        }
+        let info = BitmapInfo {
+            header: BitmapInfoHeader {
+                size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                width: width as i32,
+                height: -(height as i32),
+                planes: 1,
+                bit_count: 32,
+                compression: BI_RGB,
+                size_image: 0,
+                x_pels_per_meter: 0,
+                y_pels_per_meter: 0,
+                clr_used: 0,
+                clr_important: 0,
+            },
+            colours: [0],
+        };
+        unsafe {
+            let mut bits: *mut c_void = ptr::null_mut();
+            let bitmap = CreateDIBSection(self.memory_dc, &info, DIB_RGB_COLORS, &mut bits, 0, 0);
+            if bitmap == 0 || bits.is_null() {
+                if bitmap != 0 {
+                    DeleteObject(bitmap);
+                }
+                return Err("CreateDIBSection failed during resize".into());
+            }
+            // Complete any GDI access to the old storage before releasing it.
+            GdiFlush();
+            let previous = SelectObject(self.memory_dc, bitmap);
+            if previous == 0 || previous == -1 {
+                DeleteObject(bitmap);
+                return Err("SelectObject failed during resize".into());
+            }
+            let old = self.bitmap;
+            self.bitmap = bitmap;
+            self.bits = bits.cast();
+            self.width = width;
+            self.height = height;
+            DeleteObject(old);
+        }
+        // A resize must not turn a stale pixel-space click into a new action.
+        self.pointer = crate::telemetry::Pointer::default();
+        self.wheel_remainder = 0;
+        Ok(())
+    }
+
     /// Handles the messages that have arrived. Returns false once the window has
     /// been destroyed, which is what ends the frame loop.
     pub fn pump(&mut self) -> bool {
@@ -736,7 +797,7 @@ mod tests {
 
     #[test]
     fn win32_window_and_gdi_constants_match_sdk() {
-        assert_eq!(WS_OVERLAPPEDWINDOW, 0x00CA_0000);
+        assert_eq!(WS_OVERLAPPEDWINDOW, 0x00CF_0000);
         assert_eq!(WS_VISIBLE, 0x1000_0000);
         assert_eq!(WM_DESTROY, 0x0002);
         assert_eq!(WM_PAINT, 0x000F);
@@ -1041,6 +1102,20 @@ mod lifecycle_tests {
             assert_eq!(s.screen_dcs, 0);
         });
     }
+    #[test]
+    fn failed_resize_keeps_the_existing_backing_storage() {
+        reset();
+        let mut window = Window::open("resize", 128, 96).unwrap();
+        let bits = window.bits;
+        assert!(window.resize(0, 800).is_err());
+        STATE.with(|s| s.borrow_mut().fail = "bitmap");
+        assert!(window.resize(1280, 800).is_err());
+        assert_eq!((window.width, window.height, window.bits), (128, 96, bits));
+        STATE.with(|s| s.borrow_mut().fail = "");
+        drop(window);
+        assert_released();
+    }
+
     #[test]
     fn deferred_blits_finish_before_the_dib_is_rewritten() {
         reset();
