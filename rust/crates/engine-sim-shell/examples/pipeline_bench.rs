@@ -1,6 +1,6 @@
 //! Bounded, instrumented native CPU pipeline audit. Not Windows application FPS.
 //! Runs actual controls/physics/audio/history/geometry/rendering, no sleep or I/O
-//! per frame. BGRA copy is a CPU presentation proxy, NOT BitBlt/GDI/WinMM.
+//! per frame. BGRA copy uses the real conversion routine, but remains a CPU presentation proxy, NOT BitBlt/GDI/WinMM.
 #[path = "support/allocation_meter.rs"]
 mod allocation_meter;
 #[global_allocator]
@@ -141,9 +141,7 @@ fn main() -> Result<(), String> {
                 }
                 stage[5] = t.elapsed().as_secs_f64() * 1000.;
                 let t = Instant::now();
-                for (source, dest) in frame.pixels().chunks_exact(4).zip(bgra.chunks_exact_mut(4)) {
-                    dest.copy_from_slice(&[source[2], source[1], source[0], 255]);
-                }
+                assert!(frame.copy_bgra_to(&mut bgra));
                 std::hint::black_box(&bgra);
                 stage[6] = t.elapsed().as_secs_f64() * 1000.;
                 stage[7] = total.elapsed().as_secs_f64() * 1000.;

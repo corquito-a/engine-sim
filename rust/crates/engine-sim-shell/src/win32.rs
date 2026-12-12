@@ -522,15 +522,11 @@ impl Window {
 
         unsafe {
             // Windows wants BGRA, the framebuffer holds RGBA.
-            let pixels = frame.pixels();
-            let count = (self.width * self.height) as usize;
-            for index in 0..count {
-                let at = index * 4;
-                *self.bits.add(at) = pixels[at + 2];
-                *self.bits.add(at + 1) = pixels[at + 1];
-                *self.bits.add(at + 2) = pixels[at];
-                *self.bits.add(at + 3) = 255;
-            }
+            // open() validated dimensions and allocated an exact-sized DIB.
+            // The frame owns a distinct Vec, so source and destination cannot alias.
+            let dib = std::slice::from_raw_parts_mut(self.bits, self.width * self.height * 4);
+            let converted = frame.copy_bgra_to(dib);
+            debug_assert!(converted);
 
             // The DIB is exactly the framebuffer, but the *client area* is
             // whatever Windows made of the window request: on a display whose DPI

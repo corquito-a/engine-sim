@@ -10,6 +10,7 @@ pub(crate) struct RenderScratch {
     panel: Option<Framebuffer>,
     instruments: Option<Framebuffer>,
     engine: Option<Framebuffer>,
+    x_map: Vec<usize>,
 }
 const INK: Rgba8 = Rgba8::rgb(41, 58, 67);
 const SLATE: Rgba8 = Rgba8::rgb(58, 80, 94);
@@ -383,6 +384,7 @@ impl Dashboard {
             panel,
             instruments,
             engine,
+            x_map,
         } = &mut *scratch;
         let mut f = canvas.get_or_insert_with(|| Framebuffer::new(1280, 800));
         f.clear(SLATE);
@@ -714,16 +716,42 @@ impl Dashboard {
             return;
         }
         let view = crate::viewport::Viewport::new(target.width(), target.height());
-        target.clear(SLATE);
+        // All viewport pixels are overwritten. Only clear letterbox margins;
+        // preserve the exact integer nearest-neighbour mapping of the old loop.
+        let (tw, th) = (target.width(), target.height());
+        target.fill_rect(0, 0, tw as i32, view.top as i32, SLATE);
+        target.fill_rect(
+            0,
+            (view.top + view.height) as i32,
+            tw as i32,
+            (th - view.top - view.height) as i32,
+            SLATE,
+        );
+        target.fill_rect(
+            0,
+            view.top as i32,
+            view.left as i32,
+            view.height as i32,
+            SLATE,
+        );
+        target.fill_rect(
+            (view.left + view.width) as i32,
+            view.top as i32,
+            (tw - view.left - view.width) as i32,
+            view.height as i32,
+            SLATE,
+        );
+        if x_map.len() != view.width {
+            x_map.clear();
+            x_map.extend((0..view.width).map(|x| (x * 1280 / view.width) * 4));
+        }
         for y in 0..view.height {
-            for x in 0..view.width {
-                let at = ((y * 800 / view.height) * 1280 + x * 1280 / view.width) * 4;
-                let p = &f.pixels()[at..at + 4];
-                target.put(
-                    (x + view.left) as i32,
-                    (y + view.top) as i32,
-                    Rgba8::rgb(p[0], p[1], p[2]),
-                );
+            let source = (y * 800 / view.height) * 1280 * 4;
+            let source = &f.pixels()[source..source + 1280 * 4];
+            let at = ((y + view.top) * tw + view.left) * 4;
+            let row = &mut target.pixels_mut()[at..at + view.width * 4];
+            for (pixel, offset) in row.chunks_exact_mut(4).zip(x_map.iter()) {
+                pixel.copy_from_slice(&source[*offset..*offset + 4]);
             }
         }
     }
@@ -962,6 +990,7 @@ mod tests {
         for (w, hgt) in [(960, 540), (1280, 720), (1024, 900), (1600, 1000)] {
             let mut d = Dashboard::new(w, hgt, Colours::default_palette());
             let mut actual = Framebuffer::new(w, hgt);
+            actual.clear(Rgba8::rgb(17, 231, 87)); // old contents must not leak into margins
             d.draw(&mut actual, &r, &h);
             let view = crate::viewport::Viewport::new(w, hgt);
             for y in 0..hgt {
