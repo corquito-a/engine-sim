@@ -42,6 +42,7 @@ const WM_DESTROY: u32 = 0x0002;
 const WM_QUIT: u32 = 0x0012;
 const WM_CLOSE: u32 = 0x0010;
 const WM_PAINT: u32 = 0x000F;
+const WM_GETMINMAXINFO: u32 = 0x0024;
 const WM_KILLFOCUS: u32 = 0x0008;
 const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_LBUTTONDOWN: u32 = 0x0201;
@@ -62,6 +63,16 @@ const SM_CYSCREEN: i32 = 1;
 
 // A paint may be dispatched inside Windows' modal sizing loop, not only pump().
 thread_local! { static PAINT_EPOCH: std::cell::Cell<u64> = const {std::cell::Cell::new(0)}; }
+
+/// Win32 MINMAXINFO, five POINT fields in SDK order.
+#[repr(C)]
+struct MinMaxInfo {
+    reserved: Point,
+    max_size: Point,
+    max_position: Point,
+    min_track_size: Point,
+    max_track_size: Point,
+}
 
 /// `WNDCLASSW`.
 #[repr(C)]
@@ -215,6 +226,20 @@ unsafe extern "system" fn wnd_proc(
     l_param: Lparam,
 ) -> Lresult {
     match message {
+        WM_GETMINMAXINFO if l_param != 0 => {
+            let mut rect = Rect {
+                left: 0,
+                top: 0,
+                right: 640,
+                bottom: 480,
+            };
+            if AdjustWindowRectEx(&mut rect, WS_OVERLAPPEDWINDOW, 0, 0) != 0 {
+                let info = &mut *(l_param as *mut MinMaxInfo);
+                info.min_track_size.x = rect.right - rect.left;
+                info.min_track_size.y = rect.bottom - rect.top;
+            }
+            0
+        }
         WM_CLOSE => {
             DestroyWindow(hwnd);
             0
@@ -1146,6 +1171,18 @@ mod lifecycle_tests {
             assert!(!s.dc, "memory DC leaked: {:?}", s.calls);
             assert_eq!(s.screen_dcs, 0);
         });
+    }
+    #[test]
+    fn minimum_tracking_size_keeps_compact_f1_available_without_disabling_resize() {
+        reset();
+        let mut info: MinMaxInfo = unsafe { std::mem::zeroed() };
+        unsafe {
+            wnd_proc(10, WM_GETMINMAXINFO, 0, &mut info as *mut _ as isize);
+        }
+        assert!(info.min_track_size.x >= 640 && info.min_track_size.y >= 480);
+        assert_eq!(std::mem::size_of::<MinMaxInfo>(), 40);
+        assert_eq!(std::mem::offset_of!(MinMaxInfo, min_track_size), 24);
+        assert_eq!(info.max_track_size.x, 0);
     }
     #[test]
     fn partial_presentation_uses_matching_source_and_destination_rectangles() {

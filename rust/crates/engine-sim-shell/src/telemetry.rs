@@ -1,6 +1,61 @@
 //! Device-independent F1 channel inventory, exact swaps and pointer hit testing.
 use crate::Readout;
 use engine_sim_app::input::Key;
+/// Display-only units. Readout/history and all simulation controls stay canonical.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UnitSystem {
+    #[default]
+    Metric,
+    Imperial,
+}
+impl UnitSystem {
+    pub fn toggle(&mut self) {
+        *self = match self {
+            Self::Metric => Self::Imperial,
+            Self::Imperial => Self::Metric,
+        };
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Metric => "UNITS: METRIC",
+            Self::Imperial => "UNITS: IMPERIAL",
+        }
+    }
+    pub fn convert(self, c: Channel, value: f64) -> f64 {
+        value
+            * if self == Self::Metric {
+                1.
+            } else {
+                match c {
+                    Channel::Speed => 1. / 1.609344,
+                    Channel::Torque | Channel::Dyno => 1. / 1.3558179483314004,
+                    Channel::Power => 1000. / 745.6998715822702,
+                    Channel::Flow => 60. / 28.316846592,
+                    Channel::ManifoldPressure => 1. / 6.894757293168361,
+                    Channel::FuelUsed => 1. / 3.785411784,
+                    _ => 1.,
+                }
+            }
+    }
+    pub fn unit(self, c: Channel) -> &'static str {
+        if self == Self::Metric {
+            return c.unit();
+        }
+        match c {
+            Channel::Speed => "MPH",
+            Channel::Torque | Channel::Dyno => "LB.FT",
+            Channel::Power => "HP",
+            Channel::Flow => "CFM",
+            Channel::ManifoldPressure => "PSI ABS",
+            Channel::FuelUsed => "US GAL",
+            _ => c.unit(),
+        }
+    }
+    pub fn format_value(self, c: Channel, value: f64) -> String {
+        c.format_in(self.convert(c, value), self.unit(c))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channel {
     Rpm,
@@ -10,6 +65,11 @@ pub enum Channel {
     Flow,
     Dyno,
     Gear,
+    Speed,
+    ManifoldPressure,
+    IntakeAfr,
+    Clutch,
+    FuelUsed,
 }
 impl Channel {
     pub fn name(self) -> &'static str {
@@ -21,6 +81,11 @@ impl Channel {
             Self::Flow => "EXHAUST FLOW",
             Self::Dyno => "DYNO SWEEP",
             Self::Gear => "GEAR",
+            Self::Speed => "VEHICLE SPEED",
+            Self::ManifoldPressure => "MANIFOLD PRESSURE",
+            Self::IntakeAfr => "INTAKE AFR",
+            Self::Clutch => "CLUTCH",
+            Self::FuelUsed => "FUEL USED",
         }
     }
     pub fn unit(self) -> &'static str {
@@ -29,9 +94,13 @@ impl Channel {
             Self::Torque => "N.M",
             Self::Power => "KW",
             Self::Throttle => "%",
-            Self::Flow => "M3/S",
+            Self::Flow => "L/S",
             Self::Dyno => "N.M",
-            Self::Gear => "",
+            Self::Gear | Self::IntakeAfr => "",
+            Self::Speed => "KM/H",
+            Self::ManifoldPressure => "KPA ABS",
+            Self::Clutch => "%",
+            Self::FuelUsed => "L",
         }
     }
     pub fn value(self, r: &Readout) -> f64 {
@@ -41,6 +110,11 @@ impl Channel {
             Self::Power => r.power,
             Self::Throttle => r.throttle * 100.,
             Self::Flow => r.exhaust_flow,
+            Self::Speed => r.speed,
+            Self::ManifoldPressure => r.manifold_pressure,
+            Self::IntakeAfr => r.intake_afr,
+            Self::Clutch => r.clutch * 100.,
+            Self::FuelUsed => r.fuel_used,
             Self::Gear => {
                 if r.gear < 0 {
                     0.
@@ -57,10 +131,18 @@ impl Channel {
             Self::Power => 150.,
             Self::Throttle => 100.,
             Self::Flow => 0.1,
-            Self::Gear => 6.,
+            Self::Gear => r.gear_count.max(1) as f64,
+            Self::Speed => 240.,
+            Self::ManifoldPressure => 120.,
+            Self::IntakeAfr => 20.,
+            Self::Clutch => 100.,
+            Self::FuelUsed => 1.,
         }
     }
     pub fn format_value(self, value: f64) -> String {
+        self.format_in(value, self.unit())
+    }
+    fn format_in(self, value: f64, unit: &str) -> String {
         if !value.is_finite() {
             return "NO DATA".into();
         }
@@ -71,7 +153,12 @@ impl Channel {
                 format!("{value:.0}")
             }
         } else {
-            format!("{value:.2} {}", self.unit())
+            let value = if value == 0. { 0. } else { value };
+            if value != 0. && value.abs() < 0.01 {
+                format!("{value:.2e} {}", unit)
+            } else {
+                format!("{value:.2} {}", unit)
+            }
         }
     }
     pub fn compatible(self, other: Self) -> bool {
@@ -147,11 +234,12 @@ enum Drag {
 }
 #[derive(Clone, Debug)]
 pub struct Telemetry {
+    pub units: UnitSystem,
     pub main: Channel,
     pub slots: Vec<Channel>,
     pub overlays: Vec<Channel>,
     pub scroll: i32,
-    views: [Presentation; 7],
+    views: [Presentation; 12],
     starter_held: bool,
     pub collapsed: bool,
     load_requested: bool,
@@ -167,6 +255,7 @@ pub struct Telemetry {
 impl Default for Telemetry {
     fn default() -> Self {
         Self {
+            units: UnitSystem::Metric,
             main: Channel::Dyno,
             slots: vec![
                 Channel::Torque,
@@ -175,10 +264,15 @@ impl Default for Telemetry {
                 Channel::Flow,
                 Channel::Rpm,
                 Channel::Gear,
+                Channel::Speed,
+                Channel::ManifoldPressure,
+                Channel::IntakeAfr,
+                Channel::Clutch,
+                Channel::FuelUsed,
             ],
             overlays: vec![],
             scroll: 0,
-            views: [Presentation::default(); 7],
+            views: [Presentation::default(); 12],
             starter_held: false,
             collapsed: false,
             load_requested: false,
@@ -442,6 +536,12 @@ impl Telemetry {
             }
             return keys;
         }
+        if !self.recent_open && p.pressed && (820..990).contains(&p.x) && (46..76).contains(&p.y) {
+            self.units.toggle();
+            self.starter_held = false;
+            self.drag = None;
+            return keys;
+        }
         if p.pressed && (1010..1260).contains(&p.x) && (44..69).contains(&p.y) {
             self.recent_open = true;
             self.starter_held = false;
@@ -602,6 +702,86 @@ impl Telemetry {
 mod tests {
     use super::*;
     #[test]
+    fn imperial_conversions_have_explicit_us_and_actual_volume_definitions() {
+        let u = UnitSystem::Imperial;
+        for (c, value, wanted) in [
+            (Channel::Speed, 1.609344, 1.),
+            (Channel::Torque, 1.3558179483314004, 1.),
+            (Channel::Dyno, -1.3558179483314004, -1.),
+            (Channel::Power, 0.7456998715822702, 1.),
+            (Channel::Flow, 28.316846592 / 60., 1.),
+            (Channel::ManifoldPressure, 6.894757293168361, 1.),
+            (Channel::FuelUsed, 3.785411784, 1.),
+        ] {
+            assert!((u.convert(c, value) - wanted).abs() < 1e-12, "{c:?}");
+        }
+        assert_eq!(u.unit(Channel::Flow), "CFM");
+        assert_eq!(u.unit(Channel::FuelUsed), "US GAL");
+        assert_eq!(u.unit(Channel::ManifoldPressure), "PSI ABS");
+        assert_eq!(u.convert(Channel::Rpm, 6000.), 6000.);
+        assert_eq!(u.convert(Channel::Throttle, 100.), 100.);
+        assert_eq!(u.format_value(Channel::Flow, f64::NAN), "NO DATA");
+        assert_eq!(u.format_value(Channel::Flow, -0.), "0.00 CFM");
+        assert_eq!(
+            UnitSystem::Metric.format_value(Channel::Flow, 1.),
+            "1.00 L/S"
+        );
+    }
+    #[test]
+    fn unit_switch_does_not_change_inventory_settings_domains_or_held_dyno() {
+        let mut ui = Telemetry::default();
+        let mut history = crate::History::new(10);
+        for i in 0..5 {
+            history.push(&Readout {
+                engine_time: i as f64 / 60.,
+                rpm: 3000.,
+                torque: 100.,
+                power: 30.,
+                dyno: true,
+                ..Default::default()
+            });
+        }
+        let samples: Vec<_> = history.samples().copied().collect();
+        let points: Vec<_> = history.dyno_points().copied().collect();
+        let before = ui.clone();
+        let r = *samples.last().unwrap();
+        let bounds = ui.bounds(Channel::Dyno, &r, &history, false);
+        let held = ui.readout(Channel::Dyno, &r, &history);
+        assert!(held.is_some());
+        for expected in [UnitSystem::Imperial, UnitSystem::Metric] {
+            let keys = ui.input(Pointer {
+                x: 830,
+                y: 55,
+                pressed: true,
+                ..Default::default()
+            });
+            assert!(keys.is_empty());
+            assert_eq!(ui.units, expected);
+            assert_eq!(ui.slots, before.slots);
+            assert_eq!(ui.views, before.views);
+            assert_eq!(ui.bounds(Channel::Dyno, &r, &history, false), bounds);
+            assert_eq!(ui.readout(Channel::Dyno, &r, &history), held);
+            let formatted = ui.units.format_value(Channel::Dyno, held.unwrap());
+            assert!(formatted.ends_with(ui.units.unit(Channel::Dyno)));
+        }
+        assert_eq!(history.samples().copied().collect::<Vec<_>>(), samples);
+        assert_eq!(history.dyno_points().copied().collect::<Vec<_>>(), points);
+    }
+    #[test]
+    fn expanded_inventory_is_unique_and_every_channel_can_be_promoted() {
+        let original = Telemetry::default();
+        assert_eq!(original.slots.len() + 1, original.views.len());
+        for (i, c) in original.slots.iter().enumerate() {
+            assert!(!original.slots[..i].contains(c));
+            let mut ui = original.clone();
+            assert!(ui.swap(i));
+            assert_eq!(ui.main, *c);
+            assert!(ui.swap(i));
+            assert_eq!(ui.main, original.main);
+            assert_eq!(ui.slots, original.slots);
+        }
+    }
+    #[test]
     fn swaps_are_exact_and_reversible() {
         let mut s = Telemetry::default();
         let old = s.slots.clone();
@@ -612,7 +792,7 @@ mod tests {
         s.swap(3);
         assert_eq!(s.main, main);
         assert_eq!(s.slots, old);
-        assert!(!s.swap(9));
+        assert!(!s.swap(s.slots.len()));
     }
     #[test]
     fn overlays_preserve_domains_and_inventory() {
@@ -634,7 +814,7 @@ mod tests {
         assert_eq!(s.slots[3], Channel::Torque);
         s.swap(3);
         assert!(!s.view(s.main).trace);
-        assert!(!s.reorder(8, 0));
+        assert!(!s.reorder(s.slots.len(), 0));
     }
     #[test]
     fn input_scrolls_only_telemetry_and_clamps() {

@@ -3,8 +3,9 @@ name = "engine-sim-shell"
 # This crate is the one thing here that is *released*: the zip, the tag and the
 # `--version` line are all about it, so its version is its own rather than the
 # port's -- `v0.1.2` is a download, not a change to the port's crates. Bump it
-# here when tagging; the release job fails a tag this line does not match.
-version = "0.1.5"
+# here when tagging. Numeric build metadata represents a fourth release part:
+# Cargo 0.1.5+1 is displayed/tagged as 0.1.5.1; the release job checks the binary.
+version = "0.1.5+2"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

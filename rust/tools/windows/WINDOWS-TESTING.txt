@@ -341,3 +341,18 @@ comparisons). This is a short regression check, not long-run/device acceptance.
 Bilinear projection remains atlas enlargement, not native-resolution text or
 full per-monitor DPI support. First render and size changes still require full
 projection; measure actual border dragging and cold resize separately.
+
+Units-switch acceptance (post-v0.1.5.1 source)
+-------------------------------------------
+Exercise UNITS in the 1280x800 desktop and 640x480 pinned compact header, after
+resizing/maximize/restore and engine reload. Confirm km/h/mph, N.m/lb.ft, kW/hp,
+actual L/s/CFM, absolute kPa/psi and L/US gal on dials, CURRENT columns, numeric
+views, axes/overlay legends, settings and held dyno results. RPM, AFR, percentages
+and gear numbers must not change. Existing graph data and held runs must survive
+toggling both directions; units are display-only. A modal should block header
+clicks until closed. Check negative/zero/missing values and unit-label clipping.
+Exhaust actual volume is a live exhaust-runner snapshot estimate, not standard
+volume or tailpipe flow. See RUNNING.txt for measurement and conversion details.
+Unit tests pin factors, flow sign/temperature/pressure dependence, modal blocking,
+both header hitboxes and retained/full projection equality across unit changes.
+Physical Windows validation remains necessary; no new release is implied.

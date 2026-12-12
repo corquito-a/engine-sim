@@ -30,6 +30,16 @@ pub struct Readout {
     pub redline: f64,
     /// Throttle plate position, 0 to 1.
     pub throttle: f64,
+    /// Vehicle speed in km/h, read from the vehicle solver (not inferred RPM).
+    pub speed: f64,
+    pub gear_count: usize,
+    /// Absolute manifold pressure, kPa.
+    pub manifold_pressure: f64,
+    /// Intake air/fuel mass ratio; NaN if unavailable.
+    pub intake_afr: f64,
+    pub clutch: f64,
+    /// Total consumed fuel volume in litres.
+    pub fuel_used: f64,
     /// -1 is neutral, 0.. are forward ratio indices -- `Transmission::gear`.
     pub gear: i32,
     /// `Simulator::get_filtered_dyno_torque`, in newton-metres.
@@ -38,7 +48,8 @@ pub struct Readout {
     /// which this panel used to print under a `KW` label, making every reading a
     /// thousand times too large.
     pub power: f64,
-    /// `Simulator::get_total_exhaust_flow`, in cubic metres per second.
+    /// Signed actual exhaust volume rate in L/s, estimated at each exhaust
+    /// runner's live gas pressure/temperature over the last physics timestep.
     pub exhaust_flow: f64,
     pub ignition: bool,
     pub starter: bool,
@@ -50,20 +61,71 @@ pub struct Readout {
     pub dyno_rpm: f64,
 }
 
+/// Snapshot estimate at the receiving exhaust-runner measurement plane. This is
+/// actual volume, not standard litres/SCFM, nor a tailpipe volume measurement.
+fn exhaust_litres_per_second(simulator: &Simulator) -> f64 {
+    let dt = simulator.get_timestep();
+    simulator
+        .engine
+        .chambers
+        .iter()
+        .map(|c| {
+            actual_litres_per_second(
+                c.last_timestep_exhaust_flow(),
+                dt,
+                c.exhaust_runner_and_primary.temperature(),
+                c.exhaust_runner_and_primary.pressure(),
+            )
+        })
+        .sum()
+}
+fn actual_litres_per_second(moles: f64, dt: f64, temperature: f64, pressure: f64) -> f64 {
+    if !moles.is_finite() || !dt.is_finite() || dt <= 0. {
+        return f64::NAN;
+    }
+    if moles == 0. {
+        return 0.;
+    }
+    if !temperature.is_finite() || temperature <= 0. || !pressure.is_finite() || pressure <= 0. {
+        return f64::NAN;
+    }
+    moles / dt * engine_sim_core::constants::R * temperature / pressure * 1000.
+}
+
 impl Readout {
     /// Reads one frame's worth of state. Nothing here advances the simulation.
     pub fn from_simulator(simulator: &Simulator, engine_time: f64) -> Self {
-        let gear = simulator.transmission.lock().map(|t| t.gear).unwrap_or(0);
+        let (gear, gear_count, clutch) = simulator
+            .transmission
+            .lock()
+            .map(|t| (t.gear, t.gear_ratios.len(), t.clutch_pressure))
+            .unwrap_or((-1, 0, f64::NAN));
+        let afr = simulator.engine.get_intake_afr();
 
         Self {
             engine_time,
             rpm: simulator.engine.get_rpm(&simulator.solver.bodies),
             redline: simulator.engine.redline,
-            throttle: simulator.engine.get_throttle(),
+            throttle: 1. - simulator.engine.get_throttle(),
+            speed: if simulator
+                .solver
+                .bodies
+                .get(simulator.vehicle.rotating_mass.get())
+                .is_some()
+            {
+                simulator.vehicle.get_speed(&simulator.solver.bodies) * 3.6
+            } else {
+                f64::NAN
+            },
+            gear_count,
+            manifold_pressure: simulator.engine.get_manifold_pressure() / 1000.,
+            intake_afr: if afr > 0. { afr } else { f64::NAN },
+            clutch,
+            fuel_used: simulator.engine.get_total_volume_fuel_consumed() * 1000.,
             gear,
             torque: simulator.get_filtered_dyno_torque(),
             power: kilowatts(simulator.get_dyno_power()),
-            exhaust_flow: simulator.get_total_exhaust_flow(),
+            exhaust_flow: exhaust_litres_per_second(simulator),
             ignition: simulator.engine.ignition.enabled,
             // The starter and the dyno are write-only on the simulator's public
             // surface -- `set_starter_enabled`, `set_dyno_enabled`,
@@ -559,7 +621,7 @@ impl Dashboard {
         let stats = [
             ("TORQUE", format!("{:.0}", readout.torque), "NM"),
             ("POWER", format!("{:.0}", readout.power), "KW"),
-            ("EXHAUST", format!("{:.3}", readout.exhaust_flow), "M3/S"),
+            ("EXHAUST", format!("{:.3}", readout.exhaust_flow), "L/S"),
             ("DYNO", format!("{:.0}", readout.dyno_rpm), "RPM"),
         ];
         let rows = if readout.dyno { stats.len() } else { 3 };
@@ -776,6 +838,8 @@ mod tests {
             dyno: true,
             dyno_hold: false,
             dyno_rpm: 3500.0,
+            gear_count: 6,
+            ..Default::default()
         }
     }
 
@@ -796,6 +860,24 @@ mod tests {
         (frame.xorshift(), written)
     }
 
+    #[test]
+    fn actual_exhaust_volume_uses_live_temperature_pressure_and_transfer_sign() {
+        let r = engine_sim_core::constants::R;
+        let base = actual_litres_per_second(1., 1., 300., 100_000.);
+        assert!((base - r * 300. / 100.).abs() < 1e-12);
+        assert_eq!(actual_litres_per_second(-1., 1., 300., 100_000.), -base);
+        assert_eq!(actual_litres_per_second(1., 1., 600., 100_000.), base * 2.);
+        assert_eq!(actual_litres_per_second(1., 1., 300., 200_000.), base / 2.);
+        assert_eq!(actual_litres_per_second(-0., 1., 300., 0.), 0.);
+        for (dt, t, p) in [
+            (0., 300., 100_000.),
+            (1., 0., 100_000.),
+            (1., 300., 0.),
+            (1., f64::NAN, 100_000.),
+        ] {
+            assert!(actual_litres_per_second(1., dt, t, p).is_nan());
+        }
+    }
     #[test]
     fn the_power_is_kilowatts_not_watts() {
         // `get_dyno_power` multiplies newton-metres by radians per second, so its
