@@ -50,3 +50,20 @@ Measure complete frame time and responsiveness with simulation, audio and GDI
 active, including focus loss, repeated file-picker cancellation/reload, high DPI,
 held starter release, wheel/thumb dragging and long dyno sessions. A render-only
 2 ms result does not guarantee that the complete application can sustain 60 FPS.
+
+## Mechanical antialiasing follow-up
+
+2026-11-23, Linux Arena sandbox, release build based on `7fda637` with the
+subsequent coverage-antialiasing changes, same 60-frame/1,800-sample method:
+
+| Target | Normal median / p95 | Collapsed median / p95 |
+|---|---:|---:|
+| 960×540 | 3.287 / 3.717 ms | 3.667 / 4.244 ms |
+| 1280×800 | 2.403 / 2.621 ms | 2.799 / 3.062 ms |
+| 1600×1000 | 6.376 / 6.829 ms | 6.684 / 7.091 ms |
+
+The highest observed maximum across all twelve cases was 10.918 ms. Gauge
+rims/ticks/needles and schematic rods/outlines now blend coverage at their edges.
+The native normal median increased by approximately 0.4 ms compared with the
+earlier run above; these are separate sandbox observations, not a controlled
+cross-machine guarantee. No Windows, simulation or audio timing is implied.

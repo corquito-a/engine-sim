@@ -45,6 +45,7 @@ pub mod ignition;
 pub mod pacing;
 pub mod parts;
 pub mod scs;
+pub mod rolling_road;
 pub mod simulator;
 pub mod synth;
 pub mod units;

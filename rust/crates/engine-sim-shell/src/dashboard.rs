@@ -30,22 +30,36 @@ pub struct Readout {
     pub redline: f64,
     /// Throttle plate position, 0 to 1.
     pub throttle: f64,
-    /// 0 is neutral, 1.. are the ratios, -1 is reverse -- `Transmission::gear`.
+    /// Vehicle speed in km/h, read from the vehicle solver (not inferred RPM).
+    pub speed: f64,
+    pub gear_count: usize,
+    /// Absolute manifold pressure, kPa.
+    pub manifold_pressure: f64,
+    /// Intake air/fuel mass ratio; NaN if unavailable.
+    pub intake_afr: f64,
+    pub clutch: f64,
+    /// Total consumed fuel volume in litres.
+    pub fuel_used: f64,
+    /// -1 is neutral, 0.. are forward ratio indices -- `Transmission::gear`.
     pub gear: i32,
-    /// `Simulator::get_filtered_dyno_torque`, in newton-metres.
+    /// N.m at the crank-to-clutch plane in rolling-road-configured mode;
+    /// legacy crank-brake reaction in unconfigured/reference mode.
     pub torque: f64,
-    /// `Simulator::get_dyno_power`, in kilowatts -- the simulator publishes watts,
-    /// which this panel used to print under a `KW` label, making every reading a
-    /// thousand times too large.
+    /// kW transmitted at crank-to-clutch plane in rolling-road-configured mode;
+    /// legacy crank-brake absorption power otherwise. Not indicated cylinder power.
     pub power: f64,
-    /// `Simulator::get_total_exhaust_flow`, in cubic metres per second.
+    /// Power at tyre/roller contact, kW; unavailable without an active road.
+    pub wheel_power: f64,
+    pub absorber_power: f64,
+    pub clutch_heat: f64,
+    pub roller_storage: f64,
+    pub power_balance_error: f64,
+    pub rolling_road: bool,
+    /// Signed actual exhaust volume rate in L/s, estimated at each exhaust
+    /// runner's live gas pressure/temperature over the last physics timestep.
     pub exhaust_flow: f64,
-    /// Average intake manifold pressure, in kilopascals (`Engine::get_manifold_pressure`).
-    pub intake_pressure: f64,
     /// Average exhaust collector pressure, in kilopascals (`Simulator::get_average_output_signal`).
     pub exhaust_pressure: f64,
-    /// Transmission clutch engagement pressure, 0 to 1 (`Transmission::clutch_pressure`).
-    pub clutch: f64,
     /// Synthesizer input queue latency, in milliseconds (`Simulator::synthesizer_latency`).
     pub audio_queue_ms: f64,
     pub ignition: bool,
@@ -58,25 +72,58 @@ pub struct Readout {
     pub dyno_rpm: f64,
 }
 
+/// Snapshot estimate at the receiving exhaust-runner measurement plane. This is
+/// actual volume, not standard litres/SCFM, nor a tailpipe volume measurement.
+fn exhaust_litres_per_second(simulator: &Simulator) -> f64 {
+    let dt = simulator.get_timestep();
+    simulator
+        .engine
+        .chambers
+        .iter()
+        .map(|c| {
+            actual_litres_per_second(
+                c.last_timestep_exhaust_flow(),
+                dt,
+                c.exhaust_runner_and_primary.temperature(),
+                c.exhaust_runner_and_primary.pressure(),
+            )
+        })
+        .sum()
+}
+fn actual_litres_per_second(moles: f64, dt: f64, temperature: f64, pressure: f64) -> f64 {
+    if !moles.is_finite() || !dt.is_finite() || dt <= 0. {
+        return f64::NAN;
+    }
+    if moles == 0. {
+        return 0.;
+    }
+    if !temperature.is_finite() || temperature <= 0. || !pressure.is_finite() || pressure <= 0. {
+        return f64::NAN;
+    }
+    moles / dt * engine_sim_core::constants::R * temperature / pressure * 1000.
+}
+
 impl Readout {
     /// Reads one frame's worth of state. Nothing here advances the simulation.
     pub fn from_simulator(simulator: &Simulator, engine_time: f64) -> Self {
-        let (gear, clutch) = simulator
+        let (gear, gear_count, clutch) = simulator
             .transmission
             .lock()
-            .map(|t| (t.gear, t.clutch_pressure))
-            .unwrap_or((0, 0.0));
-        let intake_pressure = if simulator.engine.intakes.is_empty() {
-            0.0
+            .map(|t| (t.gear, t.gear_ratios.len(), t.clutch_pressure))
+            .unwrap_or((-1, 0, f64::NAN));
+        let afr = simulator.engine.get_intake_afr();
+        let crank = simulator.crank_output();
+        let road = simulator.rolling_road_measurement();
+        let manifold_pressure = if simulator.engine.intakes.is_empty() {
+            f64::NAN
         } else {
             simulator.engine.get_manifold_pressure() / units::KPA
         };
         let exhaust_pressure = if simulator.engine.exhausts.is_empty() {
-            0.0
+            f64::NAN
         } else {
             simulator.get_average_output_signal() / units::KPA
         };
-
         let latency = simulator.synthesizer_latency();
         let audio_queue_ms = if latency.is_finite() {
             latency * 1000.0
@@ -88,14 +135,51 @@ impl Readout {
             engine_time,
             rpm: simulator.engine.get_rpm(&simulator.solver.bodies),
             redline: simulator.engine.redline,
-            throttle: simulator.engine.get_throttle(),
-            gear,
-            torque: simulator.get_filtered_dyno_torque(),
-            power: kilowatts(simulator.get_dyno_power()),
-            exhaust_flow: simulator.get_total_exhaust_flow(),
-            intake_pressure,
-            exhaust_pressure,
+            throttle: 1. - simulator.engine.get_throttle(),
+            speed: if simulator
+                .solver
+                .bodies
+                .get(simulator.vehicle.rotating_mass.get())
+                .is_some()
+            {
+                simulator.measured_surface_speed() * 3.6
+            } else {
+                f64::NAN
+            },
+            gear_count,
+            manifold_pressure,
+            intake_afr: if afr > 0. { afr } else { f64::NAN },
             clutch,
+            fuel_used: simulator.engine.get_total_volume_fuel_consumed() * 1000.,
+            gear,
+            torque: crank.map_or_else(
+                || {
+                    if simulator.rolling_road_configured() {
+                        f64::NAN
+                    } else {
+                        simulator.get_filtered_dyno_torque()
+                    }
+                },
+                |c| c.0,
+            ),
+            power: crank.map_or_else(
+                || {
+                    if simulator.rolling_road_configured() {
+                        f64::NAN
+                    } else {
+                        kilowatts(simulator.get_dyno_power())
+                    }
+                },
+                |c| kilowatts(c.1),
+            ),
+            wheel_power: road.map_or(f64::NAN, |r| kilowatts(r.wheel_power_w)),
+            absorber_power: road.map_or(f64::NAN, |r| kilowatts(r.absorber_power_w)),
+            clutch_heat: road.map_or(f64::NAN, |r| kilowatts(r.clutch_heat_w)),
+            roller_storage: road.map_or(f64::NAN, |r| kilowatts(r.roller_storage_w)),
+            power_balance_error: road.map_or(f64::NAN, |r| r.balance_error_w),
+            rolling_road: simulator.rolling_road_active(),
+            exhaust_flow: exhaust_litres_per_second(simulator),
+            exhaust_pressure,
             audio_queue_ms,
             ignition: simulator.engine.ignition.enabled,
             // The starter and the dyno are write-only on the simulator's public
@@ -220,7 +304,7 @@ impl History {
         self.rpm.is_empty()
     }
 
-    pub fn samples(&self) -> impl Iterator<Item = &Readout> {
+    pub fn samples(&self) -> impl DoubleEndedIterator<Item = &Readout> + ExactSizeIterator + Clone {
         self.samples.iter()
     }
     /// Measured dyno points, never mixed with the frame-history axis.
@@ -229,6 +313,12 @@ impl History {
             .selected()
             .into_iter()
             .flat_map(|run| run.points.iter())
+    }
+    pub fn dyno_wheel_points(&self) -> impl Iterator<Item = &(f64, f64)> {
+        self.dyno
+            .selected()
+            .into_iter()
+            .flat_map(|run| run.wheel_points.iter())
     }
     pub fn dyno_latest_point(&self) -> Option<&(f64, f64, f64)> {
         self.dyno.selected().and_then(|run| run.points.back())
@@ -277,6 +367,9 @@ impl History {
                     run.id,
                     run.points.len()
                 );
+                if let Some(gear) = run.gear {
+                    label.push_str(&format!(" / GEAR {}", gear + 1));
+                }
                 if run.discarded > 0 {
                     label.push_str(&format!(" / {} OLDER POINTS DROPPED", run.discarded));
                 }
@@ -398,12 +491,15 @@ pub enum Style {
 /// big numbers, a rolling exhaust-flow plot, the throttle, and the gear.
 #[derive(Clone, Debug)]
 pub struct Dashboard {
-    width: usize,
-    height: usize,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) page_scroll: i32,
+    pub(crate) page_drag: bool,
     colours: Colours,
     pub telemetry: crate::telemetry::Telemetry,
     pub(crate) engine_name: String,
     pub schematic: crate::schematic::Schematic,
+    pub(crate) scratch: std::cell::RefCell<crate::ivory::RenderScratch>,
 }
 
 impl Dashboard {
@@ -411,7 +507,10 @@ impl Dashboard {
         Self {
             width,
             height,
+            page_scroll: 0,
+            page_drag: false,
             colours,
+            scratch: Default::default(),
             schematic: crate::schematic::Schematic::default(),
             telemetry: crate::telemetry::Telemetry::default(),
             engine_name: "NO SCRIPT LOADED".into(),
@@ -430,6 +529,16 @@ impl Dashboard {
         self
     }
 
+    /// Change the render target without replacing controls, layout, loaded
+    /// geometry or history. The logical F1 canvas stays 1280x800.
+    pub fn resize(&mut self, width: usize, height: usize) {
+        assert!(width >= 64 && height >= 64);
+        self.width = width;
+        self.height = height;
+        self.telemetry.cancel_pointer();
+        self.page_drag = false;
+    }
+
     pub fn colours(&self) -> &Colours {
         &self.colours
     }
@@ -440,7 +549,9 @@ impl Dashboard {
     /// fixed.
     pub fn draw(&self, frame: &mut Framebuffer, readout: &Readout, history: &History) {
         assert_eq!((frame.width(), frame.height()), (self.width, self.height));
-        if self.width >= 960 && self.height >= 540 {
+        if (self.width >= 960 && self.height >= 540)
+            || crate::responsive::compact(self.width, self.height)
+        {
             self.draw_ivory(frame, readout, history);
             return;
         }
@@ -574,7 +685,7 @@ impl Dashboard {
         let stats = [
             ("TORQUE", format!("{:.0}", readout.torque), "NM"),
             ("POWER", format!("{:.0}", readout.power), "KW"),
-            ("EXHAUST", format!("{:.3}", readout.exhaust_flow), "M3/S"),
+            ("EXHAUST", format!("{:.3}", readout.exhaust_flow), "L/S"),
             ("DYNO", format!("{:.0}", readout.dyno_rpm), "RPM"),
         ];
         let rows = if readout.dyno { stats.len() } else { 3 };
@@ -787,7 +898,7 @@ mod tests {
             torque: 210.0,
             power: 92.0,
             exhaust_flow: 0.42,
-            intake_pressure: 68.2,
+            manifold_pressure: 68.2,
             exhaust_pressure: 104.8,
             clutch: 1.0,
             audio_queue_ms: 23.2,
@@ -796,6 +907,8 @@ mod tests {
             dyno: true,
             dyno_hold: false,
             dyno_rpm: 3500.0,
+            gear_count: 6,
+            ..Default::default()
         }
     }
 
@@ -816,6 +929,24 @@ mod tests {
         (frame.xorshift(), written)
     }
 
+    #[test]
+    fn actual_exhaust_volume_uses_live_temperature_pressure_and_transfer_sign() {
+        let r = engine_sim_core::constants::R;
+        let base = actual_litres_per_second(1., 1., 300., 100_000.);
+        assert!((base - r * 300. / 100.).abs() < 1e-12);
+        assert_eq!(actual_litres_per_second(-1., 1., 300., 100_000.), -base);
+        assert_eq!(actual_litres_per_second(1., 1., 600., 100_000.), base * 2.);
+        assert_eq!(actual_litres_per_second(1., 1., 300., 200_000.), base / 2.);
+        assert_eq!(actual_litres_per_second(-0., 1., 300., 0.), 0.);
+        for (dt, t, p) in [
+            (0., 300., 100_000.),
+            (1., 0., 100_000.),
+            (1., 300., 0.),
+            (1., f64::NAN, 100_000.),
+        ] {
+            assert!(actual_litres_per_second(1., dt, t, p).is_nan());
+        }
+    }
     #[test]
     fn the_power_is_kilowatts_not_watts() {
         // `get_dyno_power` multiplies newton-metres by radians per second, so its
@@ -1085,7 +1216,7 @@ mod tests {
         sim.render_audio_block();
 
         let readout = Readout::from_simulator(&sim, 0.25);
-        assert!(readout.intake_pressure.is_finite() && readout.intake_pressure > 0.0);
+        assert!(readout.manifold_pressure.is_finite() && readout.manifold_pressure > 0.0);
         assert!(readout.exhaust_pressure.is_finite() && readout.exhaust_pressure > 0.0);
         assert!((readout.clutch - 0.65).abs() < 1e-12);
         assert!(readout.audio_queue_ms.is_finite() && readout.audio_queue_ms >= 0.0);
@@ -1113,8 +1244,8 @@ mod tests {
             Transmission::default(),
         );
         let empty_readout = Readout::from_simulator(&empty, 0.0);
-        assert_eq!(empty_readout.intake_pressure, 0.0);
-        assert_eq!(empty_readout.exhaust_pressure, 0.0);
+        assert!(empty_readout.manifold_pressure.is_nan());
+        assert!(empty_readout.exhaust_pressure.is_nan());
         assert_eq!(empty_readout.clutch, 0.0);
         assert!(empty_readout.audio_queue_ms.is_finite());
     }

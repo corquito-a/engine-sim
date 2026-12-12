@@ -1,7 +1,20 @@
 //! Approved F1 console renderer. Only simulator-published channels are drawn.
 use crate::console_font;
-use crate::telemetry::{Channel, Telemetry};
+use crate::telemetry::{Channel, Telemetry, UnitSystem};
 use crate::{Dashboard, Framebuffer, History, Readout, Rgba8};
+// Lazily allocated, fixed-size scratch storage. It belongs to the dashboard,
+// not global state, and is reused only by its single-threaded draw call.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RenderScratch {
+    canvas: Option<Framebuffer>,
+    panel: Option<Framebuffer>,
+    instruments: Option<Framebuffer>,
+    engine: Option<Framebuffer>,
+    x_map: Vec<usize>,
+    x_fraction: Vec<u16>,
+    previous: Option<Framebuffer>,
+    projected: Option<Framebuffer>,
+}
 const INK: Rgba8 = Rgba8::rgb(41, 58, 67);
 const SLATE: Rgba8 = Rgba8::rgb(58, 80, 94);
 const PAPER: Rgba8 = Rgba8::rgb(255, 252, 242);
@@ -16,10 +29,42 @@ fn plate(f: &mut Framebuffer, x: i32, y: i32, w: i32, h: i32, title: &str) {
     text(f, x + 12, y + 12, 2, title);
 }
 fn circle(f: &mut Framebuffer, x: i32, y: i32, r: i32, c: Rgba8) {
-    for dy in -r..=r {
-        let dx = ((r * r - dy * dy) as f64).sqrt() as i32;
-        f.fill_rect(x - dx, y + dy, 2 * dx + 1, 1, c);
+    f.disc_aa(x, y, r, c);
+}
+// Engineering-sized labels keep loaded high-output engines inside the same
+// instrument face. Nonfinite solver values are missing data, never a zero.
+fn instrument_number(value: f64, decimals: usize) -> String {
+    if !value.is_finite() {
+        "--".into()
+    } else if value == 0. {
+        format!("{:.decimals$}", 0.)
+    } else if value.abs() < 0.01 || value.abs() >= 10_000. {
+        format!("{value:.1e}")
+    } else {
+        format!("{value:.decimals$}")
     }
+}
+// Whole-RPM presentation must not magnify residual solver roundoff at rest.
+// Keep the source readout/history untouched; this is rounding, not an RPM floor.
+fn rpm_number(value: f64) -> String {
+    if !value.is_finite() {
+        return "--".into();
+    }
+    format!("{:.0}", if value.abs() < 0.5 { 0. } else { value })
+}
+fn instrument_value(f: &mut Framebuffer, x: i32, y: i32, width: i32, value: &str) {
+    let size = (1..=3)
+        .rev()
+        .find(|s| console_font::width(*s, value) <= width)
+        .unwrap_or(1);
+    let value = console_font::elide(size, value, width);
+    text(
+        f,
+        x - console_font::width(size, &value) / 2,
+        y,
+        size,
+        &value,
+    );
 }
 #[allow(clippy::too_many_arguments)]
 fn dial(
@@ -39,7 +84,7 @@ fn dial(
     for i in 0..=40 {
         let a = (140. + i as f64 * 6.5).to_radians();
         let inner = r - if i % 5 == 0 { 13 } else { 7 };
-        f.line(
+        f.line_aa(
             x + (a.cos() * r as f64) as i32,
             y + (a.sin() * r as f64) as i32,
             x + (a.cos() * inner as f64) as i32,
@@ -49,12 +94,17 @@ fn dial(
     }
     let divisions = if r < 80 { 4 } else { 8 };
     for i in 0..=divisions {
+        // The auxiliary speed face has a numeric readout; crowded scale text
+        // must not collide with its title/value at this smaller radius.
+        if r < 60 {
+            continue;
+        }
         let a = (140. + i as f64 * 260. / divisions as f64).to_radians();
         let tick = min + (max - min) * i as f64 / divisions as f64;
         let label = if unit == "RPM X1000" {
-            format!("{:.0}", tick / 1000.)
+            instrument_number(tick / 1000., 0)
         } else {
-            format!("{tick:.0}")
+            instrument_number(tick, 0)
         };
         text(
             f,
@@ -64,23 +114,37 @@ fn dial(
             &label,
         );
     }
-    text(f, x - console_font::width(2, label) / 2, y - 25, 2, label);
-    let v = if unit == "RPM X1000" {
-        format!("{value:.0}")
-    } else {
-        format!("{value:.1}")
-    };
-    let readout_y = if r < 80 { 35 } else { 22 };
-    text(f, x - console_font::width(3, &v) / 2, y + readout_y, 3, &v);
+    let title_size = if r < 60 { 1 } else { 2 };
     text(
         f,
-        x - console_font::width(2, unit) / 2,
+        x - console_font::width(title_size, label) / 2,
+        y - if r < 60 { 17 } else { 25 },
+        title_size,
+        label,
+    );
+    let v = if unit == "RPM X1000" {
+        rpm_number(value)
+    } else {
+        instrument_number(value, 1)
+    };
+    let readout_y = if r < 60 {
+        14
+    } else if r < 80 {
+        35
+    } else {
+        22
+    };
+    instrument_value(f, x, y + readout_y, r * 6 / 5, &v);
+    let unit_size = if r < 60 { 1 } else { 2 };
+    text(
+        f,
+        x - console_font::width(unit_size, unit) / 2,
         y + readout_y + 21,
-        2,
+        unit_size,
         unit,
     );
     let a = (140. + super::dashboard::fraction(value - min, max - min) * 260.).to_radians();
-    f.line(
+    f.line_aa(
         x,
         y,
         x + (a.cos() * (r - 20) as f64) as i32,
@@ -89,36 +153,167 @@ fn dial(
     );
     circle(f, x, y, 4, INK);
 }
+fn gear_gate(f: &mut Framebuffer, r: &Readout, centre_x: i32, centre_y: i32) {
+    let (dx, dy) = (centre_x - 241, centre_y - 235);
+    let count = r.gear_count;
+    text(f, 215 + dx, 168 + dy, 1, "GEAR");
+    if count == 0 {
+        text(f, 217 + dx, 223 + dy, 1, "N/A");
+        return;
+    }
+    // Page very large custom gearboxes rather than inventing reverse or crowding labels.
+    let selected = usize::try_from(r.gear).ok().filter(|g| *g < count);
+    let page = selected.map_or(0, |g| g / 8 * 8);
+    let shown = count.saturating_sub(page).min(8);
+    let lanes = shown.div_ceil(2);
+    let left = if lanes > 1 { 213 + dx } else { 241 + dx };
+    let spacing = if lanes > 1 {
+        56 / (lanes - 1) as i32
+    } else {
+        0
+    };
+    let (top, mid, bottom) = (205 + dy, 235 + dy, 265 + dy);
+    f.fill_rect(208 + dx, 184 + dy, 66, 104, Rgba8::rgb(230, 232, 221));
+    f.stroke_rect(208 + dx, 184 + dy, 66, 104, GRID);
+    for d in -1..=1 {
+        f.line(
+            left,
+            mid + d,
+            left + spacing * (lanes - 1) as i32,
+            mid + d,
+            INK,
+        );
+    }
+    for i in 0..shown {
+        let x = left + (i / 2) as i32 * spacing;
+        let y = if i % 2 == 0 { top } else { bottom };
+        for d in -1..=1 {
+            f.line(x + d, mid, x + d, y, INK);
+        }
+        circle(f, x, y, 2, INK);
+        let label = (page + i + 1).to_string();
+        text(
+            f,
+            x - console_font::width(1, &label) / 2,
+            if i % 2 == 0 { top - 13 } else { bottom + 6 },
+            1,
+            &label,
+        );
+        if r.gear == (page + i) as i32 {
+            circle(f, x, y, 5, ACCENT);
+        }
+    }
+    if r.gear < 0 {
+        circle(f, 241 + dx, mid, 5, ACCENT);
+    }
+    let label = if r.gear >= 0 && selected.is_none() {
+        "?".into()
+    } else {
+        super::dashboard::gear_label(r.gear)
+    };
+    text(
+        f,
+        241 + dx - console_font::width(2, &label) / 2,
+        291 + dy,
+        2,
+        &label,
+    );
+}
+
 fn plot(
     f: &mut Framebuffer,
     x: i32,
     y: i32,
     w: i32,
     h: i32,
-    values: impl Iterator<Item = (f64, f64)>,
+    values: impl Iterator<Item = (f64, f64)> + Clone,
     min: f64,
     max: f64,
+    stepped: bool,
+    decorate: bool,
     colour: Rgba8,
 ) {
-    for i in 0..=4 {
-        f.line(x, y + i * h / 4, x + w, y + i * h / 4, GRID);
+    if decorate {
+        for i in 0..=4 {
+            f.line(x, y + i * h / 4, x + w, y + i * h / 4, GRID);
+        }
     }
-    let values: Vec<_> = values.collect();
     let mut previous = None;
-    let start = values.first().map_or(0.0, |p| p.0);
-    let end = values.last().map_or(start, |p| p.0);
-    for (time, v) in &values {
+    let start = values
+        .clone()
+        .find(|p| p.0.is_finite())
+        .map_or(0.0, |p| p.0);
+    let end = values
+        .clone()
+        .filter(|p| p.0.is_finite())
+        .last()
+        .map_or(start, |p| p.0);
+    let mut previous_time = None;
+    for (time, v) in values {
+        if !time.is_finite() || !v.is_finite() {
+            previous = None;
+            previous_time = None;
+            continue;
+        }
+        if previous_time.is_some_and(|last| time < last) {
+            previous = None;
+        }
+        previous_time = Some(time);
         let px = x
-            + (crate::dashboard::fraction(*time - start, (end - start).max(f64::EPSILON))
-                * w as f64) as i32;
-        let py = y + h - (super::dashboard::fraction(*v - min, max - min) * h as f64) as i32;
+            + (crate::dashboard::fraction(time - start, (end - start).max(f64::EPSILON)) * w as f64)
+                as i32;
+        let py = y + h - (super::dashboard::fraction(v - min, max - min) * h as f64) as i32;
         if let Some((a, b)) = previous {
-            f.line(a, b, px, py, colour);
+            if stepped {
+                f.line(a, b, px, b, colour);
+                f.line(px, b, px, py, colour);
+            } else {
+                f.line(a, b, px, py, colour);
+            }
+        } else {
+            f.put(px, py, colour);
         }
         previous = Some((px, py));
     }
 }
 #[allow(clippy::too_many_arguments)]
+fn current_readout(
+    f: &mut Framebuffer,
+    x: i32,
+    y: i32,
+    width: i32,
+    c: Channel,
+    r: &Readout,
+    units: UnitSystem,
+) {
+    let value = units.convert(c, c.value(r));
+    let number = if !value.is_finite() {
+        "NO DATA".into()
+    } else if c == Channel::Gear {
+        units.format_value(c, c.value(r))
+    } else if c == Channel::Rpm {
+        rpm_number(value)
+    } else {
+        instrument_number(value, 2)
+    };
+    let number = console_font::elide(2, &number, width);
+    text(
+        f,
+        x + width - console_font::width(2, &number),
+        y,
+        2,
+        &number,
+    );
+    let unit = console_font::elide(1, units.unit(c), width);
+    text(
+        f,
+        x + width - console_font::width(1, &unit),
+        y + 14,
+        1,
+        &unit,
+    );
+}
+
 fn channel_plot(
     f: &mut Framebuffer,
     x: i32,
@@ -131,22 +326,24 @@ fn channel_plot(
     colour: Rgba8,
     ui: &Telemetry,
     window: u16,
+    decorate: bool,
 ) {
     let (min, max) = ui.bounds(c, r, history, false);
-    let (power_min, power_max) = ui.bounds(Channel::Power, r, history, true);
     if c == Channel::Dyno {
+        let (power_min, power_max) = ui.bounds(Channel::Power, r, history, true);
         for i in 0..=4 {
             f.line(x, y + i * h / 4, x + w, y + i * h / 4, GRID);
         }
         let rpm_max = crate::dashboard::rev_scale(r.redline);
-        let mut points: Vec<_> = history.dyno_points().copied().collect();
-        if points.is_empty() {
+        if history.dyno_points().next().is_none() {
             text(f, x + 12, y + 12, 2, "NO DYNO SAMPLES");
         }
-        points.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Keep measured acquisition order; sorting by RPM invents connections
+        // when a sweep reverses or revisits the same speed.
+        let hold = history.dyno_run_is_hold();
         for power in [false, true] {
             let mut prev = None;
-            for (rpm, torque, kw) in &points {
+            for (rpm, torque, kw) in history.dyno_points() {
                 let px = x + (crate::dashboard::fraction(*rpm, rpm_max) * w as f64) as i32;
                 let py = y + h
                     - (crate::dashboard::fraction(
@@ -162,7 +359,7 @@ fn channel_plot(
                         },
                     ) * h as f64) as i32;
                 let col = if power { ACCENT } else { colour };
-                if let Some((a, b)) = prev.filter(|_| !history.dyno_run_is_hold()) {
+                if let Some((a, b)) = prev.filter(|_| !hold) {
                     f.line(a, b, px, py, col);
                 } else {
                     circle(f, px, py, 1, col);
@@ -170,59 +367,103 @@ fn channel_plot(
                 prev = Some((px, py));
             }
         }
+        // Wheel contact power is independent of crank output and absorber-only
+        // power. Use the same power axis, including both sets in its bounds.
+        let mut previous = None;
+        for (rpm, kw) in history.dyno_wheel_points() {
+            let px = x + (crate::dashboard::fraction(*rpm, rpm_max) * w as f64) as i32;
+            let py = y + h
+                - (crate::dashboard::fraction(*kw - power_min, power_max - power_min) * h as f64)
+                    as i32;
+            let col = Rgba8::rgb(91, 117, 66);
+            if let Some((a, b)) = previous.filter(|_| !hold) {
+                f.line(a, b, px, py, col);
+            } else {
+                circle(f, px, py, 1, col);
+            }
+            previous = Some((px, py));
+        }
         text(f, x, y + h + 5, 2, &format!("0-{rpm_max:.0} RPM"));
     } else {
+        // Compute the cutoff ONCE, not once per sample (which was quadratic).
+        let end = history
+            .samples()
+            .rev()
+            .find(|r| r.engine_time.is_finite())
+            .map_or(0., |r| r.engine_time);
+        let visible = history.samples().filter(|r| {
+            !r.engine_time.is_finite() || window == 0 || r.engine_time >= end - window as f64
+        });
         plot(
             f,
             x,
             y,
             w,
             h,
-            history
-                .samples()
-                .filter(|r| {
-                    window == 0
-                        || r.engine_time
-                            >= history.samples().last().map_or(0., |last| last.engine_time)
-                                - window as f64
-                })
-                .map(|r| (r.engine_time, c.value(r))),
+            visible.clone().map(|r| (r.engine_time, c.value(r))),
             min,
             max,
+            c == Channel::Gear,
+            decorate,
             colour,
         );
-        let end = history.samples().last().map_or(0., |r| r.engine_time);
-        let samples: Vec<_> = history
-            .samples()
-            .filter(|r| window == 0 || r.engine_time >= end - window as f64)
-            .collect();
-        if let (Some(first), Some(last)) = (samples.first(), samples.last()) {
-            text(
-                f,
-                x,
-                y + h + 5,
-                2,
-                &format!("{:.2} TO {:.2} S", first.engine_time, last.engine_time),
-            );
+        if decorate {
+            let mut finite = visible.filter(|r| r.engine_time.is_finite());
+            if let Some(first) = finite.next() {
+                let last = finite.last().unwrap_or(first);
+                text(
+                    f,
+                    x,
+                    y + h + 5,
+                    2,
+                    &format!("{:.2} TO {:.2} S", first.engine_time, last.engine_time),
+                );
+            }
         }
     }
-    text(
-        f,
-        x,
-        y - 14,
-        2,
-        &format!("{min:.2} TO {max:.2} {}", c.unit()),
-    );
+
+    if decorate {
+        text(
+            f,
+            x,
+            y - 14,
+            2,
+            &console_font::elide(
+                2,
+                &format!(
+                    "{}..{} {}",
+                    instrument_number(ui.units.convert(c, min), 1),
+                    instrument_number(ui.units.convert(c, max), 1),
+                    ui.units.unit(c)
+                ),
+                w,
+            ),
+        );
+    }
 }
 impl Dashboard {
     fn draw_primary(&self, f: &mut Framebuffer, r: &Readout, history: &History, width: i32) {
-        plate(f, 12, 466, width, 214, self.telemetry.main.name());
+        let units = self.telemetry.units;
+        plate(
+            f,
+            12,
+            466,
+            width,
+            214,
+            if self.telemetry.main == Channel::Dyno
+                && (r.rolling_road || history.dyno_wheel_points().next().is_some())
+            {
+                "ROLLING ROAD / CRANK + WHEEL"
+            } else {
+                self.telemetry.main.name()
+            },
+        );
         if self.telemetry.view(self.telemetry.main).trace {
             channel_plot(
                 f,
                 60,
                 535,
-                width - 76,
+                width - 210,
                 104,
                 self.telemetry.main,
                 r,
@@ -230,13 +471,14 @@ impl Dashboard {
                 SLATE,
                 &self.telemetry,
                 self.telemetry.view(self.telemetry.main).window_seconds,
+                true,
             );
             for (i, c) in self.telemetry.overlays.iter().enumerate() {
                 channel_plot(
                     f,
                     60,
                     535,
-                    width - 76,
+                    width - 210,
                     104,
                     *c,
                     r,
@@ -248,6 +490,7 @@ impl Dashboard {
                     },
                     &self.telemetry,
                     self.telemetry.view(self.telemetry.main).window_seconds,
+                    false,
                 );
             }
         } else {
@@ -256,46 +499,108 @@ impl Dashboard {
                 .readout(self.telemetry.main, r, history)
                 .map_or_else(
                     || "NO DATA".into(),
-                    |v| format!("{v:.2} {}", self.telemetry.main.unit()),
+                    |v| units.format_value(self.telemetry.main, v),
                 );
             text(f, 60, 560, 4, &value);
+        }
+        let value_x = width - 112;
+        f.line(value_x - 8, 528, value_x - 8, 640, GRID);
+        text(f, value_x, 516, 1, "CURRENT");
+        let first = if self.telemetry.main == Channel::Dyno {
+            Channel::Torque
+        } else {
+            self.telemetry.main
+        };
+        let mut live = [None; 3];
+        live[0] = Some(first);
+        if self.telemetry.main == Channel::Dyno {
+            live[1] = Some(Channel::Power);
+            if r.rolling_road || history.dyno_wheel_points().next().is_some() {
+                live[2] = Some(Channel::WheelPower);
+            }
+        } else {
+            for (i, c) in self.telemetry.overlays.iter().take(2).enumerate() {
+                live[i + 1] = Some(*c);
+            }
+        }
+        for (i, c) in live.into_iter().enumerate() {
+            if let Some(c) = c {
+                let y = 532 + i as i32 * 36;
+                text(f, value_x, y, 1, c.name());
+                current_readout(f, value_x, y + 10, 108, c, r, self.telemetry.units);
+            }
         }
         let (low, high) = self
             .telemetry
             .bounds(self.telemetry.main, r, history, false);
+        let (low, high) = (
+            units.convert(self.telemetry.main, low),
+            units.convert(self.telemetry.main, high),
+        );
         let mut legend = format!(
             "{} {low:.1} TO {high:.1} {}",
             self.telemetry.main.name(),
-            self.telemetry.main.unit()
+            units.unit(self.telemetry.main)
         );
         if self.telemetry.main == Channel::Dyno {
             let (low, high) = self.telemetry.bounds(Channel::Power, r, history, true);
-            legend.push_str(&format!(" / POWER {low:.1} TO {high:.1} KW"));
-        }
-        for c in &self.telemetry.overlays {
-            let (low, high) = self.telemetry.bounds(*c, r, history, false);
+            let (low, high) = (
+                units.convert(Channel::Power, low),
+                units.convert(Channel::Power, high),
+            );
             legend.push_str(&format!(
-                " / {} {low:.1} TO {high:.1} {}",
-                c.name(),
-                c.unit()
+                " / POWER {low:.1} TO {high:.1} {}",
+                units.unit(Channel::Power)
             ));
         }
-        text(f, 28, 500, 1, &legend);
+        let mut legends = vec![(legend, SLATE)];
+        for (i, c) in self.telemetry.overlays.iter().enumerate() {
+            let (low, high) = self.telemetry.bounds(*c, r, history, false);
+            let (low, high) = (units.convert(*c, low), units.convert(*c, high));
+            legends.push((
+                format!("{} {low:.1} TO {high:.1} {}", c.name(), units.unit(*c)),
+                if i == 0 {
+                    ACCENT
+                } else {
+                    Rgba8::rgb(91, 117, 66)
+                },
+            ));
+        }
+        let slot_width = (width - 40) / legends.len() as i32;
+        for (i, (legend, colour)) in legends.iter().enumerate() {
+            let legend = console_font::elide(1, legend, slot_width - 8);
+            console_font::draw(f, 28 + i as i32 * slot_width, 500, 1, &legend, *colour);
+        }
+        if r.rolling_road && self.telemetry.main == Channel::Dyno {
+            text(
+                f,
+                28,
+                514,
+                1,
+                "CRANK TORQUE / CRANK POWER / WHEEL POWER (GREEN)",
+            );
+        }
         if self.telemetry.main == Channel::Dyno {
-            for (x, label) in [
-                (380, "PREV"),
-                (470, "NEXT"),
-                (560, "NEW RUN"),
-                (650, "CLEAR"),
-            ] {
-                f.stroke_rect(x, 473, 80, 20, GRID);
+            for (i, label) in ["PREV", "NEXT", "NEW RUN", "CLEAR"].into_iter().enumerate() {
+                let x = if width < 740 {
+                    168 + i as i32 * 72
+                } else {
+                    380 + i as i32 * 90
+                };
+                f.stroke_rect(x, 473, if width < 740 { 64 } else { 80 }, 20, GRID);
                 text(f, x + 8, 479, 1, label);
             }
         }
         let sx = width - 116;
         f.stroke_rect(sx, 473, 110, 20, GRID);
         text(f, sx + 8, 479, 1, "SETTINGS");
-        let run_label = history.dyno_run_label();
+        let run_label = if r.rolling_road && r.gear < 0 {
+            "ROLLING ROAD / SELECT A GEAR".into()
+        } else if r.rolling_road && r.clutch < 0.95 {
+            "ROLLING ROAD / CLUTCH OPEN - CAPTURE PAUSED".into()
+        } else {
+            history.dyno_run_label()
+        };
         text(
             f,
             60,
@@ -309,7 +614,28 @@ impl Dashboard {
         );
     }
     pub(crate) fn draw_ivory(&self, target: &mut Framebuffer, r: &Readout, history: &History) {
-        let mut f = Framebuffer::new(1280, 800);
+        let units = self.telemetry.units;
+        let compact = crate::responsive::compact(target.width(), target.height());
+        let layout = compact.then(|| {
+            crate::responsive::Layout::new(
+                target.width(),
+                target.height(),
+                self.telemetry.collapsed,
+                self.page_scroll,
+            )
+        });
+        let mut scratch = self.scratch.borrow_mut();
+        let RenderScratch {
+            canvas,
+            panel,
+            instruments,
+            engine,
+            x_map,
+            x_fraction,
+            previous,
+            projected,
+        } = &mut *scratch;
+        let mut f = canvas.get_or_insert_with(|| Framebuffer::new(1280, 800));
         f.clear(SLATE);
         console_font::draw(&mut f, 22, 30, 4, "ENGINE SIM", PAPER);
         for (x, label, on) in [
@@ -366,6 +692,8 @@ impl Dashboard {
         f.fill_rect(1010, 72, 250, 30, PAPER);
         f.stroke_rect(1010, 72, 250, 30, GRID);
         text(&mut f, 1022, 82, 2, "LOAD ENGINE...");
+        f.stroke_rect(820, 46, 170, 30, GRID);
+        console_font::draw(&mut f, 832, 57, 2, units.label(), PAPER);
         plate(&mut f, 12, 112, 458, 344, "ENGINE INSTRUMENTS");
         plate(&mut f, 480, 112, 458, 344, "ENGINE CONFIGURATION");
         dial(
@@ -381,25 +709,56 @@ impl Dashboard {
         );
         dial(
             &mut f,
+            90,
+            190,
+            50,
+            units.convert(Channel::Speed, r.speed),
+            0.,
+            units.convert(
+                Channel::Speed,
+                self.telemetry.range(Channel::Speed, r, history),
+            ),
+            "SPEED",
+            units.unit(Channel::Speed),
+        );
+        gear_gate(&mut f, r, 383, 213);
+        dial(
+            &mut f,
             130,
             373,
             70,
-            r.torque,
-            -self.telemetry.range(Channel::Torque, r, history),
-            self.telemetry.range(Channel::Torque, r, history),
-            "TORQUE",
-            "N.M",
+            units.convert(Channel::Torque, r.torque),
+            -units.convert(
+                Channel::Torque,
+                self.telemetry.range(Channel::Torque, r, history),
+            ),
+            units.convert(
+                Channel::Torque,
+                self.telemetry.range(Channel::Torque, r, history),
+            ),
+            if r.rolling_road { "CRANK TQ" } else { "TORQUE" },
+            units.unit(Channel::Torque),
         );
         dial(
             &mut f,
             352,
             373,
             70,
-            r.power,
-            -self.telemetry.range(Channel::Power, r, history),
-            self.telemetry.range(Channel::Power, r, history),
-            "POWER",
-            "KW",
+            units.convert(Channel::Power, r.power),
+            -units.convert(
+                Channel::Power,
+                self.telemetry.range(Channel::Power, r, history),
+            ),
+            units.convert(
+                Channel::Power,
+                self.telemetry.range(Channel::Power, r, history),
+            ),
+            if r.rolling_road {
+                "CRANK POWER"
+            } else {
+                "POWER"
+            },
+            units.unit(Channel::Power),
         );
         console_font::draw(
             &mut f,
@@ -410,14 +769,22 @@ impl Dashboard {
             INK,
         );
         self.schematic.draw(&mut f);
-        if !self.telemetry.collapsed {
-            self.draw_primary(&mut f, r, history, 926);
+        if !self.telemetry.collapsed || compact {
+            self.draw_primary(
+                &mut f,
+                r,
+                history,
+                layout.as_ref().map_or(926, |l| l.primary_width),
+            );
             plate(&mut f, 948, 112, 320, 568, "TELEMETRY");
-            let mut panel = Framebuffer::new(300, 500);
+            let mut panel = panel.get_or_insert_with(|| Framebuffer::new(300, 500));
             panel.clear(PAPER);
             for (i, c) in self.telemetry.slots.iter().enumerate() {
                 let top = self.telemetry.row_top(i) - 154;
                 let view = self.telemetry.view(*c);
+                if top >= 500 || top + view.height <= 0 {
+                    continue;
+                }
                 text(&mut panel, 2, top + 2, 2, ":");
                 text(&mut panel, 22, top + 2, 2, c.name());
                 if view.numeric {
@@ -426,10 +793,7 @@ impl Dashboard {
                         2,
                         top + 20,
                         2,
-                        &self
-                            .telemetry
-                            .readout(*c, r, history)
-                            .map_or_else(|| "NO DATA".into(), |v| format!("{v:.2} {}", c.unit())),
+                        &units.format_value(*c, c.value(r)),
                     );
                 }
                 text(&mut panel, 275, top + 2, 2, "...");
@@ -438,7 +802,7 @@ impl Dashboard {
                         &mut panel,
                         38,
                         top + 53,
-                        250,
+                        150,
                         view.height - 100,
                         *c,
                         r,
@@ -446,8 +810,12 @@ impl Dashboard {
                         SLATE,
                         &self.telemetry,
                         view.window_seconds,
+                        true,
                     );
                 }
+                panel.line(196, top + 46, 196, top + view.height - 30, GRID);
+                text(&mut panel, 204, top + 48, 1, "CURRENT");
+                current_readout(&mut panel, 202, top + 63, 94, *c, r, units);
                 let y = top + view.height - 25;
                 for (x, label) in [
                     (0, "UP"),
@@ -484,11 +852,11 @@ impl Dashboard {
             f.fill_rect(1259, top, 5, height, SLATE);
             text(&mut f, 960, 665, 1, "DRAG GRIP / WHEEL SCROLL / EXACT SWAP");
         }
-        if self.telemetry.collapsed {
+        if self.telemetry.collapsed && !compact {
             // Reflow the cards without stretching circular instruments.
-            let mut instruments = Framebuffer::new(456, 315);
+            let instruments = instruments.get_or_insert_with(|| Framebuffer::new(456, 315));
             instruments.blit(&f, -13, -140);
-            let mut engine = Framebuffer::new(456, 315);
+            let engine = engine.get_or_insert_with(|| Framebuffer::new(456, 315));
             engine.blit(&f, -481, -140);
             f.fill_rect(12, 112, 1256, 568, SLATE);
             plate(&mut f, 12, 112, 623, 344, "ENGINE INSTRUMENTS");
@@ -554,6 +922,9 @@ impl Dashboard {
                 console_font::draw(&mut f, x, 725 + i as i32 * 18, 2, line, PAPER);
             }
         }
+        if let Some(layout) = layout.as_ref() {
+            layout.paint(target, &f, units);
+        }
         if self.telemetry.recent_open {
             let height = (self.telemetry.recent.len().max(1) * 26) as i32;
             f.fill_rect(1010, 72, 250, height, PAPER);
@@ -617,7 +988,8 @@ impl Dashboard {
             text(&mut f, 575, 326, 2, &format!("{} PX", v.height));
             text(&mut f, 420, 452, 2, &{
                 let (low, high) = self.telemetry.bounds(c, r, history, false);
-                format!("RANGE {low:.3} TO {high:.3} {}", c.unit())
+                let (low, high) = (units.convert(c, low), units.convert(c, high));
+                format!("RANGE {low:.3} TO {high:.3} {}", units.unit(c))
             });
             text(
                 &mut f,
@@ -631,22 +1003,101 @@ impl Dashboard {
                 },
             );
         }
+        if let Some(layout) = layout {
+            *previous = None;
+            if let Some(tile) = layout.modal(
+                self.telemetry.settings.is_some(),
+                self.telemetry
+                    .recent_open
+                    .then_some(self.telemetry.recent.len()),
+            ) {
+                crate::responsive::copy_tile(target, &f, tile);
+            }
+            return;
+        }
         if target.copy_from(&f) {
+            *previous = None;
             return;
         }
         let view = crate::viewport::Viewport::new(target.width(), target.height());
-        target.clear(SLATE);
-        for y in 0..view.height {
-            for x in 0..view.width {
-                let at = ((y * 800 / view.height) * 1280 + x * 1280 / view.width) * 4;
-                let p = &f.pixels()[at..at + 4];
-                target.put(
-                    (x + view.left) as i32,
-                    (y + view.top) as i32,
-                    Rgba8::rgb(p[0], p[1], p[2]),
-                );
+        let (tw, th) = (target.width(), target.height());
+        let rebuild = projected
+            .as_ref()
+            .is_none_or(|p| p.width() != tw || p.height() != th);
+        if rebuild {
+            *projected = Some(Framebuffer::new(tw, th));
+            projected.as_mut().unwrap().clear(SLATE);
+        }
+        let output = projected.as_mut().unwrap();
+        if x_map.len() != view.width {
+            x_map.clear();
+            x_map.extend((0..view.width).map(|x| (x * 1280 / view.width) * 4));
+            x_fraction.clear();
+            x_fraction
+                .extend((0..view.width).map(|x| ((x * 1280 * 256 / view.width) % 256) as u16));
+        }
+        // Upscale the antialiased atlas smoothly, not as enlarged square pixels.
+        // Compact layouts never downsample text; desktop native pixels stay exact.
+        let smooth = view.width > 1280 || view.height > 800;
+        // Compare exact source pixels, not UI state guesses or collision-prone hashes.
+        // Output blocks own disjoint pixels; comparisons include both bilinear taps.
+        for by in (0..view.height).step_by(32) {
+            let end_y = (by + 32).min(view.height);
+            for bx in (0..view.width).step_by(64) {
+                let end_x = (bx + 64).min(view.width);
+                let sx = bx * 1280 / view.width;
+                let ex = (((end_x - 1) * 1280 / view.width) + if smooth { 2 } else { 1 }).min(1280);
+                let sy = by * 800 / view.height;
+                let ey = (((end_y - 1) * 800 / view.height) + if smooth { 2 } else { 1 }).min(800);
+                let changed = rebuild
+                    || previous.as_ref().is_none_or(|old| {
+                        (sy..ey).any(|y| {
+                            let start = (y * 1280 + sx) * 4;
+                            let end = (y * 1280 + ex) * 4;
+                            f.pixels()[start..end] != old.pixels()[start..end]
+                        })
+                    });
+                if !changed {
+                    continue;
+                }
+                for y in by..end_y {
+                    let source = (y * 800 / view.height) * 1280 * 4;
+                    let source = &f.pixels()[source..source + 1280 * 4];
+                    let at = ((y + view.top) * tw + view.left + bx) * 4;
+                    let row = &mut output.pixels_mut()[at..at + (end_x - bx) * 4];
+                    if smooth {
+                        let y0 = y * 800 / view.height;
+                        let y1 = (y0 + 1).min(799);
+                        let lower = &f.pixels()[y1 * 1280 * 4..(y1 + 1) * 1280 * 4];
+                        let wy = ((y * 800 * 256 / view.height) % 256) as u32;
+                        for ((pixel, offset), wx) in row
+                            .chunks_exact_mut(4)
+                            .zip(x_map[bx..end_x].iter())
+                            .zip(x_fraction[bx..end_x].iter())
+                        {
+                            let next = (*offset + 4).min(1279 * 4);
+                            let wx = *wx as u32;
+                            for c in 0..3 {
+                                let upper = source[*offset + c] as u32 * (256 - wx)
+                                    + source[next + c] as u32 * wx;
+                                let below = lower[*offset + c] as u32 * (256 - wx)
+                                    + lower[next + c] as u32 * wx;
+                                pixel[c] = ((upper * (256 - wy) + below * wy + 32768) >> 16) as u8;
+                            }
+                            pixel[3] = 255;
+                        }
+                    } else {
+                        for (pixel, offset) in row.chunks_exact_mut(4).zip(x_map[bx..end_x].iter())
+                        {
+                            pixel.copy_from_slice(&source[*offset..*offset + 4]);
+                        }
+                    }
+                }
             }
         }
+        let old = previous.get_or_insert_with(|| Framebuffer::new(1280, 800));
+        old.copy_from(&f);
+        target.copy_from(output);
     }
 }
 
@@ -654,6 +1105,291 @@ impl Dashboard {
 mod tests {
     use super::*;
     use crate::dashboard::Colours;
+    #[test]
+    fn rpm_presentation_rounds_solver_residuals_without_changing_low_flow() {
+        assert_eq!(rpm_number(1e-17), "0");
+        assert_eq!(rpm_number(-1e-17), "0");
+        assert_eq!(rpm_number(0.49), "0");
+        assert_eq!(rpm_number(0.51), "1");
+        assert_eq!(rpm_number(4200.4), "4200");
+        assert_eq!(rpm_number(f64::NAN), "--");
+        assert_eq!(Channel::Rpm.format_value(1e-17), "0 RPM");
+        assert!(Channel::Flow.format_value(1e-17).contains("e-17"));
+    }
+    #[test]
+    fn gated_shift_indicator_tracks_neutral_and_actual_gear_count() {
+        for gear in -1..6 {
+            let mut f = Framebuffer::new(480, 344);
+            gear_gate(
+                &mut f,
+                &Readout {
+                    gear,
+                    gear_count: 6,
+                    ..Default::default()
+                },
+                241,
+                235,
+            );
+            let (x, y) = if gear < 0 {
+                (241, 235)
+            } else {
+                (213 + (gear / 2) * 28, if gear % 2 == 0 { 205 } else { 265 })
+            };
+            let at = (y as usize * 480 + x as usize) * 4;
+            assert_eq!(&f.pixels()[at..at + 4], &ACCENT.channels());
+        }
+        for (gear, gear_count) in [(12, 2), (8, 9), (-1, 0), (0, 1)] {
+            gear_gate(
+                &mut Framebuffer::new(480, 344),
+                &Readout {
+                    gear,
+                    gear_count,
+                    ..Default::default()
+                },
+                241,
+                235,
+            );
+        }
+    }
+    #[test]
+    fn tiny_flow_values_remain_visible_and_true_zero_has_no_sign() {
+        assert_eq!(instrument_number(-0., 2), "0.00");
+        assert_eq!(instrument_number(0.000_012, 2), "1.2e-5");
+        assert_eq!(instrument_number(-0.000_012, 2), "-1.2e-5");
+        assert_eq!(Channel::Flow.unit(), "L/S");
+        assert!(Channel::Flow.format_value(-0.).starts_with("0.00"));
+        assert!(Channel::Flow.format_value(0.000_012).contains("e-5"));
+    }
+    #[test]
+    fn retained_projection_matches_full_redraw_across_changes_and_resize() {
+        let mut cached = Dashboard::new(1280, 800, Colours::default_palette());
+        let mut reference = cached.clone();
+        let mut history = History::new(30);
+        for (i, (w, h)) in [
+            (1281, 801),
+            (1920, 1080),
+            (1920, 1080),
+            (640, 480),
+            (3840, 2160),
+            (3840, 2160),
+            (1280, 800),
+            (1920, 1080),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = Readout {
+                rpm: 1000. + i as f64 * 321.,
+                torque: -20. + i as f64 * 13.,
+                engine_time: i as f64 / 60.,
+                ..Default::default()
+            };
+            history.push(&r);
+            for d in [&mut cached, &mut reference] {
+                d.resize(w, h);
+                d.telemetry.units = if i % 2 == 0 {
+                    UnitSystem::Metric
+                } else {
+                    UnitSystem::Imperial
+                };
+                d.telemetry.collapsed = i % 3 == 0;
+                d.telemetry.settings = (i % 3 == 1).then_some(Channel::Torque);
+                d.telemetry.overlays = if i % 2 == 0 {
+                    vec![Channel::Power]
+                } else {
+                    vec![]
+                };
+            }
+            // Force the independent reference to project every pixel each frame.
+            reference.scratch.borrow_mut().previous = None;
+            let mut actual = Framebuffer::new(w, h);
+            let mut expected = Framebuffer::new(w, h);
+            cached.draw(&mut actual, &r, &history);
+            reference.draw(&mut expected, &r, &history);
+            assert_eq!(actual.pixels(), expected.pixels(), "frame {i} at {w}x{h}");
+            // A caller may supply a new or externally modified target.
+            actual.clear(Rgba8::BLACK);
+            cached.draw(&mut actual, &r, &history);
+            assert_eq!(actual.pixels(), expected.pixels(), "unchanged frame {i}");
+        }
+    }
+    #[test]
+    fn plot_traversal_is_linear_and_does_not_collect_sample_vectors() {
+        use std::cell::Cell;
+        let visits = Cell::new(0usize);
+        let data: Vec<_> = (0..18_000).map(|i| (i as f64, (i % 100) as f64)).collect();
+        let points = data.iter().map(|p| {
+            visits.set(visits.get() + 1);
+            *p
+        });
+        let mut f = Framebuffer::new(120, 70);
+        plot(&mut f, 10, 10, 100, 40, points, 0., 100., false, true, INK);
+        assert!(
+            visits.get() <= 3 * data.len(),
+            "sample walks must stay linear"
+        );
+    }
+    #[test]
+    fn native_scratch_buffers_are_reused_across_draws_and_layout_changes() {
+        let mut d = Dashboard::new(1280, 800, Colours::default_palette());
+        let mut f = Framebuffer::new(1280, 800);
+        let h = History::new(4);
+        d.draw(&mut f, &Readout::default(), &h);
+        let before = {
+            let s = d.scratch.borrow();
+            (
+                s.canvas.as_ref().unwrap().pixels().as_ptr(),
+                s.panel.as_ref().unwrap().pixels().as_ptr(),
+            )
+        };
+        d.telemetry.collapsed = true;
+        d.draw(&mut f, &Readout::default(), &h);
+        d.telemetry.collapsed = false;
+        d.draw(&mut f, &Readout::default(), &h);
+        let s = d.scratch.borrow();
+        assert_eq!(
+            before,
+            (
+                s.canvas.as_ref().unwrap().pixels().as_ptr(),
+                s.panel.as_ref().unwrap().pixels().as_ptr()
+            )
+        );
+    }
+
+    #[test]
+    fn overlay_drawing_does_not_erase_previous_traces_or_repaint_axes() {
+        let mut f = Framebuffer::new(120, 90);
+        f.clear(PAPER);
+        let existing = Rgba8::rgb(150, 0, 20);
+        f.line(10, 30, 90, 30, existing);
+        let before = f.clone();
+        plot(
+            &mut f,
+            10,
+            10,
+            80,
+            40,
+            [(0., 0.1), (1., 0.2)].into_iter(),
+            0.,
+            1.,
+            false,
+            false,
+            ACCENT,
+        );
+        let mut history = History::new(4);
+        history.push(&Readout {
+            engine_time: 0.,
+            torque: 1.,
+            ..Default::default()
+        });
+        history.push(&Readout {
+            engine_time: 1.,
+            torque: 2.,
+            ..Default::default()
+        });
+        channel_plot(
+            &mut f,
+            10,
+            10,
+            80,
+            40,
+            Channel::Torque,
+            &Readout::default(),
+            &history,
+            ACCENT,
+            &Telemetry::default(),
+            0,
+            false,
+        );
+        // y=30 is an interior grid row: repainting decoration would erase it.
+        for x in 10..=90 {
+            let at = (30 * 120 + x) * 4;
+            assert_eq!(&f.pixels()[at..at + 4], &existing.channels());
+        }
+        for y in 0..90 {
+            for x in 0..120 {
+                if !(10..=90).contains(&x) || !(10..=50).contains(&y) {
+                    let at = (y * 120 + x) * 4;
+                    assert_eq!(&f.pixels()[at..at + 4], &before.pixels()[at..at + 4]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn discrete_gear_plot_has_steps_not_intermediate_ratios() {
+        let mut f = Framebuffer::new(100, 70);
+        f.clear(PAPER);
+        let trace = Rgba8::rgb(200, 0, 100);
+        plot(
+            &mut f,
+            10,
+            10,
+            80,
+            40,
+            [(0., 1.), (1., 2.)].into_iter(),
+            0.,
+            4.,
+            true,
+            true,
+            trace,
+        );
+        let pixel = |x: usize, y: usize| &f.pixels()[(y * 100 + x) * 4..(y * 100 + x + 1) * 4];
+        assert_eq!(pixel(50, 40), &trace.channels());
+        assert_ne!(pixel(50, 35), &trace.channels());
+        assert_eq!(pixel(90, 35), &trace.channels());
+    }
+
+    #[test]
+    fn time_plot_breaks_at_missing_samples_instead_of_drawing_false_zeroes() {
+        let mut f = Framebuffer::new(100, 70);
+        f.clear(PAPER);
+        let trace = Rgba8::rgb(200, 0, 100);
+        plot(
+            &mut f,
+            10,
+            10,
+            80,
+            40,
+            [(0., 0.25), (1., f64::NAN), (2., 0.75)].into_iter(),
+            0.,
+            1.,
+            false,
+            true,
+            trace,
+        );
+        let pixel = |x: usize, y: usize| &f.pixels()[(y * 100 + x) * 4..(y * 100 + x + 1) * 4];
+        assert_eq!(pixel(10, 40), &trace.channels());
+        assert_eq!(pixel(90, 20), &trace.channels());
+        for x in 11..90 {
+            for y in 10..=50 {
+                assert_ne!(pixel(x, y), &trace.channels());
+            }
+        }
+    }
+
+    #[test]
+    fn instrument_numbers_fit_without_printing_nonfinite_solver_values() {
+        assert_eq!(instrument_number(f64::NAN, 1), "--");
+        assert_eq!(instrument_number(f64::NEG_INFINITY, 0), "--");
+        assert_eq!(instrument_number(-26.3, 1), "-26.3");
+        assert_eq!(instrument_number(12_345., 1), "1.2e4");
+        // Even a missing or extreme reading stays inside its local readout box.
+        for value in [f64::MAX, -f64::MAX, 9999.9, -9999.9, f64::NAN] {
+            let mut f = Framebuffer::new(160, 60);
+            f.clear(PAPER);
+            instrument_value(&mut f, 80, 20, 84, &instrument_number(value, 1));
+            for y in 0..60 {
+                for x in 0..160 {
+                    if !(38..122).contains(&x) {
+                        let at = (y * 160 + x) * 4;
+                        assert_eq!(&f.pixels()[at..at + 4], &PAPER.channels());
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn ivory_and_slate_are_the_native_surface_colours() {
         let d = Dashboard::new(1280, 800, Colours::default_palette());
@@ -703,28 +1439,39 @@ mod tests {
         let native = Dashboard::new(1280, 800, Colours::default_palette());
         let mut source = Framebuffer::new(1280, 800);
         native.draw(&mut source, &r, &h);
-        for (w, hgt) in [(960, 540), (1280, 720), (1024, 900), (1600, 1000)] {
-            let mut d = Dashboard::new(w, hgt, Colours::default_palette());
+        let mut d = Dashboard::new(1280, 800, Colours::default_palette());
+        for (w, hgt) in [(1280, 800), (1600, 1000), (1920, 1080)] {
+            d.resize(w, hgt);
             let mut actual = Framebuffer::new(w, hgt);
+            actual.clear(Rgba8::rgb(17, 231, 87)); // old contents must not leak into margins
             d.draw(&mut actual, &r, &h);
             let view = crate::viewport::Viewport::new(w, hgt);
             for y in 0..hgt {
                 for x in 0..w {
                     let at = (y * w + x) * 4;
-                    let expected = if x >= view.left
+                    let mut expected = SLATE.channels();
+                    if x >= view.left
                         && x < view.left + view.width
                         && y >= view.top
                         && y < view.top + view.height
                     {
                         let (lx, ly) = view.logical(x as i32, y as i32);
-                        let src = (ly as usize * 1280 + lx as usize) * 4;
-                        &source.pixels()[src..src + 4]
-                    } else {
-                        &SLATE.channels()
-                    };
+                        let (lx, ly) = (lx as usize, ly as usize);
+                        let wx = ((x - view.left) * 1280 * 256 / view.width % 256) as u32;
+                        let wy = ((y - view.top) * 800 * 256 / view.height % 256) as u32;
+                        for c in 0..3 {
+                            let get = |sx, sy| source.pixels()[(sy * 1280 + sx) * 4 + c] as u32;
+                            expected[c] = ((get(lx, ly) * (256 - wx) * (256 - wy)
+                                + get((lx + 1).min(1279), ly) * wx * (256 - wy)
+                                + get(lx, (ly + 1).min(799)) * (256 - wx) * wy
+                                + get((lx + 1).min(1279), (ly + 1).min(799)) * wx * wy
+                                + 32768)
+                                >> 16) as u8;
+                        }
+                    }
                     assert_eq!(
                         &actual.pixels()[at..at + 4],
-                        expected,
+                        &expected,
                         "{w}x{hgt} at {x},{y}"
                     );
                 }
@@ -814,7 +1561,7 @@ mod tests {
     #[test]
     fn new_channels_render_distinct_main_plots_and_telemetry_scrolls() {
         let r = Readout {
-            intake_pressure: 76.5,
+            manifold_pressure: 76.5,
             exhaust_pressure: 112.0,
             clutch: 0.55,
             audio_queue_ms: 28.0,
@@ -825,7 +1572,7 @@ mod tests {
             let f = i as f64;
             h.push(&Readout {
                 engine_time: f * 0.1,
-                intake_pressure: 60.0 + f * 10.0,
+                manifold_pressure: 60.0 + f * 10.0,
                 exhaust_pressure: 100.0 + f * 8.0,
                 clutch: 0.25 * f,
                 audio_queue_ms: 15.0 + f * 12.0,
@@ -834,8 +1581,14 @@ mod tests {
         }
 
         let mut checksums = Vec::new();
-        for slot in [5, 6, 7, 8] {
+        for ch in [
+            crate::telemetry::Channel::ManifoldPressure,
+            crate::telemetry::Channel::Clutch,
+            crate::telemetry::Channel::Exhaust,
+            crate::telemetry::Channel::Audio,
+        ] {
             let mut d = Dashboard::new(1280, 800, Colours::default_palette());
+            let slot = d.telemetry.slots.iter().position(|c| *c == ch).unwrap();
             assert!(d.telemetry.swap(slot));
             let mut f = Framebuffer::new(1280, 800);
             d.draw(&mut f, &r, &h);

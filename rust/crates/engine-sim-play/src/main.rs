@@ -290,8 +290,12 @@ mod tests {
         assert!(!p.pacing);
         assert!(!p.keys);
 
-        let p = Play::parse(vec!["--pacing".into(), "--keys".into(), "assets/main.mr".into()])
-            .unwrap();
+        let p = Play::parse(vec![
+            "--pacing".into(),
+            "--keys".into(),
+            "assets/main.mr".into(),
+        ])
+        .unwrap();
         assert_eq!(p.device, Device::Paced);
         assert!(p.pacing);
         assert!(p.keys);

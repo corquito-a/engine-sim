@@ -713,7 +713,11 @@ pub fn summary(simulator: &Simulator, options: &Options, run: &Run) -> String {
 pub fn summary_of(simulator: &Simulator, options: &Options, run: &Run, dyno: DynoState) -> String {
     let engine = &simulator.engine;
 
-    let rpm_min = run.rows.iter().map(|row| row.rpm).fold(f64::INFINITY, f64::min);
+    let rpm_min = run
+        .rows
+        .iter()
+        .map(|row| row.rpm)
+        .fold(f64::INFINITY, f64::min);
     let rpm_max = run.rows.iter().map(|row| row.rpm).fold(0.0, f64::max);
 
     // The dynamometer's torque is the reaction on the crankshaft, so the engine's

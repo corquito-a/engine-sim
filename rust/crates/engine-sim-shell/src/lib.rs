@@ -47,6 +47,7 @@ pub mod font;
 pub mod framebuffer;
 mod ivory;
 pub mod keymap;
+mod responsive;
 pub mod schematic;
 pub mod telemetry;
 pub mod viewport;

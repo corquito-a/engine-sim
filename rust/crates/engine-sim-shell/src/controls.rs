@@ -271,18 +271,29 @@ pub fn apply(
     // every frame, so enabling the dyno does not leave the crank pinned at
     // whatever `--dyno` (or nothing) put there -- which, left alone, is zero, and
     // `D` stopped the engine instead of measuring it.
-    dyno_frame(
-        &mut controls.dyno_enabled,
-        controls.dyno_hold,
-        &mut controls.dyno_speed,
-        simulator.get_filtered_dyno_torque(),
-        simulator.engine.redline,
-        simulator.engine.dyno_min_speed,
-        simulator.engine.dyno_max_speed,
-        frame_dt,
-    );
-    simulator.set_dyno_enabled(controls.dyno_enabled);
-    simulator.set_dyno_rotation_speed(controls.dyno_speed);
+    if simulator.rolling_road_configured() {
+        simulator.set_dyno_enabled(controls.dyno_enabled);
+        if controls.dyno_enabled && !simulator.rolling_road_active() {
+            if let Some(error) = simulator.rolling_road_error() {
+                eprintln!("rolling road: {error}");
+            }
+            controls.dyno_enabled = false;
+        }
+        controls.dyno_speed = simulator.rolling_road_target_input_speed();
+    } else {
+        dyno_frame(
+            &mut controls.dyno_enabled,
+            controls.dyno_hold,
+            &mut controls.dyno_speed,
+            simulator.get_filtered_dyno_torque(),
+            simulator.engine.redline,
+            simulator.engine.dyno_min_speed,
+            simulator.engine.dyno_max_speed,
+            frame_dt,
+        );
+        simulator.set_dyno_enabled(controls.dyno_enabled);
+        simulator.set_dyno_rotation_speed(controls.dyno_speed);
+    }
 
     // `:860-873`: the starter is the key's state, not a latch.
     controls.starter_enabled = starter;

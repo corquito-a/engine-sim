@@ -8,7 +8,9 @@
 # everywhere and are only linked on Windows, and every structure is plain data.
 #
 # So this removes the attributes in place, runs `cargo check`, and puts the files
-# back using a temporary backup directory so uncommitted edits are preserved.
+# back from byte-for-byte temporary copies, preserving uncommitted edits. The
+# restore trap also runs when transformation/checking fails or is interrupted.
+# Do not edit these source files concurrently while this checker is running.
 #
 #   rust/tools/check-windows-code.sh            # the shell's Windows code
 #   rust/tools/check-windows-code.sh --tests    # ... and its tests
@@ -20,20 +22,20 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-BACKUP_DIR="$(mktemp -d)"
-cp -p crates/engine-sim-shell/src/lib.rs "$BACKUP_DIR/lib.rs"
-cp -p crates/engine-sim-shell/src/main.rs "$BACKUP_DIR/main.rs"
-
+backup=$(mktemp -d "${TMPDIR:-/tmp}/engine-sim-windows-check.XXXXXXXX")
+cp -p crates/engine-sim-shell/src/*.rs "$backup/"
 restore() {
-    if [ -f "$BACKUP_DIR/lib.rs" ]; then
-        cp -p "$BACKUP_DIR/lib.rs" crates/engine-sim-shell/src/lib.rs
+    # Keep the backup if restoration fails, so the original bytes are recoverable.
+    if cp -p "$backup/"*.rs crates/engine-sim-shell/src/; then
+        rm -rf -- "$backup"
+    else
+        echo "source restoration failed; originals retained at $backup" >&2
+        return 1
     fi
-    if [ -f "$BACKUP_DIR/main.rs" ]; then
-        cp -p "$BACKUP_DIR/main.rs" crates/engine-sim-shell/src/main.rs
-    fi
-    rm -rf "$BACKUP_DIR"
 }
-trap restore EXIT INT TERM
+trap restore EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 python3 - <<'PY'
 import pathlib

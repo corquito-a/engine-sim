@@ -369,6 +369,8 @@ pub struct Transmission {
     pub gear: i32,
     pub new_gear: i32,
     pub gear_ratios: Vec<f64>,
+    /// Opt-in roller/wheel equivalent mass. None preserves upstream road physics.
+    pub(crate) rolling_road_mass: Option<f64>,
     pub max_clutch_torque: f64,
     pub clutch_pressure: f64,
 
@@ -389,6 +391,7 @@ impl Default for Transmission {
             gear: -1,
             new_gear: -1,
             gear_ratios: Vec::new(),
+            rolling_road_mass: None,
             max_clutch_torque: units::torque(1000.0, units::FT_LB),
             clutch_pressure: 0.0,
             clutch_body1: -1,
@@ -443,7 +446,7 @@ impl Transmission {
             return;
         } else if new_gear != -1 {
             let vehicle = self.vehicle.as_ref().expect("vehicle not attached");
-            let m_car = vehicle.mass;
+            let m_car = self.rolling_road_mass.unwrap_or(vehicle.mass);
             let gear_ratio = self.gear_ratios[new_gear as usize];
             let diff_ratio = vehicle.diff_ratio;
             let tire_radius = vehicle.tire_radius;
@@ -829,7 +832,9 @@ mod tests {
         assert!(t_high > t_low);
 
         // Dropping below 0.5 * min_speed resets velocity and snaps throttle back to 1.0.
-        let t_stall = gov.update(0.1, &ThrottleConditions { speed: 10.0 }).unwrap();
+        let t_stall = gov
+            .update(0.1, &ThrottleConditions { speed: 10.0 })
+            .unwrap();
         assert_eq!(gov.velocity, 0.0);
         assert_eq!(gov.current_throttle, 1.0);
         assert_eq!(t_stall, 1.0);

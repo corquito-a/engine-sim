@@ -511,7 +511,10 @@ fn summary_of_handles_sweeping_dyno_and_empty_runs() {
         wall_seconds: 0.0,
     };
     let empty_text = summary_of(&sim, &options, &empty, DynoState::Off);
-    assert!(empty_text.contains("rpm       0 to 0 (final 0)"), "{empty_text}");
+    assert!(
+        empty_text.contains("rpm       0 to 0 (final 0)"),
+        "{empty_text}"
+    );
     assert!(empty_text.contains("dyno      not engaged"), "{empty_text}");
 
     let sweeping = Run {

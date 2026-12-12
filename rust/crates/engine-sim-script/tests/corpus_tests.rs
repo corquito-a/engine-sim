@@ -139,8 +139,9 @@ fn all_twenty_five_engine_wrappers_execute_and_build_engines() {
 
     let es_str = es.to_string_lossy().into_owned();
     for wrapper in wrappers {
-        let mut program = engine_sim_script::resolve::program(&wrapper.to_string_lossy(), &[&es_str])
-            .unwrap_or_else(|e| panic!("{}: {e}", wrapper.display()));
+        let mut program =
+            engine_sim_script::resolve::program(&wrapper.to_string_lossy(), &[&es_str])
+                .unwrap_or_else(|e| panic!("{}: {e}", wrapper.display()));
         program
             .execute()
             .unwrap_or_else(|e| panic!("execute {}: {e}", wrapper.display()));

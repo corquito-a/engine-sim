@@ -23,6 +23,8 @@
 //! headless renderer, which is what CI runs. There is no crate to fetch and no
 //! system library to install beyond the ones Windows ships.
 
+mod native_profile;
+
 use std::process::ExitCode;
 
 use engine_sim_cli::{build, load, print, search_paths, simulate, Controller, Options};
@@ -38,8 +40,8 @@ use engine_sim_shell::{Dashboard, Driven, Framebuffer, History, Readout};
 const SHELL_USAGE: &str = "\
 usage: engine-sim-shell <script.mr> [options]
 
-  --width <pixels>    frame width (default 960)
-  --height <pixels>   frame height (default 540)
+  --width <pixels>    frame width (native default 1280; headless/still 960)
+  --height <pixels>   frame height (native default 800; headless/still 540)
 
   --still <path.ppm>  draw one frame from a fixed readout and exit; no engine,
                       no script -- the renderer's own smoke test
@@ -133,9 +135,14 @@ struct ShellOptions {
 
 impl ShellOptions {
     fn parse(arguments: &[String]) -> Result<(Self, Vec<String>), String> {
+        // Preserve existing file-render defaults and golden outputs. Only the
+        // interactive launch changes to the F1 canvas's readable native size.
+        let native = !arguments
+            .iter()
+            .any(|arg| arg == "--headless" || arg == "--still");
         let mut shell = Self {
-            width: 960,
-            height: 540,
+            width: if native { 1280 } else { 960 },
+            height: if native { 800 } else { 540 },
             ..Self::default()
         };
         let mut rest = Vec::new();
@@ -243,6 +250,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
             dyno: true,
             dyno_hold: false,
             dyno_rpm: 3500.0,
+            gear_count: 6,
             ..Default::default()
         };
         for frame in 0..240 {
@@ -441,13 +449,22 @@ impl Controller for HeadlessRenderer {
 #[cfg(any(windows, test))]
 trait ShellHost {
     fn client_size(&self) -> (usize, usize);
+    fn supports_resize(&self) -> bool {
+        false
+    }
+    fn resize(&mut self, _width: usize, _height: usize) -> Result<(), String> {
+        Ok(())
+    }
+    fn configure_rolling_road(&self) -> bool {
+        false
+    }
     fn open_audio(
         &mut self,
         sample_rate: u32,
     ) -> Result<Box<dyn engine_sim_cli::AudioSink>, String>;
     fn pump(&mut self) -> bool;
     fn keys(&mut self) -> Vec<engine_sim_app::input::Key>;
-    fn pointer(&mut self) -> engine_sim_shell::telemetry::Pointer;
+    fn input_dashboard(&mut self, dashboard: &mut Dashboard) -> Vec<engine_sim_app::input::Key>;
     fn block_input_until_release(&mut self);
     fn choose_engine(&mut self) -> Result<Option<String>, String>;
     fn show_load_error(&mut self, message: &str);
@@ -465,6 +482,18 @@ impl ShellHost for Win32Host {
         self.window.client_size()
     }
 
+    fn supports_resize(&self) -> bool {
+        true
+    }
+
+    fn resize(&mut self, width: usize, height: usize) -> Result<(), String> {
+        self.window.resize(width, height)
+    }
+
+    fn configure_rolling_road(&self) -> bool {
+        true
+    }
+
     fn open_audio(&mut self, sample_rate: u32) -> Result<Box<dyn AudioSink>, String> {
         Ok(Box::new(engine_sim_shell::waveout::WaveOutSink::open(
             sample_rate,
@@ -479,8 +508,8 @@ impl ShellHost for Win32Host {
         self.window.keys()
     }
 
-    fn pointer(&mut self) -> engine_sim_shell::telemetry::Pointer {
-        self.window.pointer()
+    fn input_dashboard(&mut self, dashboard: &mut Dashboard) -> Vec<engine_sim_app::input::Key> {
+        dashboard.input(self.window.pointer_pixels())
     }
 
     fn block_input_until_release(&mut self) {
@@ -526,12 +555,14 @@ fn run_session<H: ShellHost>(
         notes.push(msg);
     };
 
-    let (client_width, client_height) = host.client_size();
-    if (client_width, client_height) != (width, height) {
-        log(format!(
-            "window    client area is {client_width}x{client_height}, not {width}x{height}: \
-             the dashboard is cropped to what fits\n"
-        ));
+    if !host.supports_resize() {
+        let (client_width, client_height) = host.client_size();
+        if (client_width, client_height) != (width, height) {
+            log(format!(
+                "window    client area is {client_width}x{client_height}, not {width}x{height}: \
+                 the dashboard is cropped to what fits\n"
+            ));
+        }
     }
 
     let mut audio = match host.open_audio(44_100) {
@@ -541,6 +572,11 @@ fn run_session<H: ShellHost>(
             None
         }
     };
+
+    if host.configure_rolling_road() {
+        simulator
+            .configure_rolling_road(engine_sim_core::rolling_road::RollingRoadConfig::default())?;
+    }
 
     let colours = Colours::default_palette();
     let mut dashboard = Dashboard::new(width, height, colours)
@@ -563,19 +599,36 @@ fn run_session<H: ShellHost>(
     let mut animation_clock = std::time::Instant::now();
     let mut audio_samples = 0usize;
     let mut audio_queued = 0usize;
+    let mut native_profile = native_profile::NativeProfile::from_env()?;
 
     loop {
+        if native_profile.as_ref().is_some_and(|p| p.finished()) {
+            break;
+        }
+        let started = std::time::Instant::now();
+        let mut profile_frame = native_profile.as_ref().map(|p| p.begin(started));
+        let samples_before = audio_samples;
+        let queued_before = audio_queued;
         if !host.pump() {
             break;
+        }
+        if host.supports_resize() {
+            let (client_width, client_height) = host.client_size();
+            if client_width >= 64
+                && client_height >= 64
+                && (client_width, client_height) != (frame.width(), frame.height())
+            {
+                host.resize(client_width, client_height)?;
+                frame = Framebuffer::new(client_width, client_height);
+                dashboard.resize(client_width, client_height);
+            }
         }
         frames += 1;
 
         let mut held = host.keys();
-        if width >= 960 && height >= 540 {
-            for key in dashboard.telemetry.input(host.pointer()) {
-                if !held.contains(&key) {
-                    held.push(key);
-                }
+        for key in host.input_dashboard(&mut dashboard) {
+            if !held.contains(&key) {
+                held.push(key);
             }
         }
         if let Some(action) = dashboard.telemetry.take_dyno_action() {
@@ -595,7 +648,15 @@ fn run_session<H: ShellHost>(
             };
             match selected {
                 Ok(Some(path)) => match engine_sim_shell::engine_loader::prepare(&path, &options) {
-                    Ok(prepared) => {
+                    Ok(mut prepared) => {
+                        if host.configure_rolling_road() {
+                            if let Err(error) = prepared.simulator.configure_rolling_road(
+                                engine_sim_core::rolling_road::RollingRoadConfig::default(),
+                            ) {
+                                log(format!("cannot configure rolling road: {error}\n"));
+                                continue;
+                            }
+                        }
                         if let Some(mut old) = audio.take() {
                             old.close();
                         }
@@ -650,18 +711,25 @@ fn run_session<H: ShellHost>(
             }
         }
 
-        let started = std::time::Instant::now();
-
+        if let Some(p) = profile_frame.as_mut() {
+            p.mark(0);
+        }
         if !simulator.start_frame(frame_time) {
             return Err("frame clock or step count is outside the supported range".to_string());
         }
         let steps = simulator.simulation_steps();
         while simulator.simulate_step() {}
 
+        if let Some(p) = profile_frame.as_mut() {
+            p.mark(1);
+        }
         simulator.collect_audio_block();
         let (read, queued) = drain_opt_audio(&mut simulator, &mut audio);
         audio_samples += read;
         audio_queued += queued;
+        if let Some(p) = profile_frame.as_mut() {
+            p.mark(2);
+        }
         simulator.end_frame();
         if simulator.audio_input_failed() {
             return Err("audio input rate requires an unsupported resampling span".to_string());
@@ -674,6 +742,9 @@ fn run_session<H: ShellHost>(
             audio_queued += queued;
         }
         let _ = produced;
+        if let Some(p) = profile_frame.as_mut() {
+            p.mark(3);
+        }
 
         engine_time += steps as f64 * simulator.get_timestep();
 
@@ -685,8 +756,17 @@ fn run_session<H: ShellHost>(
             .telemetry
             .advance_cover(readout.dyno, animation_clock.elapsed().as_secs_f64());
         animation_clock = std::time::Instant::now();
+        if let Some(p) = profile_frame.as_mut() {
+            p.mark(4);
+        }
         dashboard.draw(&mut frame, &readout, &history);
+        if let Some(p) = profile_frame.as_mut() {
+            p.mark(5);
+        }
         host.present(&frame);
+        if let Some(p) = profile_frame.as_mut() {
+            p.mark(6);
+        }
 
         if pace {
             let spent = started.elapsed().as_secs_f64();
@@ -695,9 +775,26 @@ fn run_session<H: ShellHost>(
             }
         }
 
+        if let Some(mut sample) = profile_frame {
+            sample.mark(7);
+            let queue = audio.as_ref().map_or(0, |sink| sink.latency_samples());
+            if let Some(profile) = native_profile.as_mut() {
+                profile.record(
+                    sample,
+                    steps,
+                    audio_samples - samples_before,
+                    audio_queued - queued_before,
+                    queue,
+                )?;
+            }
+        }
         if quitting {
             break;
         }
+    }
+
+    if let Some(profile) = native_profile.as_mut() {
+        profile.flush()?;
     }
 
     simulator.collect_audio_block();
@@ -765,7 +862,7 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
 
     // The version is in the title bar: a screenshot and a bug report then say
     // which build they came from without anyone having to be asked.
-    let title = format!("Engine Simulator {}", env!("CARGO_PKG_VERSION"));
+    let title = format!("Engine Simulator {}", release_version());
     let window = engine_sim_shell::win32::Window::open(&title, width, height)?;
     let mut host = Win32Host { window };
     let _ = run_session(&mut host, options, simulator, width, height, true)?;
@@ -807,6 +904,7 @@ fn selftest(dashboard: &Dashboard, width: usize, height: usize) -> Result<(), St
         dyno: true,
         dyno_hold: false,
         dyno_rpm: 3500.0,
+        gear_count: 6,
         ..Default::default()
     };
     for _ in 0..240 {
@@ -833,7 +931,7 @@ fn selftest(dashboard: &Dashboard, width: usize, height: usize) -> Result<(), St
         }
 
         print("window    ");
-        let title = format!("Engine Simulator {}", env!("CARGO_PKG_VERSION"));
+        let title = format!("Engine Simulator {}", release_version());
         match engine_sim_shell::win32::Window::open(&title, width, height) {
             Ok(mut window) => {
                 window.present(&frame);
@@ -900,12 +998,18 @@ fn beside(folder: &std::path::Path) -> Option<Vec<String>> {
     Some(arguments)
 }
 
+/// Cargo requires SemVer. This crate uses numeric build metadata for a fourth
+/// public release part: 0.1.5+1 becomes the requested tag/display 0.1.5.1.
+fn release_version() -> String {
+    env!("CARGO_PKG_VERSION").replace('+', ".")
+}
+
 /// `engine-sim-shell 0.1.2 (windows-x86_64)` -- the version is the release tag's,
 /// and the target is the one this binary was linked for.
 fn version_line() -> String {
     format!(
         "engine-sim-shell {} ({}-{})",
-        env!("CARGO_PKG_VERSION"),
+        release_version(),
         std::env::consts::OS,
         std::env::consts::ARCH
     )
@@ -1053,6 +1157,26 @@ mod tests {
     }
 
     #[test]
+    fn interactive_default_matches_harness_without_changing_file_render_defaults() {
+        let (native, _) = ShellOptions::parse(&[]).unwrap();
+        assert_eq!((native.width, native.height), (1280, 800));
+        for flags in [
+            vec!["--headless", "--frames", "1"],
+            vec!["--still", "unused.ppm"],
+        ] {
+            let args: Vec<_> = flags.into_iter().map(str::to_owned).collect();
+            let (file, _) = ShellOptions::parse(&args).unwrap();
+            assert_eq!((file.width, file.height), (960, 540));
+        }
+        let args: Vec<_> = ["--width", "1600", "--height", "1000"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let (explicit, _) = ShellOptions::parse(&args).unwrap();
+        assert_eq!((explicit.width, explicit.height), (1600, 1000));
+    }
+
+    #[test]
     fn headless_key_schedule_keeps_updating_after_render_budget_is_spent() {
         let options = Options::default();
         let path = std::env::temp_dir().join(format!(
@@ -1156,21 +1280,25 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
-    /// The version line carries the crate's version, so a zip cannot be mistaken
-    /// for a newer one.
+    /// The public version derives from Cargo, including fourth-part rebuilds.
     #[test]
     fn the_version_is_the_crates() {
         let line = version_line();
         assert_eq!(
+            release_version(),
+            env!("CARGO_PKG_VERSION").replace('+', ".")
+        );
+        assert!(!release_version().contains('+'));
+        assert_eq!(
             line,
             format!(
                 "engine-sim-shell {} ({}-{})",
-                env!("CARGO_PKG_VERSION"),
+                release_version(),
                 std::env::consts::OS,
                 std::env::consts::ARCH
             )
         );
-        assert!(line.starts_with(&format!("engine-sim-shell {} ", env!("CARGO_PKG_VERSION"))));
+        assert!(line.starts_with(&format!("engine-sim-shell {} ", release_version())));
     }
 
     /// A bare key is held from the first frame to the last, which is what
@@ -1341,8 +1469,12 @@ mod tests {
         fn keys(&mut self) -> Vec<engine_sim_app::input::Key> {
             self.keys_seq.pop_front().unwrap_or_default()
         }
-        fn pointer(&mut self) -> engine_sim_shell::telemetry::Pointer {
-            self.pointer_seq.pop_front().unwrap_or_default()
+        fn input_dashboard(
+            &mut self,
+            dashboard: &mut Dashboard,
+        ) -> Vec<engine_sim_app::input::Key> {
+            let p = self.pointer_seq.pop_front().unwrap_or_default();
+            dashboard.telemetry.input(p)
         }
         fn block_input_until_release(&mut self) {
             self.blocked += 1;
@@ -1444,7 +1576,9 @@ mod tests {
         assert!(host2.errors.is_empty());
         assert_eq!(host2.audio_opens, 2);
         assert_eq!(
-            host2.audio_closes.load(std::sync::atomic::Ordering::Relaxed),
+            host2
+                .audio_closes
+                .load(std::sync::atomic::Ordering::Relaxed),
             2
         );
         assert!(notes2.iter().any(|n| n.contains("loaded    ")));

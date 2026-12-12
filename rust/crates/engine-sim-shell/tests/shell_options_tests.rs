@@ -429,7 +429,10 @@ fn headless_every_renders_distinct_topologies_and_advances_pixels() {
         assert!(output.status.success(), "{tag}: {}", stderr(&output));
         let b0 = std::fs::read(&f0).unwrap();
         let b5 = std::fs::read(&f5).unwrap();
-        assert_ne!(b0, b5, "{tag} frame 0 and frame 5 must differ under starter");
+        assert_ne!(
+            b0, b5,
+            "{tag} frame 0 and frame 5 must differ under starter"
+        );
         first_frames.push((tag, b0));
 
         for idx in 0..6 {

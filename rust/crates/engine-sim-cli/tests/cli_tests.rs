@@ -584,7 +584,10 @@ fn gear_shift_drives_vehicle_speed_when_clutch_is_engaged() {
         .parse()
         .unwrap();
 
-    assert!(gear_speed > 0.1, "expected vehicle motion in gear 1, got {gear_speed}");
+    assert!(
+        gear_speed > 0.1,
+        "expected vehicle motion in gear 1, got {gear_speed}"
+    );
     assert!(
         neutral_speed.abs() < 1e-6,
         "expected stationary vehicle in neutral, got {neutral_speed}"
@@ -624,7 +627,10 @@ fn quiet_timing_and_written_file_reporting_and_missing_script_error() {
     ]);
     assert!(verbose.status.success(), "{}", stderr(&verbose));
     let out = stdout(&verbose);
-    assert!(out.contains("wrote   ") && out.contains("samples)"), "{out}");
+    assert!(
+        out.contains("wrote   ") && out.contains("samples)"),
+        "{out}"
+    );
     assert!(out.contains("rows)"), "{out}");
 
     let missing = run(&["assets/does-not-exist-option6.mr"]);

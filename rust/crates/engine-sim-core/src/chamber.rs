@@ -884,10 +884,12 @@ mod tests {
         // viscous friction opposes v_y in each direction.
         assert!(state_up.f_y[0] < 0.0);
         assert!(state_up.f_y[0] < state_down.f_y[0]);
-        assert!(chamber.get_friction_force(&[RigidBody {
-            v_y: 5.0,
-            ..Default::default()
-        }]) > 0.0);
+        assert!(
+            chamber.get_friction_force(&[RigidBody {
+                v_y: 5.0,
+                ..Default::default()
+            }]) > 0.0
+        );
     }
 
     #[test]

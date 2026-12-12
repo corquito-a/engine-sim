@@ -367,7 +367,14 @@ fn device_flag_without_alsa_feature_explains_rebuild() {
 
 #[test]
 fn app_state_succeeds_without_sink_flag() {
-    let output = play(&[SCRIPT, "--search", "es", "--search", "assets", "--app-state"]);
+    let output = play(&[
+        SCRIPT,
+        "--search",
+        "es",
+        "--search",
+        "assets",
+        "--app-state",
+    ]);
     assert!(output.status.success(), "{}", stderr(&output));
     let out = String::from_utf8_lossy(&output.stdout);
     assert!(out.contains("start_fullscreen"), "{out}");

@@ -346,10 +346,34 @@ pub fn lines() -> Vec<String> {
             vehicle.update(DT, &sys.bodies);
 
             let clutch_ft = sys.constraints[tx_idx].forces().f_t[0][0];
-            emit(&mut out, "clutch_traj", step, "crank_v_theta", sys.bodies[crank].v_theta);
-            emit(&mut out, "clutch_traj", step, "rot_v_theta", sys.bodies[rot].v_theta);
-            emit(&mut out, "clutch_traj", step, "vehicle_speed", vehicle.get_speed(&sys.bodies));
-            emit(&mut out, "clutch_traj", step, "distance", vehicle.get_travelled_distance());
+            emit(
+                &mut out,
+                "clutch_traj",
+                step,
+                "crank_v_theta",
+                sys.bodies[crank].v_theta,
+            );
+            emit(
+                &mut out,
+                "clutch_traj",
+                step,
+                "rot_v_theta",
+                sys.bodies[rot].v_theta,
+            );
+            emit(
+                &mut out,
+                "clutch_traj",
+                step,
+                "vehicle_speed",
+                vehicle.get_speed(&sys.bodies),
+            );
+            emit(
+                &mut out,
+                "clutch_traj",
+                step,
+                "distance",
+                vehicle.get_travelled_distance(),
+            );
             emit(&mut out, "clutch_traj", step, "clutch_ft", clutch_ft);
         }
     }
@@ -402,7 +426,13 @@ pub fn lines() -> Vec<String> {
             let dyno_torque = sys.constraints[0].output_torque(&sys.bodies);
             let ft = sys.constraints[0].forces().f_t[0][0];
             let k = scenario * 24 + step;
-            emit(&mut out, "dyno_traj", k, "v_theta", sys.bodies[crank].v_theta);
+            emit(
+                &mut out,
+                "dyno_traj",
+                k,
+                "v_theta",
+                sys.bodies[crank].v_theta,
+            );
             emit(&mut out, "dyno_traj", k, "dyno_torque", dyno_torque);
             emit(&mut out, "dyno_traj", k, "ft", ft);
         }
