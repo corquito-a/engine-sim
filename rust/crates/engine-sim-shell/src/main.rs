@@ -23,6 +23,8 @@
 //! headless renderer, which is what CI runs. There is no crate to fetch and no
 //! system library to install beyond the ones Windows ships.
 
+mod native_profile;
+
 use std::process::ExitCode;
 
 use engine_sim_cli::{build, load, print, search_paths, simulate, Controller, Options};
@@ -522,8 +524,16 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     let mut audio_samples = 0usize;
     let mut audio_queued = 0usize;
 
+    // Opt-in only. The harness supplies a new path and a bounded duration.
+    let mut native_profile = native_profile::NativeProfile::from_env()?;
     loop {
+        if native_profile.as_ref().is_some_and(|p| p.finished()) {
+            break;
+        }
         let started = std::time::Instant::now();
+        let mut profile_frame = native_profile.as_ref().map(|p| p.begin(started));
+        let samples_before = audio_samples;
+        let queued_before = audio_queued;
         if !window.pump() {
             break;
         }
@@ -611,12 +621,18 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
             }
         }
 
+        if let Some(p) = profile_frame.as_mut() {
+            p.mark(0);
+        }
         if !simulator.start_frame(frame_time) {
             return Err("frame clock or step count is outside the supported range".to_string());
         }
         let steps = simulator.simulation_steps();
         while simulator.simulate_step() {}
 
+        if let Some(p) = profile_frame.as_mut() {
+            p.mark(1);
+        }
         simulator.collect_audio_block();
         let (read, queued) = engine_sim_shell::audio_output::drain_audio(
             &mut simulator,
@@ -624,6 +640,9 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
         );
         audio_samples += read;
         audio_queued += queued;
+        if let Some(p) = profile_frame.as_mut() {
+            p.mark(2);
+        }
         simulator.end_frame();
         if simulator.audio_input_failed() {
             return Err("audio input rate requires an unsupported resampling span".to_string());
@@ -639,6 +658,9 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
             audio_queued += queued;
         }
         let _ = produced;
+        if let Some(p) = profile_frame.as_mut() {
+            p.mark(3);
+        }
 
         engine_time += steps as f64 * simulator.get_timestep();
 
@@ -650,8 +672,18 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
             .telemetry
             .advance_cover(readout.dyno, animation_clock.elapsed().as_secs_f64());
         animation_clock = std::time::Instant::now();
+        if let Some(p) = profile_frame.as_mut() {
+            p.mark(4);
+        }
         dashboard.draw(&mut frame, &readout, &history);
+        if let Some(p) = profile_frame.as_mut() {
+            p.mark(5);
+        }
+
         window.present(&frame);
+        if let Some(p) = profile_frame.as_mut() {
+            p.mark(6);
+        }
 
         // Real time, by the clock, whatever the sound card is doing.
         //
@@ -669,9 +701,26 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
             std::thread::sleep(std::time::Duration::from_secs_f64(frame_time - spent));
         }
 
+        if let Some(mut sample) = profile_frame {
+            sample.mark(7);
+            let queue = audio.as_ref().map_or(0, |sink| sink.latency_samples());
+            if let Some(profile) = native_profile.as_mut() {
+                profile.record(
+                    sample,
+                    steps,
+                    audio_samples - samples_before,
+                    audio_queued - queued_before,
+                    queue,
+                )?;
+            }
+        }
         if quitting {
             break;
         }
+    }
+
+    if let Some(profile) = native_profile.as_mut() {
+        profile.flush()?;
     }
 
     // The block that was dispatched before the loop ended is part of the run, so

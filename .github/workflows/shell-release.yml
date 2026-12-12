@@ -42,7 +42,10 @@ jobs:
           workspaces: rust -> target
 
       - name: Build the shell
-        run: cargo build --release --locked -p engine-sim-shell
+        run: cargo build --release --locked -p engine-sim-shell --bins --examples
+        env:
+          # Preserve native stacks for optional WPA analysis; no numerical flags.
+          CARGO_PROFILE_RELEASE_DEBUG: 1
 
       # A window cannot be *seen* on a runner, but the three things that fail
       # first can be asked: does the renderer produce a frame, does `waveOut`
@@ -126,6 +129,15 @@ jobs:
           $root = "engine-sim-shell"
           New-Item -ItemType Directory -Force -Path $root | Out-Null
           Copy-Item target\release\engine-sim-shell.exe $root\
+          New-Item -ItemType Directory -Force -Path "$root\examples" | Out-Null
+          foreach ($bench in @("pipeline_bench", "dashboard_bench", "allocation_bench")) {
+            Copy-Item "target\release\examples\$bench.exe" "$root\examples\"
+          }
+          $symbols = @(Get-ChildItem target\release -Filter *.pdb)
+          if (-not $symbols.Count) { throw "No PDB generated for native profiling" }
+          $symbols | Copy-Item -Destination "$root\"
+          Copy-Item ..\rust\tools\windows\*.ps1 $root\
+          Copy-Item ..\rust\tools\windows\WINDOWS-TESTING.txt $root\
           # The script tree the loader searches by default, plus the assets the
           # scripts import: 7 MB, which is the difference between "runs" and
           # "cannot find engine_sim.mr".

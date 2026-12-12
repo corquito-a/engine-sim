@@ -1,0 +1,193 @@
+ENGINE SIMULATOR -- WINDOWS VALIDATION AND PROFILING
+===================================================
+Requires Windows x64, Windows PowerShell 5.1 (built in) or PowerShell 7, an
+interactive desktop for native tests, and a profiling-enabled release ZIP or
+source checkout. No Python, external PowerShell modules or network access is
+needed to run the ZIP. The harness does not install tools or upload results.
+Older ZIPs can run deterministic checks but may lack benchmark/native diagnostics.
+
+GETTING STARTED -- DOWNLOAD FIRST
+--------------------------------
+Extract the complete profiling-enabled ZIP. Do not run inside the ZIP viewer.
+Open PowerShell in that directory. These commands change no machine-wide policy:
+
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\Test-Harness.ps1
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\Test-EngineSim.ps1 -Quick
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\Test-EngineSim.ps1 -Native -Zip
+
+First command tests the harness itself (no device required). Quick is a smoke
+check, not full coverage. The third runs the full deterministic suite, repeats
+CPU profiling, then opens a real window for a 45-second observation. Use S to
+crank, tap A for ignition, W/R for throttle, D for dyno. Do not leave it idle if
+you want measurements of a firing engine. The native diagnostic build closes
+normally at the duration limit; the harness has an additional 15-second watchdog
+and will terminate only the process tree it started if necessary. Older executables
+without native diagnostics will hit the watchdog instead; that is NOT a pass.
+
+SOURCE FALLBACK (from repository root)
+-------------------------------------
+Install the Rust version in rust/rust-toolchain.toml and initialize submodules
+if running all workspace tests. The dependencies are vendored; builds are offline.
+
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\rust\tools\windows\Test-EngineSim.ps1 -Build -TestSource -Native -Zip
+
+Build creates release binaries/examples with line tables/PDB for profiling.
+-TestSource runs locked/offline all-target workspace tests (600-second limit).
+Build also has a 600-second limit; individual functional cases 120 seconds,
+benchmarks 180 seconds, selftest 30 seconds. A timeout is a failure, never a
+successful performance result. No huge/OOM-sized valid frame is allocated.
+
+PARAMETERS
+----------
+-Root <directory>       Directory containing assets/ and es/; auto-detected.
+-Exe <path>             Specific executable (default ZIP root or rust/target/release).
+-Output <new directory> Explicit NEW result directory. Existing paths are refused.
+-Baseline <result dir>  Compare deterministic file SHA-256 and stage timings.
+-Quick                 One-second scenarios, no stage benchmarks/repeat tests.
+-Repeats 1..5           Pipeline benchmark repetitions (default 3).
+-BenchmarkFrames 10..180  Pipeline measured frames/case (default 60), plus warmup.
+-Native                Real GDI/WinMM interactive session after automated cases.
+-NativeSeconds 10..120  Native profile duration (default 45).
+-NativeSync            Use inline audio instead of default worker in native test.
+-Trace                 With -Native: optional WPR GeneralProfile ETW trace.
+-Zip                   Package the result directory beside it as a ZIP.
+
+Use a local writable disk with several GB free, especially for optional ETW.
+No automatic screenshot, microphone recording or loopback recording is made.
+The output bundle can contain local paths, hardware/driver descriptions and
+Windows event messages. ETW can include activity from OTHER processes. Inspect
+and redact before sharing; no credentials or network identity are intentionally
+collected. The harness never deletes output directories or existing traces.
+
+WHAT IS AUTOMATICALLY TESTED
+---------------------------
+* Executable SHA-256/version, input asset hashes, harness hash, environment,
+  Windows/CPU/display/audio device/driver information and active power plan.
+  Source runs also record compiler, Cargo, revision and dirty status.
+* Backend selftest: renderer, waveOut open and window creation/presentation.
+  Textual sound failure is caught even if the executable returns success.
+* Invalid minimum/overflow dimensions, zero headless frame count, missing script,
+  invalid key; expected nonzero exit, bounded execution.
+* Fixed-readout graphics at 64x64, 960x540, 1280x800, 1024x900, 1600x1000 and
+  (full mode) 1920x1080: includes clipping, scaling and letterboxing.
+  PPM header, requested dimensions and RGB pixel byte count are validated.
+* EJ25 idle, crank/no ignition, firing/throttle release, dyno hold, gear/clutch,
+  timed key/dyno controls; both sync/async audio, repeated in full mode.
+* Exact SHA-256 comparisons across sync/async and repeat outputs: PCM WAV,
+  telemetry CSV and last frame PPM. Telemetry must be finite, time must increase,
+  and telemetry/WAV sample counts must agree. Baseline comparisons require matching input
+  hashes and artifact sets; mismatches fail, no automatic re-record/accept.
+* WAV format, sample count/duration, peak/RMS/DC, full-scale and zero counts.
+  Full-scale samples are reported, not automatically called erroneous clipping.
+* Per-process stdout/stderr, exit code, timeout, wall/CPU seconds and sampled
+  working set/private bytes, handles, threads, responsiveness. Sample interval
+  is 250 ms; CPU percentage is relative to ONE core (can exceed 100%). Very
+  short runs may have no process samples. Process responsiveness is not an
+  audio-health or frame-pacing detector.
+* Application crash/hang events since start, if available (at most 100 candidate
+  events). Missing events are not proof of stability.
+* Pipeline stages, median/p95/max and >16.67ms counts, allocation requests/live
+  delta/peak excess. Actual controls/solver/audio/rendering, NO device/pacing.
+* Render-only stress at 18,000 synthetic history samples, multiple sizes,
+  collapsed/overlays/settings; allocation/retention stress across history wraps.
+  Synthetic fixture metrics are explicitly not engine physics measurements.
+
+FULL OUTPUT GUIDE
+-----------------
+summary.json                 Automated failures AND skipped/unverified coverage.
+                             Exit 0 only means automated checks passed.
+environment.json, binary.json, inputs.json, BUILD.txt (where supplied).
+process-results.json         Case arguments, exits, CPU/wall/peak working set.
+<case>.stdout/stderr.txt      Full logs, timing lines and app summaries.
+<case>.process.csv           Sampled resource timeline for spikes/leaks.
+artifacts.json               File sizes and SHA-256 for deterministic evidence.
+audio-metrics.json           WAV waveform metrics (not physical playback quality).
+telemetry-metrics.json       Finite-value/time checks, numeric ranges, sample totals.
+<scenario>-<mode>-<n>.csv    Full physics telemetry, inspect RPM/pressures/torque.
+*.wav / *.ppm                Reference audio and graphics; PPM is lossless RGB.
+pipeline_bench-*.stages.csv  Machine-readable stage median/p95/max/budget counts.
+performance-comparison.csv   Baseline/current medians, deltas, p95 (if available).
+native.frames.csv            Real-loop stages, start-to-start intervals and queue depth.
+native.counters.json         Read/accepted audio samples and observed queue range.
+native.stage-summary.csv     Real-loop stage median/p95/max/budget counts.
+native.bottlenecks.txt       Real-loop stages ranked by p95, EXCLUDING sleep/total.
+native-observations.txt       Fill in audible/visual/device observations + times.
+native.etl                   Optional OS-wide WPR trace, potentially large/private.
+
+PERFORMANCE INVESTIGATION -- START HERE
+--------------------------------------
+1. Use AC power, the same power plan, resolution/DPI, audio output, volume and
+   engine/control sequence. Close unrelated heavy apps. Record whether using RDP,
+   Bluetooth, a VM, different display refresh rates, or device enhancements.
+2. Run twice, alternating old/new order if comparing builds, to expose host noise.
+   Never compare Quick versus full or different asset sets as output equivalence.
+   Example (same suite parameters, different executables):
+
+   .\Test-EngineSim.ps1 -Exe C:\old\engine-sim-shell.exe -Root . -Output C:\runs\before
+   .\Test-EngineSim.ps1 -Exe .\engine-sim-shell.exe -Root . -Output C:\runs\after -Baseline C:\runs\before
+
+   Benchmarks are loaded beside the SELECTED executable (examples/ preferred).
+   Do not accidentally put new benchmark binaries beside the old executable.
+   Very old benchmark binaries may not honor ENGINE_SIM_BENCH_ROOT; copy assets
+   to their original build checkout or rebuild the matching revision.
+3. Open pipeline_bench stdout/stages first for reproducible CPU stage/allocator
+   costs, then native.bottlenecks.txt for real-loop p95 costs. Distinguish:
+     physics             Solver/engine simulation.
+     audio_collect_write Worker wait + drain to real WinMM; can block on device.
+     end_render_audio    End-frame + audio dispatch (or inline render/write).
+     history_pose        Readout/history/schematic/animation preparation.
+     draw                CPU rasterization and scaling.
+     gdi_present         BGRA conversion + BitBlt/GDI submission (NOT scanout).
+     pace                Intentional sleep/scheduling; not useful-work overhead.
+     input               Message pump/controls; modal engine reload frames are
+                         not recorded, so loading/picker time is excluded.
+   Async worker time overlaps other stages: do not sum CPU work from threads as
+   frame wall time. TOTAL native includes pacing; pipeline TOTAL does not.
+   Native counters report samples read/accepted and approximate queued samples,
+   NOT a hardware underrun count. Queue observations can change driver timing.
+   Profile CSV writes are buffered and periodically flushed (up to 59 rows may
+   be lost on hard kill). CSV write/diagnostic cost is outside recorded total;
+   capture overhead affects the real run. frame_interval_ms captures start-to-start
+   intervals (first is zero), including observer overhead/reload gaps; neither
+   interval nor total is physical inter-present or scanout time.
+4. For deeper Windows profiling, open an elevated PowerShell on your desktop:
+
+   .\Test-EngineSim.ps1 -Quick -Native -NativeSeconds 60 -Trace -Zip
+
+   WPR ships on many Windows systems; install Windows Performance Toolkit if
+   unavailable. A recording already in progress is NOT cancelled or replaced.
+   If start fails the suite records failure but still runs native observations.
+   Only a successful owned recording is stopped, including on normal exceptions.
+   If the harness itself is killed/PC resets during recording, check `wpr -status`
+   and stop/save your session manually; do not cancel someone else's session.
+   Open native.etl in Windows Performance Analyzer. Filter to engine-sim-shell
+   PID/time, load the MATCHING PDB beside the exe, then inspect CPU Usage
+   (Sampled) stacks, thread waits/context switches, DPC/ISR, and disk/file I/O
+   where present in the GeneralProfile. This distinguishes solver/drawing CPU
+   from scheduler/device waits. GeneralProfile is NOT a comprehensive audio or
+   GPU trace. Use WPR UI's relevant Audio/GPU profiles in a separate targeted
+   capture when necessary. Do not run competing WPR recordings concurrently.
+5. Actual presented FPS/latency requires a separate PresentMon/ETW-compatible
+   GDI capture (support varies); actual speaker glitches require listening and/or
+   WASAPI loopback. No CPU proxy or successful waveOut open proves either one.
+
+MANUAL NATIVE CHECKLIST (write results with approximate elapsed seconds)
+----------------------------------------------------------------------
+[ ] Start/ignite/throttle/lift; audible output follows controls with no crackles.
+[ ] Dyno one-click cover/switch, held open while on; hold and release capture.
+[ ] Torque/power curves and numeric telemetry agree with controls; no stale plots.
+[ ] Expand/scroll telemetry, settings, overlay, promotion/reordering; no stale paint.
+[ ] Resize/minimize/restore; move between available 100/125/150/200% DPI monitors.
+[ ] Focus loss/regain; starter/keys are not stuck; no unintended repeating toggle.
+[ ] Load/reload valid engine, cancel picker, reject invalid engine without losing
+    the current engine. Loading pauses are deliberately excluded from frame CSV.
+[ ] Low/high simulation speed and gear/clutch limits; controlled high RPM operation.
+[ ] Audio device disconnected/reconnected/default switched (OPTIONAL, supervised;
+    expect existing backend limitations, not guaranteed automatic recovery).
+[ ] Close via window button and Escape; no orphan process, device released.
+
+Run separate native sessions for idle, sustained firing, dyno, overlays and device
+experiments so their distributions are not mixed. -NativeSync provides the inline
+comparison. Native sessions are deliberately bounded to two minutes, not a long
+soak. Thermal/long-duration memory stability requires a separately supervised
+long test. No script can certify every engine/input sequence/hardware combination.
