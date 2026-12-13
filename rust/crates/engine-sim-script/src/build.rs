@@ -338,8 +338,8 @@ pub(crate) fn construct(program: &mut Program) -> Result<Option<BuiltEngine>, St
                 let angle = program
                     .context
                     .rod_journal(*slave)
-                    .map(|journal| journal.angle + engine_sim_core::constants::PI / 2.0)
-                    .unwrap_or(engine_sim_core::constants::PI / 2.0);
+                    .map(|journal| journal.angle + engine_sim_core::constants::pi() / 2.0)
+                    .unwrap_or(engine_sim_core::constants::pi() / 2.0);
 
                 rod.set_rod_journal_angle(index, angle);
             }

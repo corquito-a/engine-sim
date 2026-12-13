@@ -102,6 +102,7 @@ fn actual_litres_per_second(moles: f64, dt: f64, temperature: f64, pressure: f64
 impl Readout {
     /// Reads one frame's worth of state. Nothing here advances the simulation.
     pub fn from_simulator(simulator: &Simulator, engine_time: f64) -> Self {
+        let _pi_scope = engine_sim_core::constants::PiScope::enter(simulator.corrected_pi());
         let (gear, gear_count, clutch) = simulator
             .transmission
             .lock()
@@ -472,6 +473,7 @@ pub struct Dashboard {
     pub(crate) width: usize,
     pub(crate) height: usize,
     pub(crate) page_scroll: i32,
+    pub(crate) frame_rate: crate::debug_panel::FrameRate,
     pub(crate) page_drag: bool,
     colours: Colours,
     pub telemetry: crate::telemetry::Telemetry,
@@ -486,6 +488,7 @@ impl Dashboard {
             width,
             height,
             page_scroll: 0,
+            frame_rate: Default::default(),
             page_drag: false,
             colours,
             scratch: Default::default(),
@@ -513,7 +516,9 @@ impl Dashboard {
         assert!(width >= 64 && height >= 64);
         self.width = width;
         self.height = height;
+        let debug_open = self.telemetry.debug_open;
         self.telemetry.cancel_pointer();
+        self.telemetry.debug_open = debug_open;
         self.page_drag = false;
     }
 
@@ -525,7 +530,12 @@ impl Dashboard {
     /// dashboard is legible at 640x360 and at 1280x720; the font is integer
     /// scaled, which is why the scale is computed from the height rather than
     /// fixed.
-    pub fn draw(&self, frame: &mut Framebuffer, readout: &Readout, history: &History) {
+    pub(crate) fn draw_content(
+        &self,
+        frame: &mut Framebuffer,
+        readout: &Readout,
+        history: &History,
+    ) {
         assert_eq!((frame.width(), frame.height()), (self.width, self.height));
         if (self.width >= 960 && self.height >= 540)
             || crate::responsive::compact(self.width, self.height)

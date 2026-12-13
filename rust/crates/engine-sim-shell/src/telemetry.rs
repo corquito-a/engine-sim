@@ -263,6 +263,12 @@ enum Drag {
     Scrollbar { offset: i32 },
     Channel { channel: Channel },
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Experiments {
+    pub corrected_delay: bool,
+    pub corrected_pi: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Telemetry {
     pub units: UnitSystem,
@@ -277,6 +283,11 @@ pub struct Telemetry {
     dyno_action: Option<DynoAction>,
     pub recent: Vec<String>,
     pub recent_open: bool,
+    pub debug_open: bool,
+    pub corrected_exhaust_delay: bool,
+    pub corrected_pi: bool,
+    pub applied_experiments: Experiments,
+    apply_experiments: Option<Experiments>,
     recent_requested: Option<String>,
     pub settings: Option<Channel>,
     drag: Option<Drag>,
@@ -314,6 +325,11 @@ impl Default for Telemetry {
             dyno_action: None,
             recent: Vec::new(),
             recent_open: false,
+            debug_open: false,
+            corrected_exhaust_delay: false,
+            corrected_pi: false,
+            applied_experiments: Experiments::default(),
+            apply_experiments: None,
             recent_requested: None,
             settings: None,
             drag: None,
@@ -403,6 +419,19 @@ impl Telemetry {
             Some(c.value(r))
         };
         value.filter(|v| v.is_finite())
+    }
+    pub fn selected_experiments(&self) -> Experiments {
+        Experiments {
+            corrected_delay: self.corrected_exhaust_delay,
+            corrected_pi: self.corrected_pi,
+        }
+    }
+    pub fn take_experiment_request(&mut self) -> Option<Experiments> {
+        self.apply_experiments.take()
+    }
+    pub fn request_experiments(&mut self) {
+        self.apply_experiments = Some(self.selected_experiments());
+        self.cancel_pointer();
     }
     pub fn take_dyno_action(&mut self) -> Option<DynoAction> {
         self.dyno_action.take()

@@ -199,3 +199,18 @@ kPa absolute    psi absolute (not boost/gauge pressure)
 L, fuel used    US gal (1 US gallon = 3.785411784 L)
 RPM, percentages, AFR and gear numbering are unchanged. No UK gallon or SCFM
 conversion is implied by the IMPERIAL button label.
+
+
+Debug experiments and frame rate (0.3.0 test build)
+-------------------------------------------------
+FPS in the upper right reports completed display frames per wall-clock second,
+not engine simulation frequency. It starts as -- until a sample is available.
+
+DEBUG is underneath ENGINE SIM at the upper left. It drops over the dashboard
+without moving or resizing it. Independent checkboxes select B (delay uses
+simulation frequency) and C (nearest core PI, PI-only; legacy RPM/script angle
+conventions retained). Select all / none stage choices. Apply & restart rebuilds
+the engine in neutral with ignition off: enable ignition and crank again.
+
+Experimental numerical modes are opt-in. Neither selected is the legacy default.
+Windows runner smoke/control checks do not replace physical sound/graphics tests.

@@ -47,6 +47,11 @@ jobs:
           # Preserve native stacks for optional WPA analysis; no numerical flags.
           CARGO_PROFILE_RELEASE_DEBUG: 1
 
+      - name: Test numerical experiments and dashboard controls
+        run: |
+          cargo test --release --locked -p engine-sim-core --test exhaust_delay
+          cargo test --release --locked -p engine-sim-shell --lib
+
       # A window cannot be *seen* on a runner, but the three things that fail
       # first can be asked: does the renderer produce a frame, does `waveOut`
       # open, does `CreateWindowExW` return a window. The answer goes into the
@@ -144,7 +149,7 @@ jobs:
           # "cannot find engine_sim.mr".
           Copy-Item -Recurse ..\es $root\es
           Copy-Item -Recurse ..\assets $root\assets
-          Copy-Item ..\rust\crates\engine-sim-shell\RUNNING.txt $root\README.txt
+          Copy-Item ..\rust\crates\engine-sim-shell\RUNNING.txt $root\README.md
           Copy-Item ..\rust\crates\engine-sim-shell\assets\CONSOLE-FONT-LICENSE.txt $root\CONSOLE-FONT-LICENSE.txt
           @(
             "commit: ${{ github.sha }}",

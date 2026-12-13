@@ -52,8 +52,9 @@ pub const GAL: f64 = 3.785411784 * L;
 
 // ---------------------------------------------------------------- molecular
 pub const MOL: f64 = 1.0;
-pub const KMOL: f64 = MOL / 1000.0;
-pub const MMOL: f64 = MOL / 1_000_000.0;
+// SI prefixes, intentionally correcting the unused legacy C++ definitions.
+pub const KMOL: f64 = MOL * 1000.0;
+pub const MMOL: f64 = MOL / 1000.0;
 pub const LBMOL: f64 = MOL * 453.59237;
 
 // ---------------------------------------------------------------- flow rate (moles)
@@ -182,6 +183,17 @@ pub const fn energy(v: f64, unit: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn molecular_prefixes_follow_si_definitions() {
+        // Check the public scaling values themselves, not just a round trip:
+        // inverse conversions alone can hide equally wrong forward factors.
+        assert_eq!(KMOL.to_bits(), 1000.0_f64.to_bits());
+        assert_eq!(MMOL.to_bits(), 0.001_f64.to_bits());
+        assert_eq!(convert_units(1.0, KMOL, MOL), 1000.0);
+        assert_eq!(convert_units(1.0, MOL, MMOL), 1000.0);
+        assert_eq!(convert_units(1.0, KMOL, MMOL), 1_000_000.0);
+    }
 
     #[test]
     fn scaling_factors_match_reference() {

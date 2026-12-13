@@ -528,6 +528,7 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
         if native_profile.as_ref().is_some_and(|p| p.finished()) {
             break;
         }
+        let _pi_scope = engine_sim_core::constants::PiScope::enter(simulator.corrected_pi());
         let started = std::time::Instant::now();
         let mut profile_frame = native_profile.as_ref().map(|p| p.begin(started));
         let samples_before = audio_samples;
@@ -554,25 +555,35 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
                 held.push(key);
             }
         }
+
         if let Some(action) = dashboard.telemetry.take_dyno_action() {
             history.apply_dyno_action(action);
         }
+        let experiment_request = dashboard.telemetry.take_experiment_request();
         let browse = dashboard.telemetry.take_load_request();
         let recent = dashboard.telemetry.take_recent_request();
-        if browse || recent.is_some() {
+        if browse || recent.is_some() || experiment_request.is_some() {
             // Pause at a frame boundary. No pending mouse/key edge is reused
             // after the modal picker. A failed candidate never replaces state.
             simulator.set_starter_enabled(false);
             controls.starter_enabled = false;
             dashboard.telemetry.cancel_pointer();
-            let selected = if let Some(path) = recent {
+            let selected = if experiment_request.is_some() {
+                Ok(Some(options.script.clone()))
+            } else if let Some(path) = recent {
                 window.block_input_until_release();
                 Ok(Some(path))
             } else {
                 window.choose_engine()
             };
+            let experiments = experiment_request.unwrap_or(dashboard.telemetry.applied_experiments);
             match selected {
-                Ok(Some(path)) => match engine_sim_shell::engine_loader::prepare(&path, &options) {
+                Ok(Some(path)) => match engine_sim_shell::engine_loader::prepare_experiment(
+                    &path,
+                    &options,
+                    experiments.corrected_pi,
+                    experiments.corrected_delay,
+                ) {
                     Ok(mut prepared) => {
                         if let Err(error) = prepared.simulator.configure_rolling_road(
                             engine_sim_core::rolling_road::RollingRoadConfig::default(),
@@ -583,6 +594,7 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
                         if let Some(mut old) = audio.take() {
                             old.close();
                         }
+                        dashboard.telemetry.applied_experiments = experiments;
                         simulator = prepared.simulator;
                         options = prepared.options;
                         controls = controls_for(&options);
@@ -694,6 +706,7 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
         }
 
         window.present(&frame);
+        dashboard.note_frame_presented();
         if let Some(p) = profile_frame.as_mut() {
             p.mark(6);
         }

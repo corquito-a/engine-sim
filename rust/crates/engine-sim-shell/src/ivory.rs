@@ -1007,6 +1007,7 @@ impl Dashboard {
             *previous = None;
             if let Some(tile) = layout.modal(
                 self.telemetry.settings.is_some(),
+                false,
                 self.telemetry
                     .recent_open
                     .then_some(self.telemetry.recent.len()),
@@ -1438,13 +1439,13 @@ mod tests {
         let h = History::new(4);
         let native = Dashboard::new(1280, 800, Colours::default_palette());
         let mut source = Framebuffer::new(1280, 800);
-        native.draw(&mut source, &r, &h);
+        native.draw_content(&mut source, &r, &h);
         let mut d = Dashboard::new(1280, 800, Colours::default_palette());
         for (w, hgt) in [(1280, 800), (1600, 1000), (1920, 1080)] {
             d.resize(w, hgt);
             let mut actual = Framebuffer::new(w, hgt);
             actual.clear(Rgba8::rgb(17, 231, 87)); // old contents must not leak into margins
-            d.draw(&mut actual, &r, &h);
+            d.draw_content(&mut actual, &r, &h);
             let view = crate::viewport::Viewport::new(w, hgt);
             for y in 0..hgt {
                 for x in 0..w {

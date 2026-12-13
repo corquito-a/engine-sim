@@ -257,7 +257,7 @@ impl Engine {
 
     /// `Engine::getThrottlePlateAngle`
     pub fn get_throttle_plate_angle(&self) -> f64 {
-        (1.0 - self.intakes[0].throttle_plate_position()) * (constants::PI / 2.0)
+        (1.0 - self.intakes[0].throttle_plate_position()) * (constants::pi() / 2.0)
     }
 
     /// `Engine::getManifoldPressure`
@@ -397,7 +397,7 @@ impl Engine {
         let mut max_s = vec![-f64::MAX; cylinder_count];
 
         for j in 0..RESOLUTION {
-            let crankshaft_angle = 2.0 * (j as f64 / RESOLUTION as f64) * constants::PI;
+            let crankshaft_angle = 2.0 * (j as f64 / RESOLUTION as f64) * constants::pi();
 
             for i in 0..cylinder_count {
                 let piston = &self.pistons[i];
@@ -417,7 +417,7 @@ impl Engine {
 
             if min_s[i] < max_s[i] {
                 let r = bank.bore() / 2.0;
-                displacement += constants::PI * r * r * (max_s[i] - min_s[i]);
+                displacement += constants::pi() * r * r * (max_s[i] - min_s[i]);
             }
         }
 
