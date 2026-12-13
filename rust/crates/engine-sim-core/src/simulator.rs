@@ -1150,7 +1150,8 @@ impl Simulator {
         if self.engine.crankshafts.is_empty() {
             return f64::NAN;
         }
-        let cycle_angle = self.engine.crankshafts[0].get_cycle_angle(0.0, &self.solver.bodies);
+        let crank = &self.engine.crankshafts[0];
+        let cycle_angle = crank.get_cycle_angle(0.0, &self.solver.bodies);
         if cycle_angle.is_finite() {
             (cycle_angle * 0.5 * (180.0 / constants::PI)).clamp(0.0, 360.0)
         } else {
@@ -1170,7 +1171,8 @@ impl Simulator {
         if self.engine.crankshafts.is_empty() {
             return;
         }
-        let cycle_angle = self.engine.crankshafts[0].get_cycle_angle(0.0, &self.solver.bodies);
+        let crank = &self.engine.crankshafts[0];
+        let cycle_angle = crank.get_cycle_angle(0.0, &self.solver.bodies);
         if !cycle_angle.is_finite() {
             return;
         }
@@ -1549,7 +1551,7 @@ mod tests {
         let (in_after, ex_after) = sim.cam_pressure_traces();
         let in_count = in_after.iter().filter(|v| v.is_finite()).count();
         let ex_count = ex_after.iter().filter(|v| v.is_finite()).count();
-        assert!(in_count > 10, "expected visited cam bins, got {in_count}");
+        assert!(in_count > 10, "cam bins visited: {in_count}");
         assert_eq!(in_count, ex_count);
     }
 

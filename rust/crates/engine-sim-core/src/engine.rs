@@ -752,9 +752,11 @@ mod tests {
         );
         engine.exhausts.push(e0);
         engine.exhausts.push(e1);
-        assert!((engine.get_exhaust_temperature() - units::celcius(400.0)).abs() < 1e-6);
+        let avg_temp = engine.get_exhaust_temperature();
+        assert!((avg_temp - units::celcius(400.0)).abs() < 1e-6);
 
-        engine.intakes.push(Intake::new(&IntakeParameters::default()));
+        let intake = Intake::new(&IntakeParameters::default());
+        engine.intakes.push(intake);
         assert!(engine.get_volumetric_efficiency(&bodies).is_nan());
 
         engine.displacement = units::volume(2.0, units::L);
@@ -767,6 +769,7 @@ mod tests {
         let rev_air = cyl_air / (constants::R * ambient_temperature);
         let expected_theoretical = rev_air * (3000.0 / 60.0);
         engine.intakes[0].flow_rate = 0.85 * expected_theoretical;
-        assert!((engine.get_volumetric_efficiency(&bodies) - 85.0).abs() < 1e-9);
+        let ve = engine.get_volumetric_efficiency(&bodies);
+        assert!((ve - 85.0).abs() < 1e-9);
     }
 }

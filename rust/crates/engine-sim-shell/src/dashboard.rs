@@ -13,8 +13,10 @@
 use std::collections::VecDeque;
 
 use engine_sim_app::settings::{ApplicationSettings, Configuration};
-use engine_sim_core::simulator::{CamPressureTrace, CAM_PRESSURE_SAMPLES};
 use engine_sim_core::{units, Simulator};
+
+const CAM_BINS: usize = engine_sim_core::simulator::CAM_PRESSURE_SAMPLES;
+type CamTrace = engine_sim_core::simulator::CamPressureTrace;
 
 use crate::controls::Controls;
 use crate::font;
@@ -156,7 +158,8 @@ impl Readout {
             }
         };
         let engine = &simulator.engine;
-        let volumetric_efficiency = engine.get_volumetric_efficiency(&simulator.solver.bodies);
+        let bodies = &simulator.solver.bodies;
+        let volumetric_efficiency = engine.get_volumetric_efficiency(bodies);
         let latency = simulator.synthesizer_latency();
         let audio_queue_ms = if latency.is_finite() {
             latency * 1000.0
@@ -314,8 +317,8 @@ pub struct History {
     capacity: usize,
     samples: VecDeque<Readout>,
     dyno: crate::dyno::Capture,
-    cam_intake_kpa: [f64; CAM_PRESSURE_SAMPLES],
-    cam_exhaust_kpa: [f64; CAM_PRESSURE_SAMPLES],
+    cam_intake_kpa: [f64; CAM_BINS],
+    cam_exhaust_kpa: [f64; CAM_BINS],
     cam_angle_deg: f64,
 }
 
@@ -327,8 +330,8 @@ impl History {
             capacity: capacity.max(2),
             samples: VecDeque::new(),
             dyno: crate::dyno::Capture::new(capacity),
-            cam_intake_kpa: [f64::NAN; CAM_PRESSURE_SAMPLES],
-            cam_exhaust_kpa: [f64::NAN; CAM_PRESSURE_SAMPLES],
+            cam_intake_kpa: [f64::NAN; CAM_BINS],
+            cam_exhaust_kpa: [f64::NAN; CAM_BINS],
             cam_angle_deg: f64::NAN,
         }
     }
@@ -343,7 +346,7 @@ impl History {
     }
 
     pub fn set_cam_pressure_bin(&mut self, degree: usize, intake_kpa: f64, exhaust_kpa: f64) {
-        if degree < CAM_PRESSURE_SAMPLES {
+        if degree < CAM_BINS {
             self.cam_intake_kpa[degree] = intake_kpa;
             self.cam_exhaust_kpa[degree] = exhaust_kpa;
         }
@@ -353,7 +356,7 @@ impl History {
         self.cam_angle_deg = angle_deg;
     }
 
-    pub fn cam_pressures(&self) -> (&CamPressureTrace, &CamPressureTrace, f64) {
+    pub fn cam_pressures(&self) -> (&CamTrace, &CamTrace, f64) {
         (&self.cam_intake_kpa, &self.cam_exhaust_kpa, self.cam_angle_deg)
     }
 
@@ -1342,7 +1345,8 @@ mod tests {
         assert!(empty_readout.exhaust_temperature.is_nan());
         assert!(empty_readout.intake_flow.is_nan());
         assert!(empty_readout.volumetric_efficiency.is_nan());
-        assert_eq!(empty_readout.simulation_frequency, empty.simulation_frequency);
+        let empty_freq = empty_readout.simulation_frequency;
+        assert_eq!(empty_freq, empty.simulation_frequency);
         assert!(empty_readout.fps.is_nan());
         assert_eq!(empty_readout.clutch, 0.0);
         assert!(empty_readout.audio_queue_ms.is_finite());

@@ -22,6 +22,13 @@ const GRID: Rgba8 = Rgba8::rgb(185, 192, 178);
 const ACCENT: Rgba8 = Rgba8::rgb(163, 83, 51);
 const INTAKE_COL: Rgba8 = Rgba8::rgb(46, 102, 138);
 const CURSOR_COL: Rgba8 = Rgba8::rgb(138, 145, 130);
+const CAM_TICKS: [(i32, &str); 5] = [
+    (0, "-180"),
+    (90, "-90"),
+    (180, "0"),
+    (270, "+90"),
+    (360, "+180"),
+];
 fn text(f: &mut Framebuffer, x: i32, y: i32, s: usize, t: &str) {
     console_font::draw(f, x, y, s, t, INK)
 }
@@ -436,22 +443,11 @@ fn channel_plot(
                 instrument_number(v, 1)
             }
         };
-        text(
-            f,
-            x,
-            y - 14,
-            2,
-            &console_font::elide(
-                2,
-                &format!(
-                    "{}..{} {}",
-                    fmt_bound(ui.units.convert(c, min)),
-                    fmt_bound(ui.units.convert(c, max)),
-                    ui.units.unit(c)
-                ),
-                w,
-            ),
-        );
+        let min_s = fmt_bound(ui.units.convert(c, min));
+        let max_s = fmt_bound(ui.units.convert(c, max));
+        let bound_lbl = format!("{min_s}..{max_s} {}", ui.units.unit(c));
+        let elided = console_font::elide(2, &bound_lbl, w);
+        text(f, x, y - 14, 2, &elided);
     }
 }
 impl Dashboard {
@@ -674,11 +670,9 @@ impl Dashboard {
         let disp_min = units.convert(Channel::ManifoldPressure, min_kpa);
         let disp_max = units.convert(Channel::ManifoldPressure, max_kpa);
 
-        let range_lbl = format!(
-            "{}..{}",
-            instrument_number(disp_min, 1),
-            instrument_number(disp_max, 1)
-        );
+        let disp_min_s = instrument_number(disp_min, 1);
+        let disp_max_s = instrument_number(disp_max, 1);
+        let range_lbl = format!("{disp_min_s}..{disp_max_s}");
         text(f, x + 12, 511, 1, &range_lbl);
 
         let px = x + 36;
@@ -700,7 +694,8 @@ impl Dashboard {
         } else {
             "TDC --".into()
         };
-        text(f, x + w - 12 - console_font::width(1, &cam_lbl), 511, 1, &cam_lbl);
+        let cam_lbl_x = x + w - 12 - console_font::width(1, &cam_lbl);
+        text(f, cam_lbl_x, 511, 1, &cam_lbl);
 
         for i in 0..=4 {
             f.line(px, py + i * ph / 4, px + pw, py + i * ph / 4, GRID);
@@ -715,11 +710,14 @@ impl Dashboard {
 
         let hi_lbl = instrument_number(disp_max, 0);
         let lo_lbl = instrument_number(disp_min, 0);
-        text(f, (px - 3 - console_font::width(1, &hi_lbl)).max(x + 3), py, 1, &hi_lbl);
-        text(f, (px - 3 - console_font::width(1, &lo_lbl)).max(x + 3), py + ph - 6, 1, &lo_lbl);
+        let hi_x = (px - 3 - console_font::width(1, &hi_lbl)).max(x + 3);
+        let lo_x = (px - 3 - console_font::width(1, &lo_lbl)).max(x + 3);
+        text(f, hi_x, py, 1, &hi_lbl);
+        text(f, lo_x, py + ph - 6, 1, &lo_lbl);
 
         if cam_deg.is_finite() {
-            let cx = px + (crate::dashboard::fraction(cam_deg, 360.0) * pw as f64).round() as i32;
+            let phase_frac = crate::dashboard::fraction(cam_deg, 360.0);
+            let cx = px + (phase_frac * pw as f64).round() as i32;
             let mut cy = py;
             while cy < py + ph {
                 f.line(cx, cy, cx, (cy + 3).min(py + ph), CURSOR_COL);
@@ -758,13 +756,14 @@ impl Dashboard {
             text(f, px + 8, py + 10, 2, "NO CAM SAMPLES");
         }
 
-        for (deg, lbl) in [(0, "-180"), (90, "-90"), (180, "0"), (270, "+90"), (360, "+180")] {
+        for (deg, lbl) in CAM_TICKS {
             let lw = console_font::width(1, lbl);
             let lx = (px + deg * pw / 360 - lw / 2).clamp(x + 4, x + w - 4 - lw);
             text(f, lx, 647, 1, lbl);
         }
         let cap = "CAMSHAFT DEG (0 = OVERLAP TDC)";
-        text(f, x + (w - console_font::width(1, cap)) / 2, 661, 1, cap);
+        let cap_x = x + (w - console_font::width(1, cap)) / 2;
+        text(f, cap_x, 661, 1, cap);
     }
     pub(crate) fn draw_ivory(&self, target: &mut Framebuffer, r: &Readout, history: &History) {
         let units = self.telemetry.units;
@@ -924,13 +923,13 @@ impl Dashboard {
         self.schematic.draw(&mut f);
         let desktop_primary_w = crate::telemetry::primary_width(self.telemetry.collapsed);
         let (cam_x, cam_w) = crate::telemetry::cam_card_bounds(self.telemetry.collapsed);
+        let primary_w = if let Some(l) = &layout {
+            l.primary_width
+        } else {
+            desktop_primary_w
+        };
         if !self.telemetry.collapsed || compact {
-            self.draw_primary(
-                &mut f,
-                r,
-                history,
-                layout.as_ref().map_or(desktop_primary_w, |l| l.primary_width),
-            );
+            self.draw_primary(&mut f, r, history, primary_w);
             self.draw_cam_pressure_card(&mut f, r, history, cam_x, cam_w);
         }
         if !self.telemetry.collapsed {
@@ -944,7 +943,8 @@ impl Dashboard {
                     continue;
                 }
                 text(&mut panel, 2, top + 2, 2, ":");
-                text(&mut panel, 22, top + 2, 2, &console_font::elide(2, c.name(), 248));
+                let title = console_font::elide(2, c.name(), 248);
+                text(&mut panel, 22, top + 2, 2, &title);
                 if view.numeric {
                     text(
                         &mut panel,
@@ -1813,7 +1813,8 @@ mod tests {
         let mut hashes = Vec::new();
         for ch in channels {
             let mut d = Dashboard::new(1280, 800, Colours::default_palette());
-            let slot = d.telemetry.slots.iter().position(|c| *c == ch).unwrap();
+            let slots = &d.telemetry.slots;
+            let slot = slots.iter().position(|c| *c == ch).unwrap();
             assert!(d.telemetry.swap(slot));
             let mut f = Framebuffer::new(1280, 800);
             d.draw(&mut f, &r, &h);
@@ -1844,7 +1845,8 @@ mod tests {
             (524..642)
                 .flat_map(|y| {
                     let row = y * 1280 * 4;
-                    f.pixels()[row + 666 * 4..row + 926 * 4].iter().copied()
+                    let slice = &f.pixels()[row + 666 * 4..row + 926 * 4];
+                    slice.iter().copied()
                 })
                 .collect()
         };
@@ -1864,7 +1866,8 @@ mod tests {
         let tdc_x = 630 + 36 + (308 - 48) / 2;
         assert_eq!(tdc_x, 796);
         let notch_at = (524 * 1280 + tdc_x) * 4;
-        assert_eq!(&empty_cam.pixels()[notch_at..notch_at + 4], &INK.channels());
+        let notch_px = &empty_cam.pixels()[notch_at..notch_at + 4];
+        assert_eq!(notch_px, &INK.channels());
         let mut tdc_pulse = h.clone();
         for deg in 0..360 {
             let in_tdc = (179..=181).contains(&deg);
