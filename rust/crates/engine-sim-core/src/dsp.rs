@@ -181,7 +181,7 @@ impl LowPassFilter {
 
     /// `LowPassFilter::setCutoffFrequency`
     pub fn set_cutoff_frequency(&mut self, f: f32) {
-        self.rc = 1.0 / (f * 2.0 * constants::PI as f32);
+        self.rc = 1.0 / (f * 2.0 * constants::pi() as f32);
     }
 }
 
@@ -275,16 +275,16 @@ macro_rules! butterworth_filter {
             /// every coefficient by ~1 ulp and the resulting noise floor by
             /// enough to change audio samples.
             pub fn set_cutoff_frequency(&mut self, f_c: $real, sample_rate: $real) {
-                let f: $real = Maths::tan((constants::PI as $real * f_c / sample_rate));
+                let f: $real = Maths::tan((constants::pi() as $real * f_c / sample_rate));
                 let f_2: $real = f * f;
                 let f_3: $real = f_2 * f;
                 let f_4: $real = f_2 * f_2;
 
                 let m: $real = (-2.0 as $wide
-                    * Maths::cos((5.0 as $wide * constants::PI as $wide / 8.0)))
+                    * Maths::cos((5.0 as $wide * constants::pi() as $wide / 8.0)))
                     as $real;
                 let n: $real = (-2.0 as $wide
-                    * Maths::cos((7.0 as $wide * constants::PI as $wide / 8.0)))
+                    * Maths::cos((7.0 as $wide * constants::pi() as $wide / 8.0)))
                     as $real;
 
                 let m_n_sum: $real = m + n;

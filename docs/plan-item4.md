@@ -1794,3 +1794,14 @@ script parity and workspace debug/release all-targets passed; Windows guarded
 code/tests host-typechecked. No numerical or performance change is claimed, no
 baselines changed, and the six-step evidence/table is untouched. See
 docs/post-merge-stabilization.md for the cumulative review scope and limitations.
+
+
+### Opt-in numerical experiments and UI test-package follow-up
+
+The current working branch adds isolated B (exhaust-delay sample rate) and C
+(core PI-only) experiments, staged apply/rebuild, a non-displacing Debug dropdown,
+and measured display FPS. The legacy physics/audio path is the default; the
+existing performance/parity completion claims above are not extended to the
+experimental modes. Evidence and limitations: `docs/debug-audio-testing.md`.
+Windows packaging is a workflow-dispatch test artifact, not a new release tag.
+The existing solver/DSP operation order and golden tolerances are not retuned.

@@ -347,3 +347,45 @@ fn displayed_channels_use_live_sources_and_correct_engine_conventions() {
         .sum();
     assert_eq!(r.exhaust_flow, expected);
 }
+
+#[test]
+fn numeric_telemetry_averages_only_flow_and_pressure_without_mutating_history() {
+    use engine_sim_shell::telemetry::{Channel, UnitSystem};
+    use engine_sim_shell::{History, Readout};
+    let mut history = History::new(240);
+    for (time, value) in [(0., 0.), (0.05, 10.), (0.10, 30.), (0.15, 50.)] {
+        history.push(&Readout {
+            engine_time: time,
+            exhaust_flow: value,
+            manifold_pressure: value,
+            throttle: 0.257,
+            ..Default::default()
+        });
+    }
+    let current = *history.samples().last().unwrap();
+    // Last 0.1s: 30 for 0.05s, 50 for 0.05s (right-endpoint samples).
+    for channel in [Channel::Flow, Channel::ManifoldPressure] {
+        assert!((history.numeric_value(channel, &current) - 40.).abs() < 1e-10);
+    }
+    assert_eq!(history.numeric_value(Channel::Throttle, &current), 25.7);
+    assert_eq!(
+        UnitSystem::Metric.format_value(Channel::Throttle, 25.7),
+        "26 %"
+    );
+    assert_eq!(history.samples().last().unwrap().exhaust_flow, 50.);
+    let invalid = Readout {
+        exhaust_flow: f64::NAN,
+        ..current
+    };
+    assert!(history.numeric_value(Channel::Flow, &invalid).is_nan());
+    let restarted = Readout {
+        engine_time: 0.,
+        exhaust_flow: 7.,
+        ..current
+    };
+    assert_eq!(history.numeric_value(Channel::Flow, &restarted), 7.);
+    assert_eq!(
+        History::new(240).numeric_value(Channel::Flow, &current),
+        50.
+    );
+}

@@ -77,8 +77,10 @@ impl Layout {
         };
         self.count += 1;
     }
-    pub fn modal(&self, settings: bool, recent_count: Option<usize>) -> Option<Tile> {
-        let (sx, sy, w, h) = if settings {
+    pub fn modal(&self, settings: bool, debug: bool, recent_count: Option<usize>) -> Option<Tile> {
+        let (sx, sy, w, h) = if debug {
+            (490, 110, 480, 160)
+        } else if settings {
             (390, 210, 500, 340)
         } else if let Some(count) = recent_count {
             (1010, 72, 250, (count.max(1).min(8) * 26) as i32)
@@ -110,7 +112,7 @@ impl Layout {
         console_font::draw(target, 12, 10, 2, "ENGINE SIM / F1", Rgba8::WHITE);
         target.stroke_rect(self.width - 330, 3, 172, 29, Rgba8::WHITE);
         console_font::draw(target, self.width - 322, 10, 2, units.label(), Rgba8::WHITE);
-        console_font::draw(target, self.width - 150, 10, 2, "TELEMETRY", Rgba8::WHITE);
+        console_font::draw(target, self.width - 150, 10, 2, "TEL", Rgba8::WHITE);
         target.fill_rect(0, self.height - 24, self.width, 24, Rgba8::rgb(41, 58, 67));
         console_font::draw(
             target,
@@ -165,7 +167,7 @@ pub(crate) fn copy_tile(target: &mut Framebuffer, source: &Framebuffer, tile: Ti
 }
 impl Dashboard {
     /// Physical client pixels in; keys follow the existing control safety path.
-    pub fn input(&mut self, mut p: Pointer) -> Vec<Key> {
+    pub(crate) fn input_content(&mut self, mut p: Pointer) -> Vec<Key> {
         if !compact(self.width, self.height) {
             let (x, y) = crate::viewport::Viewport::new(self.width, self.height).logical(p.x, p.y);
             p.x = x;
@@ -180,6 +182,7 @@ impl Dashboard {
         );
         if let Some(tile) = layout.modal(
             self.telemetry.settings.is_some(),
+            false,
             self.telemetry
                 .recent_open
                 .then_some(self.telemetry.recent.len()),
@@ -328,7 +331,7 @@ mod tests {
     #[test]
     fn modal_is_readable_and_fits_the_minimum_window() {
         let layout = Layout::new(640, 480, false, 0);
-        let tile = layout.modal(true, None).unwrap();
+        let tile = layout.modal(true, false, None).unwrap();
         assert_eq!((tile.w, tile.h), (500, 340));
         assert!(tile.x >= 0 && tile.y >= 36 && tile.y + tile.h <= 456);
     }

@@ -196,7 +196,7 @@ impl CombustionChamber {
         );
 
         let bore_r = bank.bore() / 2.0;
-        let cylinder_cross_section_surface_area = constants::PI * bore_r * bore_r;
+        let cylinder_cross_section_surface_area = constants::pi() * bore_r * bore_r;
         let cylinder_width_approximation = cylinder_cross_section_surface_area.sqrt();
 
         let mut chamber = Self {
@@ -409,8 +409,8 @@ impl CombustionChamber {
             crank_angle = 0.0;
         }
 
-        let i = ((crank_angle / (4.0 * constants::PI)) * (Self::STATE_SAMPLES as f64 - 1.0)).round()
-            as usize;
+        let i = ((crank_angle / (4.0 * constants::pi())) * (Self::STATE_SAMPLES as f64 - 1.0))
+            .round() as usize;
 
         let i = i.min(Self::STATE_SAMPLES - 1);
 
@@ -434,7 +434,7 @@ impl CombustionChamber {
         }
 
         let cylinder_height = bodies_volume / self.cylinder_cross_section_surface_area;
-        let cylinder_surface_area = cylinder_height * constants::PI * self.bank.bore()
+        let cylinder_surface_area = cylinder_height * constants::pi() * self.bank.bore()
             + self.cylinder_cross_section_surface_area * 2.0;
 
         let d_t = units::celcius(90.0) - self.system.temperature();
@@ -543,10 +543,10 @@ impl CombustionChamber {
             {
                 let burned_volume = self.flame_event.travel_x
                     * self.flame_event.travel_x
-                    * constants::PI
+                    * constants::pi()
                     * self.flame_event.travel_y;
                 let prev_burned_volume =
-                    last_travel_x * last_travel_x * constants::PI * last_travel_y;
+                    last_travel_x * last_travel_x * constants::pi() * last_travel_y;
                 let lit_volume = burned_volume - prev_burned_volume;
                 let n = (lit_volume / bodies_volume) * self.system.n();
 
@@ -640,7 +640,7 @@ impl ForceGenerator for CombustionChamber {
     /// `CombustionChamber::apply`
     fn apply(&mut self, state: &mut SystemState) {
         let bank = &self.bank;
-        let area = (bank.bore() * bank.bore() / 4.0) * constants::PI;
+        let area = (bank.bore() * bank.bore() / 4.0) * constants::pi();
         let body = self.piston_body;
         let v_x = state.v_x[body];
         let v_y = state.v_y[body];

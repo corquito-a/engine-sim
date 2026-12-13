@@ -26,6 +26,8 @@ type CamTrace = engine_sim_core::simulator::CamPressureTrace;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Readout {
     pub engine_time: f64,
+    /// Actual ignition-cut rev limiter, not an inferred redline crossing.
+    pub limiter_active: bool,
     /// Revs per minute, as `Engine::get_rpm(&bodies)` reports them.
     pub rpm: f64,
     /// The engine's redline, so the bar's warning zone is the engine's, not a
@@ -119,6 +121,7 @@ fn actual_litres_per_second(moles: f64, dt: f64, temperature: f64, pressure: f64
 impl Readout {
     /// Reads one frame's worth of state. Nothing here advances the simulation.
     pub fn from_simulator(simulator: &Simulator, engine_time: f64) -> Self {
+        let _pi_scope = engine_sim_core::constants::PiScope::enter(simulator.corrected_pi());
         let (gear, gear_count, clutch) = simulator
             .transmission
             .lock()
@@ -169,6 +172,7 @@ impl Readout {
 
         Self {
             engine_time,
+            limiter_active: simulator.engine.ignition.rev_limit_timer > 0.,
             rpm: simulator.engine.get_rpm(&simulator.solver.bodies),
             redline: simulator.engine.redline,
             throttle: 1. - simulator.engine.get_throttle(),
@@ -336,6 +340,55 @@ impl History {
         }
     }
 
+    /// Display-only trailing 0.1 simulated-second, time-weighted mean. Raw
+    /// history and physics are untouched; current invalid values remain invalid.
+    pub fn numeric_value(&self, channel: crate::telemetry::Channel, current: &Readout) -> f64 {
+        use crate::telemetry::Channel;
+        let raw = channel.value(current);
+        if !matches!(channel, Channel::Flow | Channel::ManifoldPressure)
+            || !raw.is_finite()
+            || !current.engine_time.is_finite()
+        {
+            return raw;
+        }
+        if self
+            .samples
+            .back()
+            .is_some_and(|r| r.engine_time > current.engine_time)
+        {
+            return raw;
+        }
+        let cutoff = current.engine_time - 0.1;
+        let mut end = current.engine_time;
+        let mut value = raw;
+        let (mut sum, mut duration) = (0.0, 0.0);
+        for sample in self.samples.iter().rev() {
+            if !sample.engine_time.is_finite() {
+                break;
+            }
+            if sample.engine_time >= end {
+                continue;
+            }
+            let start = sample.engine_time.max(cutoff);
+            let dt = end - start;
+            sum += value * dt;
+            duration += dt;
+            if start <= cutoff {
+                break;
+            }
+            value = channel.value(sample);
+            if !value.is_finite() {
+                return f64::NAN;
+            }
+            end = sample.engine_time;
+        }
+        if duration > 0.0 {
+            sum / duration
+        } else {
+            raw
+        }
+    }
+
     /// Snapshot the 360-bin camshaft-cycle pressure traces directly from `Simulator`
     /// without storing per-frame 5.7 KB arrays in the time-history ring buffer.
     pub fn update_cam_pressures(&mut self, simulator: &Simulator) {
@@ -405,6 +458,12 @@ impl History {
     pub fn dyno_latest_point(&self) -> Option<&(f64, f64, f64)> {
         self.dyno.selected().and_then(|run| run.points.back())
     }
+    /// Selected run's full-run peaks, including samples evicted from the curve.
+    pub fn dyno_peaks(&self) -> (Option<(f64, f64)>, Option<(f64, f64)>) {
+        self.dyno
+            .selected()
+            .map_or((None, None), |r| (r.peak_torque, r.peak_power))
+    }
     pub fn dyno_run_is_hold(&self) -> bool {
         self.dyno.selected().is_some_and(|run| run.hold)
     }
@@ -437,7 +496,9 @@ impl History {
                 } else {
                     "SWEEP"
                 };
-                let state = if self.dyno.selected_is_armed() {
+                let state = if run.limiter_stopped {
+                    "STOPPED AT LIMITER"
+                } else if self.dyno.selected_is_armed() {
                     "ARMED"
                 } else if self.dyno.is_capturing_selected() {
                     "LIVE"
@@ -576,6 +637,7 @@ pub struct Dashboard {
     pub(crate) width: usize,
     pub(crate) height: usize,
     pub(crate) page_scroll: i32,
+    pub(crate) frame_rate: crate::debug_panel::FrameRate,
     pub(crate) page_drag: bool,
     colours: Colours,
     pub telemetry: crate::telemetry::Telemetry,
@@ -590,6 +652,7 @@ impl Dashboard {
             width,
             height,
             page_scroll: 0,
+            frame_rate: Default::default(),
             page_drag: false,
             colours,
             scratch: Default::default(),
@@ -617,7 +680,9 @@ impl Dashboard {
         assert!(width >= 64 && height >= 64);
         self.width = width;
         self.height = height;
+        let debug_open = self.telemetry.debug_open;
         self.telemetry.cancel_pointer();
+        self.telemetry.debug_open = debug_open;
         self.page_drag = false;
     }
 
@@ -629,7 +694,12 @@ impl Dashboard {
     /// dashboard is legible at 640x360 and at 1280x720; the font is integer
     /// scaled, which is why the scale is computed from the height rather than
     /// fixed.
-    pub fn draw(&self, frame: &mut Framebuffer, readout: &Readout, history: &History) {
+    pub(crate) fn draw_content(
+        &self,
+        frame: &mut Framebuffer,
+        readout: &Readout,
+        history: &History,
+    ) {
         assert_eq!((frame.width(), frame.height()), (self.width, self.height));
         if (self.width >= 960 && self.height >= 540)
             || crate::responsive::compact(self.width, self.height)
