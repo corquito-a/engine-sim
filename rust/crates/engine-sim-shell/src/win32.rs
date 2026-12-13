@@ -90,10 +90,8 @@ impl Drop for ModalHookGuard {
 type HookSlot = std::cell::Cell<Option<ModalHook>>;
 
 // A paint may be dispatched inside Windows' modal sizing loop, not only pump().
-thread_local! {
-    static PAINT_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static MODAL_HOOK: HookSlot = const { std::cell::Cell::new(None) };
-}
+thread_local! { static PAINT_EPOCH: std::cell::Cell<u64> = const {std::cell::Cell::new(0)}; }
+thread_local! { static MODAL_HOOK: HookSlot = std::cell::Cell::new(None); }
 
 fn invoke_modal_tick() {
     if let Some(hook) = MODAL_HOOK.with(|h| h.get()) {
@@ -633,7 +631,8 @@ impl Window {
     /// Message pump allowing a shared `RefCell<Window>` to drive resize/present
     /// ticks inside Windows' modal move/resize loop (`WM_TIMER`) without holding
     /// an active `&mut Window` borrow across `DispatchMessageW`.
-    pub fn pump_shared(cell: &std::cell::RefCell<Self>, mut tick: &mut dyn FnMut()) -> bool {
+    pub fn pump_shared(cell: &std::cell::RefCell<Self>, tick: &mut dyn FnMut()) -> bool {
+        let mut tick = tick;
         unsafe fn invoke(data: *mut ()) {
             let slot = &mut *data.cast::<&mut dyn FnMut()>();
             (*slot)();
@@ -1207,12 +1206,18 @@ mod fake {
     }
     pub unsafe fn SetTimer(_: Hwnd, id: usize, _: u32, _: isize) -> usize {
         call("set_timer");
-        STATE.with(|s| s.borrow_mut().active_timers.insert(id));
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.active_timers.insert(id);
+        });
         id
     }
     pub unsafe fn KillTimer(_: Hwnd, id: usize) -> i32 {
         call("kill_timer");
-        STATE.with(|s| i32::from(s.borrow_mut().active_timers.remove(&id)))
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            i32::from(s.active_timers.remove(&id))
+        })
     }
     pub unsafe fn GetDC(_: Hwnd) -> Hdc {
         if !call("getdc") {
@@ -1306,7 +1311,13 @@ mod fake {
         STATE.with(|s| {
             let mut s = s.borrow_mut();
             let in_range = |m| (min == 0 && max == 0) || (m >= min && m <= max);
-            let fpos = s.full_messages.iter().position(|e| in_range(e.1));
+            let mut fpos = None;
+            for (idx, entry) in s.full_messages.iter().enumerate() {
+                if in_range(entry.1) {
+                    fpos = Some(idx);
+                    break;
+                }
+            }
             if let Some(pos) = fpos {
                 let entry = s.full_messages.remove(pos).unwrap();
                 let (hwnd, message, w_param, l_param) = entry;
@@ -1336,7 +1347,8 @@ mod fake {
     }
     pub unsafe fn DispatchMessageW(msg: *const Msg) -> Lresult {
         let hwnd = if (*msg).hwnd == 0 { 10 } else { (*msg).hwnd };
-        wnd_proc(hwnd, (*msg).message, (*msg).w_param, (*msg).l_param)
+        let (message, w_param, l_param) = ((*msg).message, (*msg).w_param, (*msg).l_param);
+        wnd_proc(hwnd, message, w_param, l_param)
     }
     pub unsafe fn DefWindowProcW(_: Hwnd, _: u32, _: Wparam, _: Lparam) -> Lresult {
         0
@@ -1638,24 +1650,29 @@ mod lifecycle_tests {
 
     #[test]
     fn zero_sized_client_area_skips_present_and_marks_repaint() {
+        fn blit_count() -> usize {
+            STATE.with(|s| {
+                let s = s.borrow();
+                s.calls.iter().filter(|c| **c == "blit").count()
+            })
+        }
         reset();
         let mut window = Window::open("minimized", 32, 24).unwrap();
         let mut frame = Framebuffer::new(32, 24);
         frame.clear(crate::Rgba8::WHITE);
         window.present(&frame);
-        let blits = || STATE.with(|s| s.borrow().calls.iter().filter(|c| **c == "blit").count());
-        let first = blits();
+        let first = blit_count();
 
         STATE.with(|s| s.borrow_mut().client_size = Some((0, 0)));
         frame.clear(crate::Rgba8::BLACK);
         window.present(&frame);
         assert!(window.repaint);
-        assert_eq!(blits(), first);
+        assert_eq!(blit_count(), first);
 
         STATE.with(|s| s.borrow_mut().client_size = Some((32, 24)));
         window.present(&frame);
         assert!(!window.repaint);
-        assert_eq!(blits(), first + 1);
+        assert_eq!(blit_count(), first + 1);
     }
 
     #[test]
@@ -1667,10 +1684,15 @@ mod lifecycle_tests {
         STATE.with(|s| {
             let mut s = s.borrow_mut();
             s.client_size = Some((64, 64));
-            s.full_messages.push_back((hwnd, WM_ENTERSIZEMOVE, 0, 0));
-            s.full_messages.push_back((hwnd, WM_PAINT, 0, 0));
-            s.full_messages.push_back((hwnd, WM_TIMER, MODAL_TIMER_ID, 0));
-            s.full_messages.push_back((hwnd, WM_EXITSIZEMOVE, 0, 0));
+            let events = [
+                (hwnd, WM_ENTERSIZEMOVE, 0, 0),
+                (hwnd, WM_PAINT, 0, 0),
+                (hwnd, WM_TIMER, MODAL_TIMER_ID, 0),
+                (hwnd, WM_EXITSIZEMOVE, 0, 0),
+            ];
+            for event in events {
+                s.full_messages.push_back(event);
+            }
         });
 
         let mut ticks = 0usize;
@@ -1679,7 +1701,8 @@ mod lifecycle_tests {
             ticks += 1;
             STATE.with(|s| {
                 let mut s = s.borrow_mut();
-                assert!(s.active_timers.contains(&MODAL_TIMER_ID));
+                let has_timer = s.active_timers.contains(&MODAL_TIMER_ID);
+                assert!(has_timer);
                 s.client_size = Some((96, 96));
             });
             let mut win = window.borrow_mut();
@@ -1692,7 +1715,8 @@ mod lifecycle_tests {
         assert_eq!(ticks, 1);
         STATE.with(|s| {
             let s = s.borrow();
-            assert!(!s.active_timers.contains(&MODAL_TIMER_ID));
+            let has_timer = s.active_timers.contains(&MODAL_TIMER_ID);
+            assert!(!has_timer);
             assert!(s.calls.contains(&"set_timer"));
             assert!(s.calls.contains(&"kill_timer"));
         });
