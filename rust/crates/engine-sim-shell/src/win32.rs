@@ -98,7 +98,9 @@ thread_local! {
 fn invoke_modal_tick() {
     if let Some(hook) = MODAL_HOOK.with(|h| h.get()) {
         MODAL_HOOK.with(|h| h.set(None));
-        unsafe { (hook.call)(hook.data) };
+        unsafe {
+            (hook.call)(hook.data);
+        }
         MODAL_HOOK.with(|h| h.set(Some(hook)));
     }
 }
@@ -640,7 +642,8 @@ impl Window {
             data: (&mut tick as *mut &mut dyn FnMut()).cast(),
             call: invoke,
         };
-        let _guard = ModalHookGuard(MODAL_HOOK.with(|slot| slot.replace(Some(hook))));
+        let previous = MODAL_HOOK.with(|slot| slot.replace(Some(hook)));
+        let _guard = ModalHookGuard(previous);
 
         unsafe {
             let mut msg = Msg {
@@ -1305,7 +1308,8 @@ mod fake {
             let in_range = |m| (min == 0 && max == 0) || (m >= min && m <= max);
             let fpos = s.full_messages.iter().position(|e| in_range(e.1));
             if let Some(pos) = fpos {
-                let (hwnd, message, w_param, l_param) = s.full_messages.remove(pos).unwrap();
+                let entry = s.full_messages.remove(pos).unwrap();
+                let (hwnd, message, w_param, l_param) = entry;
                 (*msg).hwnd = hwnd;
                 (*msg).message = message;
                 (*msg).w_param = w_param;
@@ -1657,7 +1661,8 @@ mod lifecycle_tests {
     #[test]
     fn modal_sizemove_timer_runs_pump_shared_tick_and_preserves_paint_epoch() {
         reset();
-        let window = std::cell::RefCell::new(Window::open("modal", 64, 64).unwrap());
+        let opened = Window::open("modal", 64, 64).unwrap();
+        let window = std::cell::RefCell::new(opened);
         let hwnd = window.borrow().hwnd;
         STATE.with(|s| {
             let mut s = s.borrow_mut();
