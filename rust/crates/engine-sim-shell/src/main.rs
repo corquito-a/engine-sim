@@ -668,7 +668,8 @@ fn run_session<H: ShellHost>(
                 p.mark(0);
             }
             if !self.simulator.start_frame(self.frame_time) {
-                return Err("frame clock or step count is outside the supported range".to_string());
+                let msg = "frame clock or step count is outside the supported range";
+                return Err(msg.to_string());
             }
             let steps = self.simulator.simulation_steps();
             while self.simulator.simulate_step() {}
@@ -685,7 +686,8 @@ fn run_session<H: ShellHost>(
             }
             self.simulator.end_frame();
             if self.simulator.audio_input_failed() {
-                return Err("audio input rate requires an unsupported resampling span".to_string());
+                let msg = "audio input rate requires an unsupported resampling span";
+                return Err(msg.to_string());
             }
 
             let produced = self.simulator.render_audio_block();
@@ -716,7 +718,8 @@ fn run_session<H: ShellHost>(
             if let Some(p) = profile_frame.as_deref_mut() {
                 p.mark(4);
             }
-            self.dashboard.draw(&mut self.frame, &readout, &self.history);
+            let dashboard = &mut self.dashboard;
+            dashboard.draw(&mut self.frame, &readout, &self.history);
             if let Some(p) = profile_frame.as_deref_mut() {
                 p.mark(5);
             }
@@ -812,7 +815,8 @@ fn run_session<H: ShellHost>(
                         && client_height >= 64
                         && (client_width, client_height) != cur_size
                     {
-                        if let Err(err) = surface.borrow_mut().resize(client_width, client_height) {
+                        let res = surface.borrow_mut().resize(client_width, client_height);
+                        if let Err(err) = res {
                             modal_error = Some(err);
                             return;
                         }
@@ -842,9 +846,10 @@ fn run_session<H: ShellHost>(
 
         if host.supports_resize() {
             let (client_width, client_height) = host.client_size();
+            let cur_size = (session.frame.width(), session.frame.height());
             if client_width >= 64
                 && client_height >= 64
-                && (client_width, client_height) != (session.frame.width(), session.frame.height())
+                && (client_width, client_height) != cur_size
             {
                 host.resize(client_width, client_height)?;
                 session.frame = Framebuffer::new(client_width, client_height);
@@ -882,58 +887,56 @@ fn run_session<H: ShellHost>(
             let experiments =
                 experiment_request.unwrap_or(session.dashboard.telemetry.applied_experiments);
             match selected {
-                Ok(Some(path)) => {
-                    match engine_sim_shell::engine_loader::prepare_experiment(
-                        &path,
-                        &session.options,
-                        experiments.corrected_pi,
-                        experiments.corrected_delay,
-                    ) {
-                        Ok(mut prepared) => {
-                            if host.configure_rolling_road() && prepared.options.dyno.is_none() {
-                                if let Err(error) = prepared.simulator.configure_rolling_road(
-                                    engine_sim_core::rolling_road::RollingRoadConfig::default(),
-                                ) {
-                                    let msg = format!("cannot configure rolling road: {error}\n");
-                                    session.log(msg);
-                                    host.show_load_error(&error);
-                                    session.animation_clock = std::time::Instant::now();
-                                    session.fps_tracker.last = None;
-                                    continue;
-                                }
+                Ok(Some(path)) => match engine_sim_shell::engine_loader::prepare_experiment(
+                    &path,
+                    &session.options,
+                    experiments.corrected_pi,
+                    experiments.corrected_delay,
+                ) {
+                    Ok(mut prepared) => {
+                        if host.configure_rolling_road() && prepared.options.dyno.is_none() {
+                            if let Err(error) = prepared.simulator.configure_rolling_road(
+                                engine_sim_core::rolling_road::RollingRoadConfig::default(),
+                            ) {
+                                let msg = format!("cannot configure rolling road: {error}\n");
+                                session.log(msg);
+                                host.show_load_error(&error);
+                                session.animation_clock = std::time::Instant::now();
+                                session.fps_tracker.last = None;
+                                continue;
                             }
-                            if let Some(mut old) = session.audio.take() {
-                                old.close();
+                        }
+                        if let Some(mut old) = session.audio.take() {
+                            old.close();
+                        }
+                        session.dashboard.telemetry.applied_experiments = experiments;
+                        session.simulator = prepared.simulator;
+                        session.options = prepared.options;
+                        session.controls = controls_for(&session.options);
+                        session.history = History::for_dashboard(session.options.fps);
+                        session.engine_time = 0.;
+                        session.fps_tracker = FpsTracker::new();
+                        let dashboard = session.dashboard;
+                        session.dashboard = dashboard
+                            .with_engine(&session.simulator)
+                            .with_engine_name(&session.options.script);
+                        session.dashboard.telemetry.advance_cover(false, 1.);
+                        session.audio = match host.open_audio(44_100) {
+                            Ok(sink) => Some(sink),
+                            Err(error) => {
+                                session.log(format!("no sound card after reload: {error}\n"));
+                                None
                             }
-                            session.dashboard.telemetry.applied_experiments = experiments;
-                            session.simulator = prepared.simulator;
-                            session.options = prepared.options;
-                            session.controls = controls_for(&session.options);
-                            session.history = History::for_dashboard(session.options.fps);
-                            session.engine_time = 0.;
-                            session.fps_tracker = FpsTracker::new();
-                            let dashboard = session.dashboard;
-                            session.dashboard = dashboard
-                                .with_engine(&session.simulator)
-                                .with_engine_name(&session.options.script);
-                            session.dashboard.telemetry.advance_cover(false, 1.);
-                            session.audio = match host.open_audio(44_100) {
-                                Ok(sink) => Some(sink),
-                                Err(error) => {
-                                    session.log(format!("no sound card after reload: {error}\n"));
-                                    None
-                                }
-                            };
-                            let script = session.options.script.clone();
-                            let msg = format!("loaded    {script} (ignition off, neutral)\n");
-                            session.log(msg);
-                        }
-                        Err(error) => {
-                            session.log(format!("engine load failed: {error}\n"));
-                            host.show_load_error(&error);
-                        }
+                        };
+                        let script = session.options.script.clone();
+                        let msg = format!("loaded    {script} (ignition off, neutral)\n");
+                        session.log(msg);
                     }
-                }
+                    Err(error) => {
+                        session.log(format!("engine load failed: {error}\n"));
+                        host.show_load_error(&error);
+                    }
+                },
                 Ok(None) => {}
                 Err(error) => {
                     session.log(format!("engine picker failed: {error}\n"));
@@ -955,15 +958,15 @@ fn run_session<H: ShellHost>(
         if pace && !quitting {
             let spent = started.elapsed().as_secs_f64();
             if spent < session.frame_time {
-                std::thread::sleep(std::time::Duration::from_secs_f64(
-                    session.frame_time - spent,
-                ));
+                let remain = std::time::Duration::from_secs_f64(session.frame_time - spent);
+                std::thread::sleep(remain);
             }
         }
 
         if let Some(mut sample) = profile_frame {
             sample.mark(7);
-            let queue = session.audio.as_ref().map_or(0, |sink| sink.latency_samples());
+            let audio = session.audio.as_ref();
+            let queue = audio.map_or(0, |sink| sink.latency_samples());
             if let Some(profile) = native_profile.as_mut() {
                 profile.record(
                     sample,
@@ -1047,9 +1050,8 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     // The version is in the title bar: a screenshot and a bug report then say
     // which build they came from without anyone having to be asked.
     let title = format!("Engine Simulator {}", release_version());
-    let window = std::rc::Rc::new(std::cell::RefCell::new(
-        engine_sim_shell::win32::Window::open(&title, width, height)?,
-    ));
+    let win = engine_sim_shell::win32::Window::open(&title, width, height)?;
+    let window = std::rc::Rc::new(std::cell::RefCell::new(win));
     let mut host = Win32Host { window };
     let _ = run_session(&mut host, options, simulator, width, height, true)?;
     finish(None)
@@ -1853,8 +1855,8 @@ mod tests {
             }
         }
 
-        let args = ["assets/main.mr", "--dyno", "3000"].map(String::from).to_vec();
-        let mut opts = Options::parse(args).unwrap();
+        let args = ["assets/main.mr", "--dyno", "3000"].map(String::from);
+        let mut opts = Options::parse(args.to_vec()).unwrap();
         opts.fps = 60.0;
         let sim = fixture::simulator();
         assert!(!sim.rolling_road_configured());

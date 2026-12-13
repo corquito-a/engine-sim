@@ -87,10 +87,12 @@ impl Drop for ModalHookGuard {
     }
 }
 
+type HookSlot = std::cell::Cell<Option<ModalHook>>;
+
 // A paint may be dispatched inside Windows' modal sizing loop, not only pump().
 thread_local! {
     static PAINT_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static MODAL_HOOK: std::cell::Cell<Option<ModalHook>> = const { std::cell::Cell::new(None) };
+    static MODAL_HOOK: HookSlot = const { std::cell::Cell::new(None) };
 }
 
 fn invoke_modal_tick() {
@@ -717,9 +719,7 @@ impl Window {
                     self.pointer.down = false;
                 }
             }
-            WM_CAPTURECHANGED => {
-                self.pointer.down = false;
-            }
+            WM_CAPTURECHANGED => self.pointer.down = false,
             WM_NCLBUTTONDOWN => {
                 self.pointer.down = false;
                 self.pointer.pressed = false;

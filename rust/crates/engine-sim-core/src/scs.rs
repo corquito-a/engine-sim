@@ -249,14 +249,7 @@ impl SparseMatrix {
         let mut starts = Vec::new();
         let mut rows = Vec::new();
         let mut acc = Vec::new();
-        self.multiply_transpose_scratch(
-            b_t,
-            target,
-            &mut counts,
-            &mut starts,
-            &mut rows,
-            &mut acc,
-        );
+        self.multiply_transpose_scratch(b_t, target, &mut counts, &mut starts, &mut rows, &mut acc);
     }
 
     // Workspace changes storage lifetime only. Every active element is reset,
@@ -1051,9 +1044,9 @@ impl RigidBodySystem {
                 "constraint_count {n_f} exceeds MAX_CONSTRAINT_COUNT ({MAX_CONSTRAINT_COUNT})"
             );
             for &index in &bodies[..bodies.len().min(MAX_BODY_COUNT)] {
+                let in_range = index >= 0 && (index as usize) < n;
                 assert!(
-                    index == -1
-                        || (index >= 0 && (index as usize) < n && (index as u32) < UNSET_BLOCK),
+                    index == -1 || (in_range && (index as u32) < UNSET_BLOCK),
                     "constraint body index {index} out of range 0..{n}"
                 );
             }
@@ -2052,18 +2045,16 @@ mod scratch_tests {
                 scratch.accumulator.as_ptr(),
             );
             solver.solve_with_scratch(&j, &w, &right, &limits, &mut actual, &mut scratch);
-            assert_eq!(
-                ptrs,
-                (
-                    scratch.reg.data.as_ptr(),
-                    scratch.reg.blocks.as_ptr(),
-                    scratch.matrix.data.as_ptr(),
-                    scratch.counts.as_ptr(),
-                    scratch.starts.as_ptr(),
-                    scratch.rows.as_ptr(),
-                    scratch.accumulator.as_ptr()
-                )
+            let after = (
+                scratch.reg.data.as_ptr(),
+                scratch.reg.blocks.as_ptr(),
+                scratch.matrix.data.as_ptr(),
+                scratch.counts.as_ptr(),
+                scratch.starts.as_ptr(),
+                scratch.rows.as_ptr(),
+                scratch.accumulator.as_ptr(),
             );
+            assert_eq!(ptrs, after);
         }
     }
 }
