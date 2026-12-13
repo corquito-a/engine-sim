@@ -45,6 +45,16 @@ intentionally differ: a reflected roller/wheel load replaces the road-drag
 row, not an additional crank brake. Default-mode parity and opt-in power
 accounting require separate tests; no new speedup is claimed.
 
+### Read-only camshaft-degree pressure telemetry
+
+`simulator.rs` records read-only 360-bin camshaft-cycle manifold and exhaust
+pressure traces after each `simulate_step_internal()` pass for the dashboard
+telemetry card (`cam_intake_pressure_samples`, `cam_exhaust_pressure_samples`),
+mapping cylinder-0 Overlap TDC (`360 deg` crank / `180 deg` cam) to the center
+bin (`180`) so the dashboard renders `-180..+180 deg` centered on Overlap TDC.
+All solver ordering, fluid sub-step arithmetic, RNG draws, and audio DSP
+outputs remain untouched.
+
 ### Landed before this plan
 
 | what | where |

@@ -13,6 +13,7 @@
 use std::collections::VecDeque;
 
 use engine_sim_app::settings::{ApplicationSettings, Configuration};
+use engine_sim_core::simulator::CAM_PRESSURE_SAMPLES;
 use engine_sim_core::{units, Simulator};
 
 use crate::controls::Controls;
@@ -62,6 +63,16 @@ pub struct Readout {
     pub exhaust_pressure: f64,
     /// Synthesizer input queue latency, in milliseconds (`Simulator::synthesizer_latency`).
     pub audio_queue_ms: f64,
+    /// Volumetric efficiency percentage (`Engine::get_volumetric_efficiency`); NaN when unavailable.
+    pub volumetric_efficiency: f64,
+    /// Average exhaust manifold/collector gas temperature in degrees Celsius (`NaN` without exhausts).
+    pub exhaust_temperature: f64,
+    /// Standard intake airflow in L/s (converted to SCFM in Imperial); NaN without intakes.
+    pub intake_flow: f64,
+    /// Physics simulation frequency in Hz (`Simulator::simulation_frequency`).
+    pub simulation_frequency: f64,
+    /// Measured wall-clock presentation rate in frames per second (`NaN` until sampled).
+    pub fps: f64,
     pub ignition: bool,
     pub starter: bool,
     pub dyno: bool,
@@ -124,6 +135,29 @@ impl Readout {
         } else {
             simulator.get_average_output_signal() / units::KPA
         };
+        let exhaust_temperature = if simulator.engine.exhausts.is_empty() {
+            f64::NAN
+        } else {
+            let temp_k = simulator.engine.get_exhaust_temperature();
+            if temp_k.is_finite() {
+                temp_k - units::K0
+            } else {
+                f64::NAN
+            }
+        };
+        let intake_flow = if simulator.engine.intakes.is_empty() {
+            f64::NAN
+        } else {
+            let moles_per_sec = simulator.engine.get_intake_flow_rate();
+            if moles_per_sec.is_finite() {
+                units::convert(moles_per_sec, units::SCFM) * (28.316846592 / 60.0)
+            } else {
+                f64::NAN
+            }
+        };
+        let volumetric_efficiency = simulator
+            .engine
+            .get_volumetric_efficiency(&simulator.solver.bodies);
         let latency = simulator.synthesizer_latency();
         let audio_queue_ms = if latency.is_finite() {
             latency * 1000.0
@@ -181,6 +215,11 @@ impl Readout {
             exhaust_flow: exhaust_litres_per_second(simulator),
             exhaust_pressure,
             audio_queue_ms,
+            volumetric_efficiency,
+            exhaust_temperature,
+            intake_flow,
+            simulation_frequency: simulator.simulation_frequency,
+            fps: f64::NAN,
             ignition: simulator.engine.ignition.enabled,
             // The starter and the dyno are write-only on the simulator's public
             // surface -- `set_starter_enabled`, `set_dyno_enabled`,
@@ -204,6 +243,16 @@ impl Readout {
         self.dyno = driven.dyno;
         self.dyno_hold = driven.dyno_hold;
         self.dyno_rpm = driven.dyno_rpm;
+        self
+    }
+
+    /// Attaches a real wall-clock measured FPS estimate (leaving invalid/non-positive values as NaN).
+    pub fn with_fps(mut self, fps: f64) -> Self {
+        self.fps = if fps.is_finite() && fps > 0.0 {
+            fps
+        } else {
+            f64::NAN
+        };
         self
     }
 }
@@ -269,6 +318,9 @@ pub struct History {
     capacity: usize,
     samples: VecDeque<Readout>,
     dyno: crate::dyno::Capture,
+    cam_intake_kpa: [f64; CAM_PRESSURE_SAMPLES],
+    cam_exhaust_kpa: [f64; CAM_PRESSURE_SAMPLES],
+    cam_angle_deg: f64,
 }
 
 impl History {
@@ -279,7 +331,40 @@ impl History {
             capacity: capacity.max(2),
             samples: VecDeque::new(),
             dyno: crate::dyno::Capture::new(capacity),
+            cam_intake_kpa: [f64::NAN; CAM_PRESSURE_SAMPLES],
+            cam_exhaust_kpa: [f64::NAN; CAM_PRESSURE_SAMPLES],
+            cam_angle_deg: f64::NAN,
         }
+    }
+
+    /// Snapshot the 360-bin camshaft-cycle pressure traces directly from `Simulator`
+    /// without storing per-frame 5.7 KB arrays in the time-history ring buffer.
+    pub fn update_cam_pressures(&mut self, simulator: &Simulator) {
+        let (intake, exhaust) = simulator.cam_pressure_traces();
+        self.cam_intake_kpa = *intake;
+        self.cam_exhaust_kpa = *exhaust;
+        self.cam_angle_deg = simulator.cam_angle_degrees();
+    }
+
+    pub fn set_cam_pressure_bin(&mut self, degree: usize, intake_kpa: f64, exhaust_kpa: f64) {
+        if degree < CAM_PRESSURE_SAMPLES {
+            self.cam_intake_kpa[degree] = intake_kpa;
+            self.cam_exhaust_kpa[degree] = exhaust_kpa;
+        }
+    }
+
+    pub fn set_cam_angle_deg(&mut self, angle_deg: f64) {
+        self.cam_angle_deg = angle_deg;
+    }
+
+    pub fn cam_pressures(
+        &self,
+    ) -> (&[f64; CAM_PRESSURE_SAMPLES], &[f64; CAM_PRESSURE_SAMPLES], f64) {
+        (
+            &self.cam_intake_kpa,
+            &self.cam_exhaust_kpa,
+            self.cam_angle_deg,
+        )
     }
 
     pub fn push(&mut self, readout: &Readout) {
@@ -1220,6 +1305,24 @@ mod tests {
         assert!(readout.exhaust_pressure.is_finite() && readout.exhaust_pressure > 0.0);
         assert!((readout.clutch - 0.65).abs() < 1e-12);
         assert!(readout.audio_queue_ms.is_finite() && readout.audio_queue_ms >= 0.0);
+        assert!(readout.exhaust_temperature.is_finite());
+        assert!(readout.intake_flow.is_finite());
+        assert!(readout.volumetric_efficiency.is_nan());
+        sim.engine.calculate_displacement();
+        let readout = Readout::from_simulator(&sim, 0.25);
+        assert!(readout.volumetric_efficiency.is_finite());
+        assert_eq!(readout.simulation_frequency, sim.simulation_frequency);
+        assert!(readout.fps.is_nan());
+        assert_eq!(readout.with_fps(59.5).fps, 59.5);
+        assert!(readout.with_fps(-1.0).fps.is_nan());
+        assert!(readout.with_fps(f64::NAN).fps.is_nan());
+
+        let mut history = History::new(4);
+        history.update_cam_pressures(&sim);
+        let (cam_in, cam_ex, cam_deg) = history.cam_pressures();
+        assert!(cam_deg.is_finite() && (0.0..=360.0).contains(&cam_deg));
+        assert!(cam_in.iter().any(|v| v.is_finite()));
+        assert!(cam_ex.iter().any(|v| v.is_finite()));
 
         let fuel = Arc::new(Fuel::new(FuelParameters {
             molecular_mass: 0.114,
@@ -1246,6 +1349,11 @@ mod tests {
         let empty_readout = Readout::from_simulator(&empty, 0.0);
         assert!(empty_readout.manifold_pressure.is_nan());
         assert!(empty_readout.exhaust_pressure.is_nan());
+        assert!(empty_readout.exhaust_temperature.is_nan());
+        assert!(empty_readout.intake_flow.is_nan());
+        assert!(empty_readout.volumetric_efficiency.is_nan());
+        assert_eq!(empty_readout.simulation_frequency, empty.simulation_frequency);
+        assert!(empty_readout.fps.is_nan());
         assert_eq!(empty_readout.clutch, 0.0);
         assert!(empty_readout.audio_queue_ms.is_finite());
     }
