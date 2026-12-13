@@ -58,6 +58,10 @@ pub struct Readout {
     /// Signed actual exhaust volume rate in L/s, estimated at each exhaust
     /// runner's live gas pressure/temperature over the last physics timestep.
     pub exhaust_flow: f64,
+    /// Average exhaust collector pressure, in kilopascals (`Simulator::get_average_output_signal`).
+    pub exhaust_pressure: f64,
+    /// Synthesizer input queue latency, in milliseconds (`Simulator::synthesizer_latency`).
+    pub audio_queue_ms: f64,
     pub ignition: bool,
     pub starter: bool,
     pub dyno: bool,
@@ -110,6 +114,22 @@ impl Readout {
         let afr = simulator.engine.get_intake_afr();
         let crank = simulator.crank_output();
         let road = simulator.rolling_road_measurement();
+        let manifold_pressure = if simulator.engine.intakes.is_empty() {
+            f64::NAN
+        } else {
+            simulator.engine.get_manifold_pressure() / units::KPA
+        };
+        let exhaust_pressure = if simulator.engine.exhausts.is_empty() {
+            f64::NAN
+        } else {
+            simulator.get_average_output_signal() / units::KPA
+        };
+        let latency = simulator.synthesizer_latency();
+        let audio_queue_ms = if latency.is_finite() {
+            latency * 1000.0
+        } else {
+            0.0
+        };
 
         Self {
             engine_time,
@@ -127,7 +147,7 @@ impl Readout {
                 f64::NAN
             },
             gear_count,
-            manifold_pressure: simulator.engine.get_manifold_pressure() / 1000.,
+            manifold_pressure,
             intake_afr: if afr > 0. { afr } else { f64::NAN },
             clutch,
             fuel_used: simulator.engine.get_total_volume_fuel_consumed() * 1000.,
@@ -159,6 +179,8 @@ impl Readout {
             power_balance_error: road.map_or(f64::NAN, |r| r.balance_error_w),
             rolling_road: simulator.rolling_road_active(),
             exhaust_flow: exhaust_litres_per_second(simulator),
+            exhaust_pressure,
+            audio_queue_ms,
             ignition: simulator.engine.ignition.enabled,
             // The starter and the dyno are write-only on the simulator's public
             // surface -- `set_starter_enabled`, `set_dyno_enabled`,
@@ -864,6 +886,7 @@ fn dyno_state(readout: &Readout) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    include!("../../engine-sim-core/fixtures/trx520.rs");
 
     fn steady() -> Readout {
         Readout {
@@ -875,6 +898,10 @@ mod tests {
             torque: 210.0,
             power: 92.0,
             exhaust_flow: 0.42,
+            manifold_pressure: 68.2,
+            exhaust_pressure: 104.8,
+            clutch: 1.0,
+            audio_queue_ms: 23.2,
             ignition: true,
             starter: false,
             dyno: true,
@@ -1176,5 +1203,50 @@ mod tests {
         assert!(folded.dyno && folded.dyno_hold && !folded.starter);
         assert_eq!(folded.dyno_rpm, 3000.0, "to the last place the units allow");
         assert_eq!(folded.rpm, 4200.0, "and nothing else moved");
+    }
+
+    #[test]
+    fn readout_from_simulator_populates_new_telemetry_and_guards_empty_manifolds() {
+        let mut sim = build_simulator();
+        sim.synthesizer
+            .initialize_impulse_response(&[16000, 8000, 0, 0], 1.0, 0);
+        sim.set_starter_enabled(true);
+        sim.set_clutch_pressure(0.65);
+        sim.step(32);
+        sim.render_audio_block();
+
+        let readout = Readout::from_simulator(&sim, 0.25);
+        assert!(readout.manifold_pressure.is_finite() && readout.manifold_pressure > 0.0);
+        assert!(readout.exhaust_pressure.is_finite() && readout.exhaust_pressure > 0.0);
+        assert!((readout.clutch - 0.65).abs() < 1e-12);
+        assert!(readout.audio_queue_ms.is_finite() && readout.audio_queue_ms >= 0.0);
+
+        let fuel = Arc::new(Fuel::new(FuelParameters {
+            molecular_mass: 0.114,
+            energy_density: 4.4e7,
+            density: 750.0,
+            turbulence_to_flame_speed_ratio: Arc::new(Function::new(4, 0.0)),
+            molecular_afr: 12.5,
+            burning_efficiency_randomness: 0.0,
+            max_burning_efficiency: 0.9,
+            max_dilution_effect: 10.0,
+            max_turbulence_effect: 10.0,
+            low_efficiency_attenuation: 1.0,
+        }));
+        let empty = Simulator::new(
+            Engine::new(
+                "empty".into(),
+                fuel,
+                Arc::new(Function::new(4, 0.0)),
+                IgnitionModule::new(0, Arc::new(Function::new(4, 0.0)), 600.0, 0.5),
+            ),
+            Vehicle::default(),
+            Transmission::default(),
+        );
+        let empty_readout = Readout::from_simulator(&empty, 0.0);
+        assert!(empty_readout.manifold_pressure.is_nan());
+        assert!(empty_readout.exhaust_pressure.is_nan());
+        assert_eq!(empty_readout.clutch, 0.0);
+        assert!(empty_readout.audio_queue_ms.is_finite());
     }
 }

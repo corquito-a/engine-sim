@@ -1557,4 +1557,53 @@ mod tests {
         let graph = |f: &Framebuffer| f.pixels()[535 * 1280 * 4..640 * 1280 * 4].to_vec();
         assert_ne!(graph(&a), graph(&b));
     }
+
+    #[test]
+    fn new_channels_render_distinct_main_plots_and_telemetry_scrolls() {
+        let r = Readout {
+            manifold_pressure: 76.5,
+            exhaust_pressure: 112.0,
+            clutch: 0.55,
+            audio_queue_ms: 28.0,
+            ..Default::default()
+        };
+        let mut h = History::new(4);
+        for i in 1..=3 {
+            let f = i as f64;
+            h.push(&Readout {
+                engine_time: f * 0.1,
+                manifold_pressure: 60.0 + f * 10.0,
+                exhaust_pressure: 100.0 + f * 8.0,
+                clutch: 0.25 * f,
+                audio_queue_ms: 15.0 + f * 12.0,
+                ..r
+            });
+        }
+
+        let mut checksums = Vec::new();
+        for ch in [
+            crate::telemetry::Channel::ManifoldPressure,
+            crate::telemetry::Channel::Clutch,
+            crate::telemetry::Channel::Exhaust,
+            crate::telemetry::Channel::Audio,
+        ] {
+            let mut d = Dashboard::new(1280, 800, Colours::default_palette());
+            let slot = d.telemetry.slots.iter().position(|c| *c == ch).unwrap();
+            assert!(d.telemetry.swap(slot));
+            let mut f = Framebuffer::new(1280, 800);
+            d.draw(&mut f, &r, &h);
+            checksums.push(f.xorshift());
+        }
+        checksums.sort_unstable();
+        checksums.dedup();
+        assert_eq!(checksums.len(), 4);
+
+        let mut scrolled = Dashboard::new(1280, 800, Colours::default_palette());
+        let mut at_top = Framebuffer::new(1280, 800);
+        let mut at_bottom = Framebuffer::new(1280, 800);
+        scrolled.draw(&mut at_top, &r, &h);
+        scrolled.telemetry.scroll = scrolled.telemetry.max_scroll();
+        scrolled.draw(&mut at_bottom, &r, &h);
+        assert_ne!(at_top.xorshift(), at_bottom.xorshift());
+    }
 }

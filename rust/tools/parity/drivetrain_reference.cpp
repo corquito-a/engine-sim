@@ -28,6 +28,8 @@
 #include "engine.h"
 
 #include "scs.h"
+#include "optimized_nsv_rigid_body_system.h"
+#include "gauss_seidel_sle_solver.h"
 
 #include <cstdio>
 #include <cstring>
@@ -89,6 +91,16 @@ class HarnessGovernorEngine : public Engine {
 
         virtual double getSpeed() const override { return speed; }
         virtual void setThrottle(double throttle) override { lastThrottle = throttle; }
+};
+
+class TorqueGenerator : public atg_scs::ForceGenerator {
+    public:
+        int bodyIndex = 0;
+        double torque = 0.0;
+
+        virtual void apply(atg_scs::SystemState *system) override {
+            system->t[bodyIndex] += torque;
+        }
 };
 
 } // namespace
@@ -277,6 +289,117 @@ int main() {
             emit("governor", k * 4 + step, "throttle", fakeEngine.lastThrottle);
             emit("governor", k * 4 + step, "velocity", governor.vel());
             emit("governor", k * 4 + step, "current_throttle", governor.cur());
+        }
+    }
+
+    // 11. Stepped two-body clutch + gear shift + vehicle drag trajectory.
+    {
+        Vehicle vehicle = car(1000.0);
+        atg_scs::RigidBody crank;
+        crank.m = 1.0;
+        crank.I = 0.5;
+        crank.v_theta = -150.0;
+
+        atg_scs::RigidBody rot;
+        rot.m = 1.0;
+        rot.I = 1.0;
+        rot.v_theta = 0.0;
+
+        atg_scs::OptimizedNsvRigidBodySystem sys;
+        atg_scs::GaussSeidelSleSolver sle;
+        sys.initialize(&sle);
+        sys.addRigidBody(&crank);
+        sys.addRigidBody(&rot);
+
+        vehicle.addToSystem(&sys, &rot);
+
+        HarnessTransmission transmission;
+        Transmission::Parameters parameters;
+        parameters.GearCount = 5;
+        parameters.GearRatios = kGears;
+        parameters.MaxClutchTorque = kMaxClutchTorque;
+        transmission.initialize(parameters);
+        transmission.attach(&vehicle, &rot);
+        transmission.clutch()->setBody1(&crank);
+        transmission.clutch()->setBody2(&rot);
+        transmission.changeGear(0);
+        sys.addConstraint(transmission.clutch());
+
+        VehicleDragConstraint drag;
+        drag.initialize(&rot, &vehicle);
+        sys.addConstraint(&drag);
+
+        TorqueGenerator drive;
+        drive.bodyIndex = 0;
+        drive.torque = -40.0;
+        sys.addForceGenerator(&drive);
+
+        for (int step = 0; step < 64; ++step) {
+            if (step < 16) {
+                transmission.setClutchPressure((double)(step + 1) / 16.0);
+            }
+            else if (step == 16) {
+                transmission.changeGear(1);
+            }
+            else if (step == 32) {
+                transmission.changeGear(2);
+            }
+            else if (step == 48) {
+                transmission.changeGear(-1);
+            }
+            transmission.update(kDt);
+
+            sys.process(kDt, 1);
+            vehicle.update(kDt);
+
+            emit("clutch_traj", step, "crank_v_theta", crank.v_theta);
+            emit("clutch_traj", step, "rot_v_theta", rot.v_theta);
+            emit("clutch_traj", step, "vehicle_speed", vehicle.getSpeed());
+            emit("clutch_traj", step, "distance", vehicle.getTravelledDistance());
+            emit("clutch_traj", step, "clutch_ft", transmission.clutch()->F_t[0][0]);
+        }
+    }
+
+    // 12. Stepped crank + dynamometer trajectory with `steps = 4` crossing zero.
+    for (int scenario = 0; scenario < 3; ++scenario) {
+        const bool hold = (scenario >= 1);
+        const double initialVTheta =
+            (scenario == 0) ? 120.0 : ((scenario == 1) ? -120.0 : -10.0);
+        const double drivingTorque =
+            (scenario == 0) ? -250.0 : ((scenario == 1) ? 250.0 : 2000.0);
+
+        atg_scs::RigidBody crank;
+        crank.m = 1.0;
+        crank.I = 0.5;
+        crank.v_theta = initialVTheta;
+
+        atg_scs::OptimizedNsvRigidBodySystem sys;
+        atg_scs::GaussSeidelSleSolver sle;
+        sys.initialize(&sle);
+        sys.addRigidBody(&crank);
+
+        Dynamometer dyno;
+        dyno.m_bodies[0] = &crank;
+        dyno.m_rotationSpeed = 80.0;
+        dyno.m_enabled = true;
+        dyno.m_hold = hold;
+        if (scenario == 2) {
+            dyno.m_maxTorque = 100.0;
+        }
+        sys.addConstraint(&dyno);
+
+        TorqueGenerator drive;
+        drive.bodyIndex = 0;
+        drive.torque = drivingTorque;
+        sys.addForceGenerator(&drive);
+
+        for (int step = 0; step < 24; ++step) {
+            sys.process(kDt, 4);
+
+            const int k = scenario * 24 + step;
+            emit("dyno_traj", k, "v_theta", crank.v_theta);
+            emit("dyno_traj", k, "dyno_torque", dyno.getTorque());
+            emit("dyno_traj", k, "ft", dyno.F_t[0][0]);
         }
     }
 

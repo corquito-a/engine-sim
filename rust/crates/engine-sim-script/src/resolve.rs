@@ -229,3 +229,108 @@ fn analyze(
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static SCRATCH_ID: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "engine-sim-resolve-{}-{}-{}",
+            std::process::id(),
+            SCRATCH_ID.fetch_add(1, Ordering::Relaxed),
+            label
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn extensionless_relative_shadowing_and_search_path_precedence() {
+        let root = temp_dir("precedence");
+        let entry_dir = root.join("entry");
+        let s1 = root.join("s1");
+        let s2 = root.join("s2");
+        std::fs::create_dir_all(&entry_dir).unwrap();
+        std::fs::create_dir_all(&s1).unwrap();
+        std::fs::create_dir_all(&s2).unwrap();
+
+        let entry = entry_dir.join("main.mr");
+        let local = entry_dir.join("shared.mr");
+        let s1_only = s1.join("first_wins.mr");
+        let s2_shadowed = s2.join("first_wins.mr");
+        let s2_fallback = s2.join("fallback.mr");
+
+        std::fs::write(
+            &entry,
+            "import \"shared\"\nimport \"first_wins\"\nimport \"fallback.mr\"\n",
+        )
+        .unwrap();
+        std::fs::write(&local, "// local shadows search\n").unwrap();
+        std::fs::write(&s1_only, "// first search path wins\n").unwrap();
+        std::fs::write(&s2_shadowed, "this is invalid syntax (\n").unwrap();
+        std::fs::write(&s2_fallback, "// second search path reached\n").unwrap();
+        // Also put a file in s1 that does not collide with `fallback` and verify
+        // a file in s1 shadows entry-level? No, entry's local dir comes BEFORE search paths:
+        std::fs::write(s1.join("shared.mr"), "invalid syntax in s1 (\n").unwrap();
+
+        let graph = load_graph(
+            entry.to_str().unwrap(),
+            &[s1.to_str().unwrap(), s2.to_str().unwrap()],
+        )
+        .unwrap();
+        assert_eq!(graph.units.len(), 4);
+        assert_eq!(graph.imports[0].len(), 3);
+        let paths: Vec<String> = graph.units.iter().map(|u| u.path.clone()).collect();
+        assert!(paths[1].ends_with("entry/shared.mr") || paths[1].ends_with("entry\\shared.mr"));
+        assert!(paths[2].ends_with("s1/first_wins.mr") || paths[2].ends_with("s1\\first_wins.mr"));
+        assert!(paths[3].ends_with("s2/fallback.mr") || paths[3].ends_with("s2\\fallback.mr"));
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn cyclic_and_dotdot_imports_deduplicate_cleanly() {
+        let root = temp_dir("cycle");
+        let sub = root.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let a = root.join("a.mr");
+        let b = sub.join("b.mr");
+
+        std::fs::write(&a, "import \"sub/b\"\nimport \"sub/../a.mr\"\n").unwrap();
+        std::fs::write(&b, "import \"../a.mr\"\n").unwrap();
+
+        let graph = load_graph(a.to_str().unwrap(), &[]).unwrap();
+        assert_eq!(graph.units.len(), 2);
+        assert_eq!(graph.imports[0].len(), 2);
+        assert_eq!(graph.imports[1].len(), 1);
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn load_errors_report_missing_read_and_parse_failures() {
+        let root = temp_dir("errors");
+        let missing_entry = root.join("absent.mr");
+        let err_read = load_graph(missing_entry.to_str().unwrap(), &[]).unwrap_err();
+        assert!(matches!(err_read, LoadError::Read { .. }));
+        assert!(err_read.to_string().contains("absent.mr"));
+
+        let bad_import = root.join("bad_import.mr");
+        std::fs::write(&bad_import, "import \"no_such_lib\"\n").unwrap();
+        let err_import = load_graph(bad_import.to_str().unwrap(), &[]).unwrap_err();
+        assert!(matches!(err_import, LoadError::ImportNotFound { .. }));
+        assert!(err_import.to_string().contains("no_such_lib.mr"));
+
+        let bad_syntax = root.join("bad_syntax.mr");
+        std::fs::write(&bad_syntax, "node {\n").unwrap();
+        let err_parse = load_graph(bad_syntax.to_str().unwrap(), &[]).unwrap_err();
+        assert!(matches!(err_parse, LoadError::Parse { .. }));
+        assert!(err_parse.to_string().contains("bad_syntax.mr"));
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

@@ -24,7 +24,7 @@ use engine_sim_core::drivetrain::{
     VehicleDragConstraint,
 };
 use engine_sim_core::parts::{Throttle, ThrottleConditions};
-use engine_sim_core::scs::{Constraint, Output, RigidBody, SystemState};
+use engine_sim_core::scs::{Constraint, Output, RigidBody, RigidBodySystem, SystemState};
 use std::sync::Arc;
 
 const GEARS: [f64; 5] = [3.0, 2.25, 1.5, 1.0, 0.75];
@@ -62,12 +62,10 @@ fn spin(k: usize) -> f64 {
     ((k % 41) as f64 - 20.0) * 0.75
 }
 
-/// The solver hands every constraint a `SystemState` built from the bodies at
-/// the start of the step, and the port's `Dynamometer` reads its crank speed
-/// from there (`state.v_theta[body]`) while the original reads the body itself.
-/// The two agree at that moment, which is the moment this table describes; a
-/// difference *inside* a Gauss-Seidel step is not reachable here and is noted in
-/// the plan (the dynamometer is disabled in every script and every gate).
+/// Build a `SystemState` from `bodies`. `Dynamometer::calculate` reads
+/// `bodies[body].v_theta` directly (matching the original's
+/// `m_bodies[0]->v_theta`), so `state` and `bodies` agree here and across
+/// multi-stepped solver trajectories.
 fn state_from(bodies: &[RigidBody]) -> SystemState {
     let mut state = SystemState::default();
     state.v_theta = bodies.iter().map(|body| body.v_theta).collect();
@@ -294,6 +292,149 @@ pub fn lines() -> Vec<String> {
                 "current_throttle",
                 governor.current_throttle,
             );
+        }
+    }
+
+    // 11. Stepped two-body clutch + gear shift + vehicle drag trajectory.
+    //     Engages the clutch gradually in 1st gear, shifts under load to 2nd and
+    //     3rd gear (testing energy-conserving inertia rescaling mid-run), then
+    //     releases to neutral so the drag constraint decelerates the vehicle.
+    {
+        let vehicle = Arc::new(car(1000.0));
+        let mut sys = RigidBodySystem::new();
+        let crank = sys.add_rigid_body(RigidBody {
+            m: 1.0,
+            i: 0.5,
+            v_theta: -150.0,
+            ..Default::default()
+        });
+        let rot = sys.add_rigid_body(RigidBody {
+            m: 1.0,
+            i: 1.0,
+            v_theta: 0.0,
+            ..Default::default()
+        });
+        vehicle.add_to_system(rot);
+
+        let mut transmission = Transmission::new(GEARS.to_vec(), MAX_CLUTCH_TORQUE);
+        transmission.add_to_system(crank, rot, vehicle.clone());
+        transmission.change_gear(0, &mut sys.bodies);
+        sys.add_constraint(Box::new(transmission));
+        let tx_idx = 0;
+
+        sys.add_constraint(Box::new(VehicleDragConstraint::new(rot, vehicle.clone())));
+
+        for step in 0..64 {
+            {
+                let tx = sys.constraints[tx_idx]
+                    .as_any_mut()
+                    .downcast_mut::<Transmission>()
+                    .unwrap();
+                match step {
+                    0..=15 => tx.clutch_pressure = (step + 1) as f64 / 16.0,
+                    16 => tx.change_gear(1, &mut sys.bodies),
+                    32 => tx.change_gear(2, &mut sys.bodies),
+                    48 => tx.change_gear(-1, &mut sys.bodies),
+                    _ => {}
+                }
+                tx.update(DT);
+            }
+
+            sys.process(DT, 1, &mut |state| {
+                state.t[crank] += -40.0;
+            });
+            vehicle.update(DT, &sys.bodies);
+
+            let clutch_ft = sys.constraints[tx_idx].forces().f_t[0][0];
+            emit(
+                &mut out,
+                "clutch_traj",
+                step,
+                "crank_v_theta",
+                sys.bodies[crank].v_theta,
+            );
+            emit(
+                &mut out,
+                "clutch_traj",
+                step,
+                "rot_v_theta",
+                sys.bodies[rot].v_theta,
+            );
+            emit(
+                &mut out,
+                "clutch_traj",
+                step,
+                "vehicle_speed",
+                vehicle.get_speed(&sys.bodies),
+            );
+            emit(
+                &mut out,
+                "clutch_traj",
+                step,
+                "distance",
+                vehicle.get_travelled_distance(),
+            );
+            emit(&mut out, "clutch_traj", step, "clutch_ft", clutch_ft);
+        }
+    }
+
+    // 12. Stepped crank + dynamometer trajectory with `steps = 4` crossing zero.
+    //     Multi-substep `process(DT, 4)` holds `bodies[0].v_theta` steady across
+    //     sub-steps while `state.v_theta[0]` advances, exercising the `bodies` vs
+    //     `state` rule in `Dynamometer::calculate` for both `hold = false/true`
+    //     and intra-step zero crossings (scenario 2).
+    for scenario in 0..3 {
+        let hold = scenario >= 1;
+        let initial_v_theta = match scenario {
+            0 => 120.0,
+            1 => -120.0,
+            _ => -10.0,
+        };
+        let driving_torque = match scenario {
+            0 => -250.0,
+            1 => 250.0,
+            _ => 2000.0,
+        };
+
+        let mut sys = RigidBodySystem::new();
+        let crank = sys.add_rigid_body(RigidBody {
+            m: 1.0,
+            i: 0.5,
+            v_theta: initial_v_theta,
+            ..Default::default()
+        });
+        let mut dyno = Dynamometer {
+            body: crank as i32,
+            rotation_speed: 80.0,
+            enabled: true,
+            hold,
+            max_torque: if scenario == 2 {
+                100.0
+            } else {
+                Dynamometer::default().max_torque
+            },
+            ..Default::default()
+        };
+        dyno.connect_crankshaft(crank);
+        sys.add_constraint(Box::new(dyno));
+
+        for step in 0..24 {
+            sys.process(DT, 4, &mut |state| {
+                state.t[crank] += driving_torque;
+            });
+
+            let dyno_torque = sys.constraints[0].output_torque(&sys.bodies);
+            let ft = sys.constraints[0].forces().f_t[0][0];
+            let k = scenario * 24 + step;
+            emit(
+                &mut out,
+                "dyno_traj",
+                k,
+                "v_theta",
+                sys.bodies[crank].v_theta,
+            );
+            emit(&mut out, "dyno_traj", k, "dyno_torque", dyno_torque);
+            emit(&mut out, "dyno_traj", k, "ft", ft);
         }
     }
 

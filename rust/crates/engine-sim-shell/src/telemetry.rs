@@ -35,7 +35,7 @@ impl UnitSystem {
                     | Channel::ClutchHeat
                     | Channel::RollerStorage => 1000. / 745.6998715822702,
                     Channel::Flow => 60. / 28.316846592,
-                    Channel::ManifoldPressure => 1. / 6.894757293168361,
+                    Channel::ManifoldPressure | Channel::Exhaust => 1. / 6.894757293168361,
                     Channel::FuelUsed => 1. / 3.785411784,
                     _ => 1.,
                 }
@@ -54,7 +54,7 @@ impl UnitSystem {
             | Channel::ClutchHeat
             | Channel::RollerStorage => "HP",
             Channel::Flow => "CFM",
-            Channel::ManifoldPressure => "PSI ABS",
+            Channel::ManifoldPressure | Channel::Exhaust => "PSI ABS",
             Channel::FuelUsed => "US GAL",
             _ => c.unit(),
         }
@@ -82,6 +82,8 @@ pub enum Channel {
     AbsorberPower,
     ClutchHeat,
     RollerStorage,
+    Exhaust,
+    Audio,
 }
 impl Channel {
     pub fn name(self) -> &'static str {
@@ -102,6 +104,8 @@ impl Channel {
             Self::AbsorberPower => "ABSORBER POWER",
             Self::ClutchHeat => "CLUTCH HEAT",
             Self::RollerStorage => "ROLLER STORAGE",
+            Self::Exhaust => "EXHAUST PRESSURE",
+            Self::Audio => "AUDIO QUEUE",
         }
     }
     pub fn unit(self) -> &'static str {
@@ -118,9 +122,10 @@ impl Channel {
             Self::Dyno => "N.M",
             Self::Gear | Self::IntakeAfr => "",
             Self::Speed => "KM/H",
-            Self::ManifoldPressure => "KPA ABS",
+            Self::ManifoldPressure | Self::Exhaust => "KPA ABS",
             Self::Clutch => "%",
             Self::FuelUsed => "L",
+            Self::Audio => "MS",
         }
     }
     pub fn value(self, r: &Readout) -> f64 {
@@ -139,6 +144,8 @@ impl Channel {
             Self::AbsorberPower => r.absorber_power,
             Self::ClutchHeat => r.clutch_heat,
             Self::RollerStorage => r.roller_storage,
+            Self::Exhaust => r.exhaust_pressure,
+            Self::Audio => r.audio_queue_ms,
             Self::Gear => {
                 if r.gear < 0 {
                     0.
@@ -165,6 +172,8 @@ impl Channel {
             Self::IntakeAfr => 20.,
             Self::Clutch => 100.,
             Self::FuelUsed => 1.,
+            Self::Exhaust => 150.,
+            Self::Audio => 100.,
         }
     }
     pub fn format_value(self, value: f64) -> String {
@@ -270,7 +279,7 @@ pub struct Telemetry {
     pub slots: Vec<Channel>,
     pub overlays: Vec<Channel>,
     pub scroll: i32,
-    views: [Presentation; 16],
+    views: [Presentation; 18],
     starter_held: bool,
     pub collapsed: bool,
     load_requested: bool,
@@ -304,10 +313,12 @@ impl Default for Telemetry {
                 Channel::AbsorberPower,
                 Channel::ClutchHeat,
                 Channel::RollerStorage,
+                Channel::Exhaust,
+                Channel::Audio,
             ],
             overlays: vec![],
             scroll: 0,
-            views: [Presentation::default(); 16],
+            views: [Presentation::default(); 18],
             starter_held: false,
             collapsed: false,
             load_requested: false,
@@ -1235,6 +1246,75 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(ui.scroll, 0);
+    }
+    #[test]
+    fn new_channels_inventory_metadata_scaling_and_domain_rules() {
+        let mut s = Telemetry::default();
+        assert_eq!(s.slots.len(), 17);
+        assert_eq!(s.slots[15], Channel::Exhaust);
+        assert_eq!(s.slots[16], Channel::Audio);
+        for c in [
+            Channel::ManifoldPressure,
+            Channel::Exhaust,
+            Channel::Clutch,
+            Channel::Audio,
+        ] {
+            assert!(s.slots.contains(&c));
+            assert!(s.main != c);
+            assert!(!c.name().is_empty());
+        }
+
+        let mut h = crate::History::new(4);
+        let r = Readout {
+            manifold_pressure: 82.5,
+            exhaust_pressure: 118.4,
+            clutch: 0.72,
+            audio_queue_ms: 41.2,
+            ..Default::default()
+        };
+        h.push(&r);
+
+        assert_eq!(Channel::ManifoldPressure.unit(), "KPA ABS");
+        assert_eq!(Channel::Exhaust.unit(), "KPA ABS");
+        assert_eq!(Channel::Clutch.unit(), "%");
+        assert_eq!(Channel::Audio.unit(), "MS");
+        assert_eq!(s.readout(Channel::ManifoldPressure, &r, &h), Some(82.5));
+        assert_eq!(s.readout(Channel::Exhaust, &r, &h), Some(118.4));
+        assert_eq!(s.readout(Channel::Clutch, &r, &h), Some(72.0));
+        assert_eq!(s.readout(Channel::Audio, &r, &h), Some(41.2));
+        assert_eq!(s.range(Channel::ManifoldPressure, &r, &h), 120.);
+        assert_eq!(s.range(Channel::Exhaust, &r, &h), 150.);
+        assert_eq!(s.range(Channel::Clutch, &r, &h), 100.);
+        assert_eq!(s.range(Channel::Audio, &r, &h), 100.);
+        let mut imp = UnitSystem::Imperial;
+        assert!((imp.convert(Channel::Exhaust, 6.894757293168361) - 1.).abs() < 1e-12);
+        assert_eq!(imp.unit(Channel::Exhaust), "PSI ABS");
+        imp.toggle();
+        assert_eq!(imp.unit(Channel::Exhaust), "KPA ABS");
+
+        // Promote the last slot (Audio) to main after scrolling to the bottom,
+        // then overlay two time-domain channels and verify domain isolation.
+        s.input(Pointer {
+            x: 1000,
+            y: 300,
+            wheel: -100,
+            ..Default::default()
+        });
+        assert_eq!(s.scroll, s.max_scroll());
+        let last = s.slots.len() - 1;
+        let y = s.row_top(last) + s.view(Channel::Audio).height - 15;
+        s.input(Pointer {
+            x: 1220,
+            y,
+            pressed: true,
+            ..Default::default()
+        });
+        assert_eq!(s.main, Channel::Audio);
+        assert_eq!(s.slots[last], Channel::Dyno);
+        assert!(s.overlay(Channel::ManifoldPressure));
+        assert!(s.overlay(Channel::Clutch));
+        assert!(!s.overlay(Channel::Dyno));
+        assert!(!s.overlay(Channel::Exhaust)); // max 2 overlays
     }
     #[test]
     fn gear_is_solver_backed_discrete_and_keeps_settings_on_promotion() {
