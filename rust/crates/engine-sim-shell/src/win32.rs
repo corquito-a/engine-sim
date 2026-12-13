@@ -629,16 +629,13 @@ impl Window {
     /// Message pump allowing a shared `RefCell<Window>` to drive resize/present
     /// ticks inside Windows' modal move/resize loop (`WM_TIMER`) without holding
     /// an active `&mut Window` borrow across `DispatchMessageW`.
-    pub fn pump_shared(
-        cell: &std::cell::RefCell<Self>,
-        mut on_modal_tick: &mut dyn FnMut(),
-    ) -> bool {
+    pub fn pump_shared(cell: &std::cell::RefCell<Self>, mut tick: &mut dyn FnMut()) -> bool {
         unsafe fn invoke(data: *mut ()) {
             let slot = &mut *data.cast::<&mut dyn FnMut()>();
             (*slot)();
         }
         let hook = ModalHook {
-            data: (&mut on_modal_tick as *mut &mut dyn FnMut()).cast(),
+            data: (&mut tick as *mut &mut dyn FnMut()).cast(),
             call: invoke,
         };
         let _guard = ModalHookGuard(MODAL_HOOK.with(|slot| slot.replace(Some(hook))));
@@ -846,10 +843,8 @@ impl Window {
             } else {
                 VK_LBUTTON
             };
-            if down.is_empty()
-                && !self.pointer.down
-                && unsafe { GetAsyncKeyState(primary_vk) } >= 0
-            {
+            let primary_down = unsafe { GetAsyncKeyState(primary_vk) } < 0;
+            if down.is_empty() && !self.pointer.down && !primary_down {
                 self.input_blocked = false;
             }
             return Vec::new();
@@ -1307,10 +1302,8 @@ mod fake {
     pub unsafe fn PeekMessageW(msg: *mut Msg, _: Hwnd, min: u32, max: u32, _: u32) -> i32 {
         STATE.with(|s| {
             let mut s = s.borrow_mut();
-            let fpos = s
-                .full_messages
-                .iter()
-                .position(|&(_, m, _, _)| (min == 0 && max == 0) || (m >= min && m <= max));
+            let in_range = |m| (min == 0 && max == 0) || (m >= min && m <= max);
+            let fpos = s.full_messages.iter().position(|e| in_range(e.1));
             if let Some(pos) = fpos {
                 let (hwnd, message, w_param, l_param) = s.full_messages.remove(pos).unwrap();
                 (*msg).hwnd = hwnd;
@@ -1677,7 +1670,7 @@ mod lifecycle_tests {
 
         let mut ticks = 0usize;
         let frame = Framebuffer::new(96, 96);
-        assert!(Window::pump_shared(&window, &mut || {
+        let ran = Window::pump_shared(&window, &mut || {
             ticks += 1;
             STATE.with(|s| {
                 let mut s = s.borrow_mut();
@@ -1688,7 +1681,8 @@ mod lifecycle_tests {
             let (cw, ch) = win.client_size();
             win.resize(cw, ch).unwrap();
             win.present(&frame);
-        }));
+        });
+        assert!(ran);
         assert_eq!(ticks, 1);
         STATE.with(|s| {
             let s = s.borrow();

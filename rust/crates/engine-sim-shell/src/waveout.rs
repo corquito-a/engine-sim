@@ -218,9 +218,8 @@ impl WaveOutSink {
             if now >= deadline {
                 break;
             }
-            let wait_ms = (deadline - now)
-                .as_millis()
-                .clamp(1, u32::MAX as u128 - 1) as u32;
+            let remaining_ms = (deadline - now).as_millis();
+            let wait_ms = remaining_ms.clamp(1, u32::MAX as u128 - 1) as u32;
             unsafe {
                 WaitForSingleObject(self.event, wait_ms);
             }
@@ -233,18 +232,17 @@ impl WaveOutSink {
         fence(Ordering::Acquire);
         let headers = std::mem::take(&mut self.headers);
         let buffers = std::mem::take(&mut self.buffers);
+        let hdr_size = std::mem::size_of::<WaveHdr>() as u32;
         for (header, buffer) in headers.into_iter().zip(buffers.into_iter()) {
             let flags = header_flags(&header);
             let still_queued = !reset_ok && (flags & WHDR_INQUEUE != 0 && flags & WHDR_DONE == 0);
-            if still_queued
-                || unsafe {
-                    waveOutUnprepareHeader(
-                        device,
-                        header.get(),
-                        std::mem::size_of::<WaveHdr>() as u32,
-                    )
-                } != MMSYSERR_NOERROR
-            {
+            let unprepared = if still_queued {
+                false
+            } else {
+                let status = unsafe { waveOutUnprepareHeader(device, header.get(), hdr_size) };
+                status == MMSYSERR_NOERROR
+            };
+            if !unprepared {
                 // Keep driver-visible allocations alive rather than leaving the
                 // device writing into freed memory.
                 std::mem::forget(header);
@@ -331,9 +329,8 @@ impl WaveOutSink {
             if now >= deadline {
                 return false;
             }
-            let wait_ms = (deadline - now)
-                .as_millis()
-                .clamp(1, u32::MAX as u128 - 1) as u32;
+            let remaining_ms = (deadline - now).as_millis();
+            let wait_ms = remaining_ms.clamp(1, u32::MAX as u128 - 1) as u32;
             unsafe {
                 WaitForSingleObject(self.event, wait_ms);
             }
@@ -838,10 +835,8 @@ mod lifecycle_tests {
             s.complete_on_wait = true;
         });
         let samples = vec![7i16; BUFFER_SAMPLES * BUFFERS + 10];
-        assert_eq!(
-            sink.write_with_timeout(&samples, std::time::Duration::from_millis(50)),
-            samples.len()
-        );
+        let timeout = std::time::Duration::from_millis(50);
+        assert_eq!(sink.write_with_timeout(&samples, timeout), samples.len());
         STATE.with(|s| assert_eq!(s.borrow().waits, 1));
         sink.close();
         STATE.with(|s| assert_eq!(s.borrow().events_open, 0));

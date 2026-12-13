@@ -1955,7 +1955,7 @@ mod scratch_tests {
         let mut starts = vec![u32::MAX; 400];
         let mut rows = vec![u32::MAX; 200];
         let mut acc = vec![f64::NAN; 200];
-        for (seed, (height, bodies)) in [
+        let cases = [
             (0, 12),
             (1, 12),
             (33, 12),
@@ -1963,10 +1963,8 @@ mod scratch_tests {
             (17, 12),
             (0, 12),
             (33, 300),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        ];
+        for (seed, (height, bodies)) in cases.into_iter().enumerate() {
             let a = jacobian(height, seed, bodies);
             let b = jacobian(height, seed + 2, bodies);
             a.multiply_transpose_scratch(

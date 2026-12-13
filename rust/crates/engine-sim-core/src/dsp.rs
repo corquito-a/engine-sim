@@ -417,9 +417,8 @@ impl DelayFilter {
     /// `DelayFilter::initialize`
     pub fn initialize(&mut self, delay: f64, audio_frequency: f64) {
         let samples = if delay.is_finite() && audio_frequency.is_finite() {
-            (delay * audio_frequency)
-                .round()
-                .clamp(0.0, (i32::MAX - 32) as f64) as i32
+            let rounded = (delay * audio_frequency).round();
+            rounded.clamp(0.0, (i32::MAX - 32) as f64) as i32
         } else {
             0
         };
@@ -1081,9 +1080,8 @@ impl JitterFilter {
         let dist = self
             .generator
             .uniform_real_0_b((self.max_jitter - 1) as f32);
-        let raw_s = self
-            .noise_filter
-            .fast_f(dist * self.jitter_scale * jitter_scale);
+        let scaled = dist * self.jitter_scale * jitter_scale;
+        let raw_s = self.noise_filter.fast_f(scaled);
         let s = if raw_s.is_finite() { raw_s } else { 0.0 };
         let s_i_0 = clamp_f32(s.floor(), 0.0, (self.max_jitter - 1) as f32);
         let s_i_1 = clamp_f32(s.ceil(), 0.0, (self.max_jitter - 1) as f32);
@@ -1659,7 +1657,8 @@ mod tests {
         let mut b = ConvolutionFilter::new();
         assert_eq!(a.f(1.0), 0.0);
         assert_eq!(a.f_two(1.0, 2.0), (0.0, 0.0));
-        assert_eq!(ConvolutionFilter::f_pair(&mut a, 1.0, &mut b, 2.0), (0.0, 0.0));
+        let pair = ConvolutionFilter::f_pair(&mut a, 1.0, &mut b, 2.0);
+        assert_eq!(pair, (0.0, 0.0));
         assert_eq!(
             ConvolutionFilter::f_pair_two(&mut a, 1.0, 2.0, &mut b, 3.0, 4.0),
             (0.0, 0.0, 0.0, 0.0)
@@ -1680,10 +1679,8 @@ mod tests {
         ring.write(2.0);
         assert_eq!(ring.read_block(2), vec![1.0, 2.0]);
 
-        let mut lpf = LowPassFilter {
-            dt: 0.0,
-            ..LowPassFilter::new()
-        };
+        let mut lpf = LowPassFilter::new();
+        lpf.dt = 0.0;
         assert_eq!(lpf.fast_f(5.0), 0.0);
 
         let mut deriv = DerivativeFilter::new();

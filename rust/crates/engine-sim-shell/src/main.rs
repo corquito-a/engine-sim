@@ -716,8 +716,7 @@ fn run_session<H: ShellHost>(
             if let Some(p) = profile_frame.as_deref_mut() {
                 p.mark(4);
             }
-            self.dashboard
-                .draw(&mut self.frame, &readout, &self.history);
+            self.dashboard.draw(&mut self.frame, &readout, &self.history);
             if let Some(p) = profile_frame.as_deref_mut() {
                 p.mark(5);
             }
@@ -808,10 +807,10 @@ fn run_session<H: ShellHost>(
                 }
                 if let Some(surface) = &surface {
                     let (client_width, client_height) = surface.borrow().client_size();
+                    let cur_size = (session.frame.width(), session.frame.height());
                     if client_width >= 64
                         && client_height >= 64
-                        && (client_width, client_height)
-                            != (session.frame.width(), session.frame.height())
+                        && (client_width, client_height) != cur_size
                     {
                         if let Err(err) = surface.borrow_mut().resize(client_width, client_height) {
                             modal_error = Some(err);
@@ -913,8 +912,8 @@ fn run_session<H: ShellHost>(
                             session.history = History::for_dashboard(session.options.fps);
                             session.engine_time = 0.;
                             session.fps_tracker = FpsTracker::new();
-                            session.dashboard = session
-                                .dashboard
+                            let dashboard = session.dashboard;
+                            session.dashboard = dashboard
                                 .with_engine(&session.simulator)
                                 .with_engine_name(&session.options.script);
                             session.dashboard.telemetry.advance_cover(false, 1.);
@@ -964,10 +963,7 @@ fn run_session<H: ShellHost>(
 
         if let Some(mut sample) = profile_frame {
             sample.mark(7);
-            let queue = session
-                .audio
-                .as_ref()
-                .map_or(0, |sink| sink.latency_samples());
+            let queue = session.audio.as_ref().map_or(0, |sink| sink.latency_samples());
             if let Some(profile) = native_profile.as_mut() {
                 profile.record(
                     sample,
@@ -1781,10 +1777,8 @@ mod tests {
     fn headless_without_hold_tracks_cli_starter_state_in_readout() {
         let mut options = Options::default();
         options.starter_seconds = 1.0;
-        let path = std::env::temp_dir().join(format!(
-            "engine-sim-headless-starter-{}.ppm",
-            std::process::id()
-        ));
+        let filename = format!("engine-sim-headless-starter-{}.ppm", std::process::id());
+        let path = std::env::temp_dir().join(filename);
         let mut renderer = HeadlessRenderer {
             dashboard: Dashboard::new(128, 96, Colours::default_palette()),
             frame: Framebuffer::new(128, 96),
@@ -1859,8 +1853,8 @@ mod tests {
             }
         }
 
-        let mut opts = Options::parse(vec!["assets/main.mr".into(), "--dyno".into(), "3000".into()])
-            .unwrap();
+        let args = ["assets/main.mr", "--dyno", "3000"].map(String::from).to_vec();
+        let mut opts = Options::parse(args).unwrap();
         opts.fps = 60.0;
         let sim = fixture::simulator();
         assert!(!sim.rolling_road_configured());
@@ -1959,10 +1953,9 @@ mod tests {
 
         let mut opts = Options::parse(vec!["assets/main.mr".into()]).unwrap();
         opts.fps = 60.0;
-        let surface = std::rc::Rc::new(std::cell::RefCell::new(FakeSurface {
-            size: (960, 540),
-            ..Default::default()
-        }));
+        let mut fake = FakeSurface::default();
+        fake.size = (960, 540);
+        let surface = std::rc::Rc::new(std::cell::RefCell::new(fake));
         let mut host = ModalHost {
             surface: std::rc::Rc::clone(&surface),
             frames_left: 2,
@@ -1971,9 +1964,7 @@ mod tests {
         let _ = run_session(&mut host, opts, fixture::simulator(), 960, 540, false).unwrap();
         let s = surface.borrow();
         assert_eq!(s.resizes, vec![(1280, 800)]);
-        assert_eq!(
-            s.presented,
-            vec![(1280, 800), (1280, 800), (1280, 800), (1280, 800)]
-        );
+        let expected = vec![(1280, 800); 4];
+        assert_eq!(s.presented, expected);
     }
 }
