@@ -12,4 +12,4 @@ publish = false
 crate-type = ["rlib", "staticlib"]
 
 [dependencies]
-libm = { path = "../../vendor/libm-0.2.11" }
+libm = { path = "../../vendor/libm-0.2.16", default-features = false, features = ["force-soft-floats"] }

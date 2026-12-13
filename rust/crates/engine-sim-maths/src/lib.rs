@@ -11,9 +11,10 @@
 //!
 //! So the port does not call the C runtime for these seven, and neither does the
 //! oracle. Both call the functions in this crate, which are the pure-Rust port of
-//! musl's implementations, vendored at `rust/vendor/libm-0.2.11`. Nothing in that
-//! crate dispatches on the instruction set, reads a table that depends on the
-//! host, or is derived from the C library of the machine that built it.
+//! musl's implementations, vendored at `rust/vendor/libm-0.2.16` (configured with
+//! `default-features = false` and `force-soft-floats`). Nothing in that build
+//! dispatches on the instruction set, reads a table that depends on the host, or
+//! is derived from the C library of the machine that built it.
 //!
 //! Bit-identity between port and oracle is not argued, it is structural: the
 //! oracle is linked against the `staticlib` built from this crate, so the
