@@ -307,6 +307,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         output_error: None,
         held: shell.hold.clone(),
         controls: controls_for(&options),
+        starter_seconds: options.starter_seconds,
         frame_time: 1.0 / options.fps,
         fps: FpsTracker::new(),
         ignored: Vec::new(),
@@ -416,6 +417,7 @@ struct HeadlessRenderer {
     /// drawing.
     held: Option<Vec<HeldKey>>,
     controls: engine_sim_shell::Controls,
+    starter_seconds: f64,
     frame_time: f64,
     fps: FpsTracker,
     ignored: Vec<engine_sim_shell::controls::Ignored>,
@@ -447,6 +449,11 @@ impl Controller for HeadlessRenderer {
                     self.ignored.push(item);
                 }
             }
+        } else {
+            // Without `--hold`, `engine_sim_cli::simulate` drives the CLI starter
+            // window; keep `controls.starter_enabled` synchronized so the readout
+            // reflects when the starter stops spinning.
+            self.controls.starter_enabled = engine_time < self.starter_seconds;
         }
 
         // --frames caps image production, not the run's key schedule. Releases
@@ -498,6 +505,14 @@ trait ShellHost {
         sample_rate: u32,
     ) -> Result<Box<dyn engine_sim_cli::AudioSink>, String>;
     fn pump(&mut self) -> bool;
+    fn pump_with(&mut self, _on_modal_tick: &mut dyn FnMut()) -> bool {
+        self.pump()
+    }
+    fn frame_surface(
+        &self,
+    ) -> Option<std::rc::Rc<std::cell::RefCell<dyn engine_sim_shell::FrameSurface>>> {
+        None
+    }
     fn keys(&mut self) -> Vec<engine_sim_app::input::Key>;
     fn input_dashboard(&mut self, dashboard: &mut Dashboard) -> Vec<engine_sim_app::input::Key>;
     fn block_input_until_release(&mut self);
@@ -508,13 +523,13 @@ trait ShellHost {
 
 #[cfg(windows)]
 struct Win32Host {
-    window: engine_sim_shell::win32::Window,
+    window: std::rc::Rc<std::cell::RefCell<engine_sim_shell::win32::Window>>,
 }
 
 #[cfg(windows)]
 impl ShellHost for Win32Host {
     fn client_size(&self) -> (usize, usize) {
-        self.window.client_size()
+        self.window.borrow().client_size()
     }
 
     fn supports_resize(&self) -> bool {
@@ -522,7 +537,7 @@ impl ShellHost for Win32Host {
     }
 
     fn resize(&mut self, width: usize, height: usize) -> Result<(), String> {
-        self.window.resize(width, height)
+        self.window.borrow_mut().resize(width, height)
     }
 
     fn configure_rolling_road(&self) -> bool {
@@ -536,31 +551,43 @@ impl ShellHost for Win32Host {
     }
 
     fn pump(&mut self) -> bool {
-        self.window.pump()
+        self.window.borrow_mut().pump()
+    }
+
+    fn pump_with(&mut self, on_modal_tick: &mut dyn FnMut()) -> bool {
+        engine_sim_shell::win32::Window::pump_shared(&self.window, on_modal_tick)
+    }
+
+    fn frame_surface(
+        &self,
+    ) -> Option<std::rc::Rc<std::cell::RefCell<dyn engine_sim_shell::FrameSurface>>> {
+        Some(std::rc::Rc::clone(&self.window)
+            as std::rc::Rc<std::cell::RefCell<dyn engine_sim_shell::FrameSurface>>)
     }
 
     fn keys(&mut self) -> Vec<engine_sim_app::input::Key> {
-        self.window.keys()
+        self.window.borrow_mut().keys()
     }
 
     fn input_dashboard(&mut self, dashboard: &mut Dashboard) -> Vec<engine_sim_app::input::Key> {
-        dashboard.input(self.window.pointer_pixels())
+        let pointer = self.window.borrow_mut().pointer_pixels();
+        dashboard.input(pointer)
     }
 
     fn block_input_until_release(&mut self) {
-        self.window.block_input_until_release();
+        self.window.borrow_mut().block_input_until_release();
     }
 
     fn choose_engine(&mut self) -> Result<Option<String>, String> {
-        self.window.choose_engine()
+        self.window.borrow_mut().choose_engine()
     }
 
     fn show_load_error(&mut self, message: &str) {
-        self.window.show_load_error(message);
+        self.window.borrow_mut().show_load_error(message);
     }
 
     fn present(&mut self, frame: &Framebuffer) {
-        self.window.present(frame);
+        self.window.borrow_mut().present(frame);
     }
 }
 
@@ -578,64 +605,187 @@ fn drain_opt_audio(
 #[cfg(any(windows, test))]
 fn run_session<H: ShellHost>(
     host: &mut H,
-    mut options: Options,
+    options: Options,
     mut simulator: Simulator,
     width: usize,
     height: usize,
     pace: bool,
 ) -> Result<Vec<String>, String> {
-    let mut notes = Vec::new();
-    let mut log = |msg: String| {
-        print(&msg);
-        notes.push(msg);
-    };
+    struct Session {
+        simulator: Simulator,
+        options: Options,
+        controls: engine_sim_shell::Controls,
+        dashboard: Dashboard,
+        frame: Framebuffer,
+        history: History,
+        audio: Option<Box<dyn engine_sim_cli::AudioSink>>,
+        engine_time: f64,
+        frames: usize,
+        animation_clock: std::time::Instant,
+        fps_tracker: FpsTracker,
+        audio_samples: usize,
+        audio_queued: usize,
+        reported: Vec<engine_sim_shell::controls::Ignored>,
+        notes: Vec<String>,
+        frame_time: f64,
+    }
 
-    if !host.supports_resize() {
-        let (client_width, client_height) = host.client_size();
-        if (client_width, client_height) != (width, height) {
-            log(format!(
-                "window    client area is {client_width}x{client_height}, not {width}x{height}: \
-                 the dashboard is cropped to what fits\n"
-            ));
+    impl Session {
+        fn log(&mut self, msg: String) {
+            print(&msg);
+            self.notes.push(msg);
+        }
+
+        fn step_and_draw(
+            &mut self,
+            held: &[engine_sim_app::input::Key],
+            mut profile_frame: Option<&mut native_profile::FrameProfile>,
+        ) -> Result<(bool, usize), String> {
+            let ignored = engine_sim_shell::controls::apply(
+                &mut self.controls,
+                held,
+                &mut self.simulator,
+                self.frame_time,
+            );
+            let mut quitting = false;
+            for item in ignored {
+                if item.action == engine_sim_app::input::Action::Quit {
+                    quitting = true;
+                    continue;
+                }
+                if !self.reported.iter().any(|seen| seen.key == item.key) {
+                    self.log(format!(
+                        "note: {:?} is bound to {:?}, which this shell does not do\n",
+                        item.key, item.action
+                    ));
+                    self.reported.push(item);
+                }
+            }
+
+            if let Some(p) = profile_frame.as_deref_mut() {
+                p.mark(0);
+            }
+            if !self.simulator.start_frame(self.frame_time) {
+                return Err("frame clock or step count is outside the supported range".to_string());
+            }
+            let steps = self.simulator.simulation_steps();
+            while self.simulator.simulate_step() {}
+
+            if let Some(p) = profile_frame.as_deref_mut() {
+                p.mark(1);
+            }
+            self.simulator.collect_audio_block();
+            let (read, queued) = drain_opt_audio(&mut self.simulator, &mut self.audio);
+            self.audio_samples += read;
+            self.audio_queued += queued;
+            if let Some(p) = profile_frame.as_deref_mut() {
+                p.mark(2);
+            }
+            self.simulator.end_frame();
+            if self.simulator.audio_input_failed() {
+                return Err("audio input rate requires an unsupported resampling span".to_string());
+            }
+
+            let produced = self.simulator.render_audio_block();
+            if !self.options.async_audio {
+                let (read, queued) = drain_opt_audio(&mut self.simulator, &mut self.audio);
+                self.audio_samples += read;
+                self.audio_queued += queued;
+            }
+            let _ = produced;
+            if let Some(p) = profile_frame.as_deref_mut() {
+                p.mark(3);
+            }
+
+            self.engine_time += steps as f64 * self.simulator.get_timestep();
+
+            let fps = self.fps_tracker.tick();
+            let readout = Readout::from_simulator(&self.simulator, self.engine_time)
+                .driven(Driven::from(&self.controls))
+                .with_fps(fps);
+            self.history.push(&readout);
+            self.history.update_cam_pressures(&self.simulator);
+            self.dashboard.schematic.update_pose(&self.simulator);
+            self.dashboard.telemetry.advance_cover(
+                readout.dyno,
+                self.animation_clock.elapsed().as_secs_f64(),
+            );
+            self.animation_clock = std::time::Instant::now();
+            if let Some(p) = profile_frame.as_deref_mut() {
+                p.mark(4);
+            }
+            self.dashboard
+                .draw(&mut self.frame, &readout, &self.history);
+            if let Some(p) = profile_frame.as_deref_mut() {
+                p.mark(5);
+            }
+
+            Ok((quitting, steps))
         }
     }
 
-    let mut audio = match host.open_audio(44_100) {
+    let mut notes = Vec::new();
+    if !host.supports_resize() {
+        let (client_width, client_height) = host.client_size();
+        if (client_width, client_height) != (width, height) {
+            let msg = format!(
+                "window    client area is {client_width}x{client_height}, not {width}x{height}: \
+                 the dashboard is cropped to what fits\n"
+            );
+            print(&msg);
+            notes.push(msg);
+        }
+    }
+
+    let audio = match host.open_audio(44_100) {
         Ok(sink) => Some(sink),
         Err(error) => {
-            log(format!("no sound card: {error}\n"));
+            let msg = format!("no sound card: {error}\n");
+            print(&msg);
+            notes.push(msg);
             None
         }
     };
 
-    if host.configure_rolling_road() {
+    if host.configure_rolling_road() && options.dyno.is_none() {
         simulator
             .configure_rolling_road(engine_sim_core::rolling_road::RollingRoadConfig::default())?;
     }
 
     let colours = Colours::default_palette();
-    let mut dashboard = Dashboard::new(width, height, colours)
+    let dashboard = Dashboard::new(width, height, colours)
         .with_engine(&simulator)
         .with_engine_name(&options.script);
-    let mut frame = Framebuffer::new(width, height);
-    let mut history = History::for_dashboard(options.fps);
-    let mut controls = controls_for(&options);
+    let frame = Framebuffer::new(width, height);
+    let history = History::for_dashboard(options.fps);
+    let controls = controls_for(&options);
 
     if let Some(gear) = options.gear {
         simulator.change_gear(gear as i32 - 1);
     }
 
-    let mut reported: Vec<engine_sim_shell::controls::Ignored> = Vec::new();
-
     let frame_time = 1.0 / options.fps;
-    let mut engine_time = 0.0;
     let opened = std::time::Instant::now();
-    let mut frames = 0usize;
-    let mut animation_clock = std::time::Instant::now();
-    let mut fps_tracker = FpsTracker::new();
-    let mut audio_samples = 0usize;
-    let mut audio_queued = 0usize;
+    let mut session = Session {
+        simulator,
+        options,
+        controls,
+        dashboard,
+        frame,
+        history,
+        audio,
+        engine_time: 0.0,
+        frames: 0,
+        animation_clock: std::time::Instant::now(),
+        fps_tracker: FpsTracker::new(),
+        audio_samples: 0,
+        audio_queued: 0,
+        reported: Vec::new(),
+        notes,
+        frame_time,
+    };
     let mut native_profile = native_profile::NativeProfile::from_env()?;
+    let surface = host.frame_surface();
 
     loop {
         if native_profile.as_ref().is_some_and(|p| p.finished()) {
@@ -643,39 +793,77 @@ fn run_session<H: ShellHost>(
         }
         let started = std::time::Instant::now();
         let mut profile_frame = native_profile.as_ref().map(|p| p.begin(started));
-        let samples_before = audio_samples;
-        let queued_before = audio_queued;
-        if !host.pump() {
+        let samples_before = session.audio_samples;
+        let queued_before = session.audio_queued;
+
+        let mut modal_error: Option<String> = None;
+        let running = {
+            let mut on_modal_tick = || {
+                if modal_error.is_some() {
+                    return;
+                }
+                if let Some(surface) = &surface {
+                    let (client_width, client_height) = surface.borrow().client_size();
+                    if client_width >= 64
+                        && client_height >= 64
+                        && (client_width, client_height)
+                            != (session.frame.width(), session.frame.height())
+                    {
+                        if let Err(err) = surface.borrow_mut().resize(client_width, client_height) {
+                            modal_error = Some(err);
+                            return;
+                        }
+                        session.frame = Framebuffer::new(client_width, client_height);
+                        session.dashboard.resize(client_width, client_height);
+                    }
+                }
+                session.frames += 1;
+                match session.step_and_draw(&[], None) {
+                    Ok(_) => {
+                        if let Some(surface) = &surface {
+                            surface.borrow_mut().present(&session.frame);
+                        }
+                    }
+                    Err(err) => modal_error = Some(err),
+                }
+            };
+            host.pump_with(&mut on_modal_tick)
+        };
+        if let Some(err) = modal_error {
+            return Err(err);
+        }
+        if !running {
             break;
         }
+
         if host.supports_resize() {
             let (client_width, client_height) = host.client_size();
             if client_width >= 64
                 && client_height >= 64
-                && (client_width, client_height) != (frame.width(), frame.height())
+                && (client_width, client_height) != (session.frame.width(), session.frame.height())
             {
                 host.resize(client_width, client_height)?;
-                frame = Framebuffer::new(client_width, client_height);
-                dashboard.resize(client_width, client_height);
+                session.frame = Framebuffer::new(client_width, client_height);
+                session.dashboard.resize(client_width, client_height);
             }
         }
-        frames += 1;
+        session.frames += 1;
 
         let mut held = host.keys();
-        for key in host.input_dashboard(&mut dashboard) {
+        for key in host.input_dashboard(&mut session.dashboard) {
             if !held.contains(&key) {
                 held.push(key);
             }
         }
-        if let Some(action) = dashboard.telemetry.take_dyno_action() {
-            history.apply_dyno_action(action);
+        if let Some(action) = session.dashboard.telemetry.take_dyno_action() {
+            session.history.apply_dyno_action(action);
         }
-        let browse = dashboard.telemetry.take_load_request();
-        let recent = dashboard.telemetry.take_recent_request();
+        let browse = session.dashboard.telemetry.take_load_request();
+        let recent = session.dashboard.telemetry.take_recent_request();
         if browse || recent.is_some() {
-            simulator.set_starter_enabled(false);
-            controls.starter_enabled = false;
-            dashboard.telemetry.cancel_pointer();
+            session.simulator.set_starter_enabled(false);
+            session.controls.starter_enabled = false;
+            session.dashboard.telemetry.cancel_pointer();
             let selected = if let Some(path) = recent {
                 host.block_input_until_release();
                 Ok(Some(path))
@@ -683,146 +871,90 @@ fn run_session<H: ShellHost>(
                 host.choose_engine()
             };
             match selected {
-                Ok(Some(path)) => match engine_sim_shell::engine_loader::prepare(&path, &options) {
-                    Ok(mut prepared) => {
-                        if host.configure_rolling_road() {
-                            if let Err(error) = prepared.simulator.configure_rolling_road(
-                                engine_sim_core::rolling_road::RollingRoadConfig::default(),
-                            ) {
-                                log(format!("cannot configure rolling road: {error}\n"));
-                                continue;
+                Ok(Some(path)) => {
+                    match engine_sim_shell::engine_loader::prepare(&path, &session.options) {
+                        Ok(mut prepared) => {
+                            if host.configure_rolling_road() && prepared.options.dyno.is_none() {
+                                if let Err(error) = prepared.simulator.configure_rolling_road(
+                                    engine_sim_core::rolling_road::RollingRoadConfig::default(),
+                                ) {
+                                    session.log(format!("cannot configure rolling road: {error}\n"));
+                                    host.show_load_error(&error);
+                                    session.animation_clock = std::time::Instant::now();
+                                    session.fps_tracker.last = None;
+                                    continue;
+                                }
                             }
-                        }
-                        if let Some(mut old) = audio.take() {
-                            old.close();
-                        }
-                        simulator = prepared.simulator;
-                        options = prepared.options;
-                        controls = controls_for(&options);
-                        history = History::for_dashboard(options.fps);
-                        engine_time = 0.;
-                        dashboard = dashboard
-                            .with_engine(&simulator)
-                            .with_engine_name(&options.script);
-                        dashboard.telemetry.advance_cover(false, 1.);
-                        audio = match host.open_audio(44_100) {
-                            Ok(sink) => Some(sink),
-                            Err(error) => {
-                                log(format!("no sound card after reload: {error}\n"));
-                                None
+                            if let Some(mut old) = session.audio.take() {
+                                old.close();
                             }
-                        };
-                        log(format!(
-                            "loaded    {} (ignition off, neutral)\n",
-                            options.script
-                        ));
+                            session.simulator = prepared.simulator;
+                            session.options = prepared.options;
+                            session.controls = controls_for(&session.options);
+                            session.history = History::for_dashboard(session.options.fps);
+                            session.engine_time = 0.;
+                            session.fps_tracker = FpsTracker::new();
+                            session.dashboard = session
+                                .dashboard
+                                .with_engine(&session.simulator)
+                                .with_engine_name(&session.options.script);
+                            session.dashboard.telemetry.advance_cover(false, 1.);
+                            session.audio = match host.open_audio(44_100) {
+                                Ok(sink) => Some(sink),
+                                Err(error) => {
+                                    session.log(format!("no sound card after reload: {error}\n"));
+                                    None
+                                }
+                            };
+                            let loaded_script = session.options.script.clone();
+                            session.log(format!(
+                                "loaded    {loaded_script} (ignition off, neutral)\n",
+                            ));
+                        }
+                        Err(error) => {
+                            session.log(format!("engine load failed: {error}\n"));
+                            host.show_load_error(&error);
+                        }
                     }
-                    Err(error) => {
-                        log(format!("engine load failed: {error}\n"));
-                        host.show_load_error(&error);
-                    }
-                },
+                }
                 Ok(None) => {}
                 Err(error) => {
-                    log(format!("engine picker failed: {error}\n"));
+                    session.log(format!("engine picker failed: {error}\n"));
                     host.show_load_error(&error);
                 }
             }
+            session.animation_clock = std::time::Instant::now();
+            session.fps_tracker.last = None;
             continue;
         }
-        let ignored =
-            engine_sim_shell::controls::apply(&mut controls, &held, &mut simulator, frame_time);
-        let mut quitting = false;
-        for item in ignored {
-            if item.action == engine_sim_app::input::Action::Quit {
-                quitting = true;
-                continue;
-            }
-            if !reported.iter().any(|seen| seen.key == item.key) {
-                log(format!(
-                    "note: {:?} is bound to {:?}, which this shell does not do\n",
-                    item.key, item.action
-                ));
-                reported.push(item);
-            }
-        }
 
-        if let Some(p) = profile_frame.as_mut() {
-            p.mark(0);
-        }
-        if !simulator.start_frame(frame_time) {
-            return Err("frame clock or step count is outside the supported range".to_string());
-        }
-        let steps = simulator.simulation_steps();
-        while simulator.simulate_step() {}
-
-        if let Some(p) = profile_frame.as_mut() {
-            p.mark(1);
-        }
-        simulator.collect_audio_block();
-        let (read, queued) = drain_opt_audio(&mut simulator, &mut audio);
-        audio_samples += read;
-        audio_queued += queued;
-        if let Some(p) = profile_frame.as_mut() {
-            p.mark(2);
-        }
-        simulator.end_frame();
-        if simulator.audio_input_failed() {
-            return Err("audio input rate requires an unsupported resampling span".to_string());
-        }
-
-        let produced = simulator.render_audio_block();
-        if !options.async_audio {
-            let (read, queued) = drain_opt_audio(&mut simulator, &mut audio);
-            audio_samples += read;
-            audio_queued += queued;
-        }
-        let _ = produced;
-        if let Some(p) = profile_frame.as_mut() {
-            p.mark(3);
-        }
-
-        engine_time += steps as f64 * simulator.get_timestep();
-
-        let fps = fps_tracker.tick();
-        let readout = Readout::from_simulator(&simulator, engine_time)
-            .driven(Driven::from(&controls))
-            .with_fps(fps);
-        history.push(&readout);
-        history.update_cam_pressures(&simulator);
-        dashboard.schematic.update_pose(&simulator);
-        dashboard
-            .telemetry
-            .advance_cover(readout.dyno, animation_clock.elapsed().as_secs_f64());
-        animation_clock = std::time::Instant::now();
-        if let Some(p) = profile_frame.as_mut() {
-            p.mark(4);
-        }
-        dashboard.draw(&mut frame, &readout, &history);
-        if let Some(p) = profile_frame.as_mut() {
-            p.mark(5);
-        }
-        host.present(&frame);
+        let (quitting, steps) = session.step_and_draw(&held, profile_frame.as_mut())?;
+        host.present(&session.frame);
         if let Some(p) = profile_frame.as_mut() {
             p.mark(6);
         }
 
-        if pace {
+        if pace && !quitting {
             let spent = started.elapsed().as_secs_f64();
-            if spent < frame_time {
-                std::thread::sleep(std::time::Duration::from_secs_f64(frame_time - spent));
+            if spent < session.frame_time {
+                std::thread::sleep(std::time::Duration::from_secs_f64(
+                    session.frame_time - spent,
+                ));
             }
         }
 
         if let Some(mut sample) = profile_frame {
             sample.mark(7);
-            let queue = audio.as_ref().map_or(0, |sink| sink.latency_samples());
+            let queue = session
+                .audio
+                .as_ref()
+                .map_or(0, |sink| sink.latency_samples());
             if let Some(profile) = native_profile.as_mut() {
                 profile.record(
                     sample,
                     steps,
-                    audio_samples - samples_before,
-                    audio_queued - queued_before,
+                    session.audio_samples - samples_before,
+                    session.audio_queued - queued_before,
                     queue,
                 )?;
             }
@@ -836,36 +968,34 @@ fn run_session<H: ShellHost>(
         profile.flush()?;
     }
 
-    simulator.collect_audio_block();
-    let (read, queued) = drain_opt_audio(&mut simulator, &mut audio);
-    audio_samples += read;
-    audio_queued += queued;
+    session.simulator.collect_audio_block();
+    let (read, queued) = drain_opt_audio(&mut session.simulator, &mut session.audio);
+    session.audio_samples += read;
+    session.audio_queued += queued;
 
     let elapsed = opened.elapsed().as_secs_f64();
-    if frames > 0 && elapsed > 0.0 {
-        log(format!(
+    if session.frames > 0 && elapsed > 0.0 {
+        session.log(format!(
             "window    {} frames in {:.1} s ({:.1} fps); engine {:.2} s\n",
-            frames,
+            session.frames,
             elapsed,
-            frames as f64 / elapsed,
-            engine_time,
+            session.frames as f64 / elapsed,
+            session.engine_time,
         ));
     }
-    if audio_queued < audio_samples {
-        log(format!(
+    if session.audio_queued < session.audio_samples {
+        session.log(format!(
             "audio     {} of {} samples were not queued: the device was not keeping up\n",
-            audio_samples - audio_queued,
-            audio_samples
+            session.audio_samples - session.audio_queued,
+            session.audio_samples
         ));
     }
-    if let Some(mut audio) = audio {
+    if let Some(mut audio) = session.audio.take() {
         audio.close();
     }
-    log(format!(
-        "rendered {:.2} s of engine time\n",
-        simulator.rendered_samples() as f64 / 44_100.0
-    ));
-    Ok(notes)
+    let rendered = session.simulator.rendered_samples() as f64 / 44_100.0;
+    session.log(format!("rendered {rendered:.2} s of engine time\n"));
+    Ok(session.notes)
 }
 
 /// The window. Compiled only on Windows, where the two backends live; on any
@@ -902,7 +1032,9 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     // The version is in the title bar: a screenshot and a bug report then say
     // which build they came from without anyone having to be asked.
     let title = format!("Engine Simulator {}", release_version());
-    let window = engine_sim_shell::win32::Window::open(&title, width, height)?;
+    let window = std::rc::Rc::new(std::cell::RefCell::new(
+        engine_sim_shell::win32::Window::open(&title, width, height)?,
+    ));
     let mut host = Win32Host { window };
     let _ = run_session(&mut host, options, simulator, width, height, true)?;
     finish(None)
@@ -1002,6 +1134,7 @@ fn selftest(dashboard: &Dashboard, width: usize, height: usize) -> Result<(), St
 /// would take it to the engine's floor and the number asked for would be ignored.
 fn controls_for(options: &Options) -> engine_sim_shell::Controls {
     let mut controls = engine_sim_shell::Controls::new(options.throttle);
+    controls.starter_enabled = options.starter_seconds > 0.0;
     if let Some(rpm) = options.dyno {
         controls.dyno_enabled = true;
         controls.dyno_hold = true;
@@ -1244,6 +1377,7 @@ mod tests {
                 },
             ]),
             controls: controls_for(&options),
+            starter_seconds: options.starter_seconds,
             frame_time: 1.0 / 60.0,
             fps: FpsTracker::new(),
             ignored: Vec::new(),
@@ -1622,5 +1756,210 @@ mod tests {
             2
         );
         assert!(notes2.iter().any(|n| n.contains("loaded    ")));
+    }
+
+    #[test]
+    fn headless_without_hold_tracks_cli_starter_state_in_readout() {
+        let mut options = Options::default();
+        options.starter_seconds = 1.0;
+        let path = std::env::temp_dir().join(format!(
+            "engine-sim-headless-starter-{}.ppm",
+            std::process::id()
+        ));
+        let mut renderer = HeadlessRenderer {
+            dashboard: Dashboard::new(128, 96, Colours::default_palette()),
+            frame: Framebuffer::new(128, 96),
+            history: History::new(8),
+            remaining: 4,
+            every: false,
+            out: path.to_str().unwrap().to_string(),
+            written: 0,
+            output_error: None,
+            held: None,
+            controls: controls_for(&options),
+            starter_seconds: options.starter_seconds,
+            frame_time: 1.0 / 60.0,
+            fps: FpsTracker::new(),
+            ignored: Vec::new(),
+        };
+        let mut sim = fixture::simulator();
+        assert!(renderer.controls.starter_enabled);
+        renderer.frame(&mut sim, 0.25);
+        assert!(renderer.controls.starter_enabled);
+        renderer.frame(&mut sim, 1.0);
+        assert!(!renderer.controls.starter_enabled);
+        let _ = std::fs::remove_file(&path);
+
+        let mut no_starter = Options::default();
+        no_starter.starter_seconds = 0.0;
+        assert!(!controls_for(&no_starter).starter_enabled);
+    }
+
+    #[test]
+    fn interactive_session_skips_rolling_road_when_explicit_dyno_requested() {
+        struct RollingRoadHost {
+            inner: ScriptedHost,
+            rolling_road: bool,
+        }
+        impl ShellHost for RollingRoadHost {
+            fn client_size(&self) -> (usize, usize) {
+                self.inner.client_size()
+            }
+            fn configure_rolling_road(&self) -> bool {
+                self.rolling_road
+            }
+            fn open_audio(
+                &mut self,
+                sample_rate: u32,
+            ) -> Result<Box<dyn engine_sim_cli::AudioSink>, String> {
+                self.inner.open_audio(sample_rate)
+            }
+            fn pump(&mut self) -> bool {
+                self.inner.pump()
+            }
+            fn keys(&mut self) -> Vec<engine_sim_app::input::Key> {
+                self.inner.keys()
+            }
+            fn input_dashboard(
+                &mut self,
+                dashboard: &mut Dashboard,
+            ) -> Vec<engine_sim_app::input::Key> {
+                self.inner.input_dashboard(dashboard)
+            }
+            fn block_input_until_release(&mut self) {
+                self.inner.block_input_until_release();
+            }
+            fn choose_engine(&mut self) -> Result<Option<String>, String> {
+                self.inner.choose_engine()
+            }
+            fn show_load_error(&mut self, message: &str) {
+                self.inner.show_load_error(message);
+            }
+            fn present(&mut self, frame: &Framebuffer) {
+                self.inner.present(frame);
+            }
+        }
+
+        let mut opts = Options::parse(vec!["assets/main.mr".into(), "--dyno".into(), "3000".into()])
+            .unwrap();
+        opts.fps = 60.0;
+        let sim = fixture::simulator();
+        assert!(!sim.rolling_road_configured());
+        let mut host = RollingRoadHost {
+            inner: ScriptedHost::new(2),
+            rolling_road: true,
+        };
+        let notes = run_session(&mut host, opts, sim, 960, 540, false).unwrap();
+        assert_eq!(host.inner.presented, 2);
+        assert!(notes.iter().any(|n| n.contains("rendered ")));
+    }
+
+    #[test]
+    fn interactive_session_modal_pump_tick_resizes_and_presents_live() {
+        use engine_sim_shell::FrameSurface;
+        #[derive(Default)]
+        struct FakeSurface {
+            size: (usize, usize),
+            resizes: Vec<(usize, usize)>,
+            presented: Vec<(usize, usize)>,
+        }
+        impl FrameSurface for FakeSurface {
+            fn client_size(&self) -> (usize, usize) {
+                self.size
+            }
+            fn resize(&mut self, width: usize, height: usize) -> Result<(), String> {
+                self.resizes.push((width, height));
+                self.size = (width, height);
+                Ok(())
+            }
+            fn present(&mut self, frame: &Framebuffer) {
+                self.presented.push((frame.width(), frame.height()));
+            }
+        }
+        struct ModalHost {
+            surface: std::rc::Rc<std::cell::RefCell<FakeSurface>>,
+            frames_left: usize,
+            modal_ticks_on_first_pump: usize,
+        }
+        impl ShellHost for ModalHost {
+            fn client_size(&self) -> (usize, usize) {
+                self.surface.borrow().size
+            }
+            fn supports_resize(&self) -> bool {
+                true
+            }
+            fn resize(&mut self, width: usize, height: usize) -> Result<(), String> {
+                self.surface.borrow_mut().resize(width, height)
+            }
+            fn open_audio(
+                &mut self,
+                _: u32,
+            ) -> Result<Box<dyn engine_sim_cli::AudioSink>, String> {
+                Err("mute".into())
+            }
+            fn pump(&mut self) -> bool {
+                if self.frames_left == 0 {
+                    false
+                } else {
+                    self.frames_left -= 1;
+                    true
+                }
+            }
+            fn pump_with(&mut self, on_modal_tick: &mut dyn FnMut()) -> bool {
+                if !self.pump() {
+                    return false;
+                }
+                if self.modal_ticks_on_first_pump > 0 {
+                    let ticks = std::mem::take(&mut self.modal_ticks_on_first_pump);
+                    for _ in 0..ticks {
+                        self.surface.borrow_mut().size = (1280, 800);
+                        on_modal_tick();
+                    }
+                }
+                true
+            }
+            fn frame_surface(
+                &self,
+            ) -> Option<std::rc::Rc<std::cell::RefCell<dyn FrameSurface>>> {
+                Some(std::rc::Rc::clone(&self.surface)
+                    as std::rc::Rc<std::cell::RefCell<dyn FrameSurface>>)
+            }
+            fn keys(&mut self) -> Vec<engine_sim_app::input::Key> {
+                vec![]
+            }
+            fn input_dashboard(
+                &mut self,
+                _: &mut Dashboard,
+            ) -> Vec<engine_sim_app::input::Key> {
+                vec![]
+            }
+            fn block_input_until_release(&mut self) {}
+            fn choose_engine(&mut self) -> Result<Option<String>, String> {
+                Ok(None)
+            }
+            fn show_load_error(&mut self, _: &str) {}
+            fn present(&mut self, frame: &Framebuffer) {
+                self.surface.borrow_mut().present(frame);
+            }
+        }
+
+        let mut opts = Options::parse(vec!["assets/main.mr".into()]).unwrap();
+        opts.fps = 60.0;
+        let surface = std::rc::Rc::new(std::cell::RefCell::new(FakeSurface {
+            size: (960, 540),
+            ..Default::default()
+        }));
+        let mut host = ModalHost {
+            surface: std::rc::Rc::clone(&surface),
+            frames_left: 2,
+            modal_ticks_on_first_pump: 2,
+        };
+        let _ = run_session(&mut host, opts, fixture::simulator(), 960, 540, false).unwrap();
+        let s = surface.borrow();
+        assert_eq!(s.resizes, vec![(1280, 800)]);
+        assert_eq!(
+            s.presented,
+            vec![(1280, 800), (1280, 800), (1280, 800), (1280, 800)]
+        );
     }
 }

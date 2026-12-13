@@ -380,3 +380,36 @@ fn app_state_succeeds_without_sink_flag() {
     assert!(out.contains("start_fullscreen"), "{out}");
     assert!(out.contains("power_units"), "{out}");
 }
+
+#[test]
+fn null_device_and_device_are_mutually_exclusive() {
+    let output = play(&["--null-device", "--device", SCRIPT, "--seconds", SECONDS]);
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("--null-device and --device"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn app_state_accepts_player_flags_and_help_prefers_player_usage() {
+    let output = play(&[
+        "--null-device",
+        SCRIPT,
+        "--search",
+        "es",
+        "--search",
+        "assets",
+        "--app-state",
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert!(out.contains("start_fullscreen"), "{out}");
+
+    let help = play(&["--app-state", "--help"]);
+    assert!(help.status.success(), "{}", stderr(&help));
+    let help_out = String::from_utf8_lossy(&help.stdout);
+    assert!(help_out.contains("--null-device"), "{help_out}");
+    assert!(help_out.contains("usage: engine-sim-play"), "{help_out}");
+}

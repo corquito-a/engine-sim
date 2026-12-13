@@ -25,13 +25,19 @@ pub struct GaussianFilter {
 impl GaussianFilter {
     /// `GaussianFilter::initialize(alpha, radius, cacheSteps)`
     pub fn new(alpha: f64, radius: f64, cache_steps: i32) -> Self {
+        let cache_steps = cache_steps.max(33);
+        let inv_r = if radius.is_finite() && radius > 0.0 {
+            1.0 / radius
+        } else {
+            0.0
+        };
         let mut filter = Self {
             cache: Vec::new(),
             cache_steps,
             radius,
             alpha,
             exp_s: Maths::exp(-alpha * radius * radius),
-            inv_r: 1.0 / radius,
+            inv_r,
         };
         filter.generate_cache();
         filter
@@ -47,13 +53,27 @@ impl GaussianFilter {
 
     /// `GaussianFilter::evaluate`
     pub fn evaluate(&self, s: f64) -> f64 {
+        if !s.is_finite()
+            || !self.radius.is_finite()
+            || self.radius <= 0.0
+            || s.abs() >= self.radius
+            || self.cache_steps <= 32
+            || self.cache.is_empty()
+        {
+            return 0.0;
+        }
         let actual_steps = self.cache_steps - 32;
         let s_sample = actual_steps as f64 * s.abs() * self.inv_r;
         let s0 = s_sample.floor();
         let s1 = s_sample.ceil();
+        let i0 = s0 as usize;
+        let i1 = s1 as usize;
+        if i1 >= self.cache.len() {
+            return 0.0;
+        }
         let d = s_sample - s0;
 
-        (1.0 - d) * self.cache[s0 as usize] + d * self.cache[s1 as usize]
+        (1.0 - d) * self.cache[i0] + d * self.cache[i1]
     }
 
     /// `GaussianFilter::calculate`
@@ -189,11 +209,12 @@ impl Function {
     /// `Function::sampleTriangle`
     pub fn sample_triangle(&self, x: f64) -> f64 {
         let x = x * self.input_scale;
+        if self.x.is_empty() || x.is_nan() {
+            return 0.0;
+        }
         let closest = self.closest_sample(x);
 
-        if self.x.is_empty() {
-            return 0.0;
-        } else if x >= self.x[self.x.len() - 1] {
+        if x >= self.x[self.x.len() - 1] {
             return self.y[self.y.len() - 1] * self.output_scale;
         } else if x <= self.x[0] {
             return self.y[0] * self.output_scale;
@@ -206,7 +227,7 @@ impl Function {
         while i >= 0 {
             let iu = i as usize;
             if !(self.x[iu] > x) {
-                if (x - self.x[iu]).abs() > self.filter_radius {
+                if !((x - self.x[iu]).abs() <= self.filter_radius) {
                     break;
                 }
 
@@ -220,7 +241,7 @@ impl Function {
         let mut i = closest.max(0) as usize;
         while i < self.x.len() {
             if self.x[i] > x {
-                if (self.x[i] - x).abs() > self.filter_radius {
+                if !((self.x[i] - x).abs() <= self.filter_radius) {
                     break;
                 }
 
@@ -241,15 +262,16 @@ impl Function {
     /// `Function::sampleGaussian`
     pub fn sample_gaussian(&self, x: f64) -> f64 {
         let x = x * self.input_scale;
+        if self.x.is_empty() || x.is_nan() {
+            return 0.0;
+        }
         let closest = self.closest_sample(x);
         let filter_radius = self.filter_radius * self.gaussian_filter.radius();
 
         let mut sum = 0.0;
         let mut total_weight = 0.0;
 
-        if self.x.is_empty() {
-            return 0.0;
-        } else if x > self.x[self.x.len() - 1] {
+        if x > self.x[self.x.len() - 1] {
             let w = self.gaussian_filter.evaluate(0.0);
             sum += w * self.y[self.y.len() - 1];
             total_weight += w;
@@ -262,13 +284,16 @@ impl Function {
         let mut i = closest;
         while i >= 0 {
             let iu = i as usize;
-            if (x - self.x[iu]).abs() > filter_radius {
+            if !((x - self.x[iu]).abs() <= filter_radius) {
                 break;
             }
 
-            let w = self
-                .gaussian_filter
-                .evaluate((self.x[iu] - x) / self.filter_radius);
+            let ratio = if self.filter_radius == 0.0 {
+                0.0
+            } else {
+                (self.x[iu] - x) / self.filter_radius
+            };
+            let w = self.gaussian_filter.evaluate(ratio);
             sum += w * self.y[iu];
             total_weight += w;
             i -= 1;
@@ -277,13 +302,16 @@ impl Function {
         let mut i = closest + 1;
         while i < self.x.len() as i32 {
             let iu = i as usize;
-            if (self.x[iu] - x).abs() > filter_radius {
+            if !((self.x[iu] - x).abs() <= filter_radius) {
                 break;
             }
 
-            let w = self
-                .gaussian_filter
-                .evaluate((self.x[iu] - x) / self.filter_radius);
+            let ratio = if self.filter_radius == 0.0 {
+                0.0
+            } else {
+                (self.x[iu] - x) / self.filter_radius
+            };
+            let w = self.gaussian_filter.evaluate(ratio);
             sum += w * self.y[iu];
             total_weight += w;
             i += 1;
@@ -314,6 +342,9 @@ impl Function {
 
     /// `Function::triangle`
     pub fn triangle(&self, x: f64) -> f64 {
+        if !self.filter_radius.is_finite() || self.filter_radius <= 0.0 {
+            return if x == 0.0 { 1.0 } else { 0.0 };
+        }
         (self.filter_radius - x.abs()) / self.filter_radius
     }
 

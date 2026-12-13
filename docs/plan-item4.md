@@ -78,6 +78,13 @@ Similarly, adding inline `#[cfg(test)]` unit tests to `chamber.rs` and
 non-test simulation or gas/solver behavior; all runtime code paths, benchmarks,
 and bit-exact parity gates remain unaffected.
 
+Likewise, defensive boundary and zero-divisor guards in `dsp.rs`, `synth.rs`,
+and `simulator.rs` (handling uninitialized zero-tap/zero-channel filters,
+negative/non-finite delays, zero-length ring reads, zero exhaust pipe length,
+and empty-engine controls/steps) touch files owned by steps 1, 3, 4, 5, and 6
+only on invalid/empty inputs without changing any valid runtime simulation,
+audio DSP output, benchmark, or bit-exact parity gate.
+
 ### How this file stays current
 
 Three rules, and one of them is mechanical:

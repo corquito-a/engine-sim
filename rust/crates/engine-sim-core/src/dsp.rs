@@ -72,8 +72,16 @@ impl<T: Copy + Default> RingBuffer<T> {
 
     /// `RingBuffer::read(size_t n, T_Data *target)`
     pub fn read_block(&self, n: usize) -> Vec<T> {
+        if n == 0 {
+            return Vec::new();
+        }
+        assert!(
+            n <= self.capacity,
+            "RingBuffer::read_block length {n} exceeds capacity {}",
+            self.capacity
+        );
         let mut target = Vec::with_capacity(n);
-        if self.start + n < self.capacity {
+        if self.start + n <= self.capacity {
             target.extend_from_slice(&self.buffer[self.start..self.start + n]);
         } else {
             let head = self.capacity - self.start;
@@ -86,7 +94,16 @@ impl<T: Copy + Default> RingBuffer<T> {
     /// `RingBuffer::read(size_t n, T_Data *target)` into a caller-provided
     /// slice (the C++ signature takes a raw pointer).
     pub fn read_into(&self, n: usize, target: &mut [T]) {
-        if self.start + n < self.capacity {
+        if n == 0 {
+            return;
+        }
+        assert!(
+            n <= self.capacity && n <= target.len(),
+            "RingBuffer::read_into length {n} out of range (capacity={}, target={})",
+            self.capacity,
+            target.len()
+        );
+        if self.start + n <= self.capacity {
             target[..n].copy_from_slice(&self.buffer[self.start..self.start + n]);
         } else {
             let head = self.capacity - self.start;
@@ -97,7 +114,16 @@ impl<T: Copy + Default> RingBuffer<T> {
 
     /// `RingBuffer::readAndRemove`
     pub fn read_and_remove(&mut self, n: usize, target: &mut [T]) {
-        if self.start + n < self.capacity {
+        if n == 0 {
+            return;
+        }
+        assert!(
+            n <= self.capacity && n <= target.len(),
+            "RingBuffer::read_and_remove length {n} out of range (capacity={}, target={})",
+            self.capacity,
+            target.len()
+        );
+        if self.start + n <= self.capacity {
             target[..n].copy_from_slice(&self.buffer[self.start..self.start + n]);
         } else {
             let head = self.capacity - self.start;
@@ -105,10 +131,7 @@ impl<T: Copy + Default> RingBuffer<T> {
             target[head..n].copy_from_slice(&self.buffer[0..n - head]);
         }
 
-        self.start += n;
-        if self.start >= self.capacity {
-            self.start -= self.capacity;
-        }
+        self.start = (self.start + n) % self.capacity;
     }
 
     pub fn set_write_index(&mut self, write_index: usize) {
@@ -117,10 +140,10 @@ impl<T: Copy + Default> RingBuffer<T> {
 
     /// `RingBuffer::removeBeginning`
     pub fn remove_beginning(&mut self, n: usize) {
-        self.start += n;
-        if self.start >= self.capacity {
-            self.start -= self.capacity;
+        if self.capacity == 0 {
+            return;
         }
+        self.start = (self.start + n) % self.capacity;
     }
 
     pub fn set_start_index(&mut self, start_index: usize) {
@@ -173,7 +196,8 @@ impl LowPassFilter {
 
     /// `LowPassFilter::fast_f`
     pub fn fast_f(&mut self, sample: f32) -> f32 {
-        let alpha = self.dt / (self.rc + self.dt);
+        let denom = self.rc + self.dt;
+        let alpha = if denom == 0.0 { 0.0 } else { self.dt / denom };
         self.y = alpha * sample + (1.0 - alpha) * self.y;
 
         self.y
@@ -362,7 +386,11 @@ impl DerivativeFilter {
         let temp = self.previous;
         self.previous = sample;
 
-        (sample - temp) / self.dt
+        if self.dt == 0.0 {
+            0.0
+        } else {
+            (sample - temp) / self.dt
+        }
     }
 }
 
@@ -388,8 +416,14 @@ impl DelayFilter {
 
     /// `DelayFilter::initialize`
     pub fn initialize(&mut self, delay: f64, audio_frequency: f64) {
-        let samples = (delay * audio_frequency).round() as i32;
-        let capacity = (samples + 32) as usize;
+        let samples = if delay.is_finite() && audio_frequency.is_finite() {
+            (delay * audio_frequency)
+                .round()
+                .clamp(0.0, (i32::MAX - 32) as f64) as i32
+        } else {
+            0
+        };
+        let capacity = samples as usize + 32;
 
         self.history.initialize(capacity);
         self.latency_samples = samples;
@@ -517,6 +551,9 @@ impl ConvolutionFilter {
     /// `ConvolutionFilter::f`
     pub fn f(&mut self, sample: f32) -> f32 {
         let count = self.sample_count;
+        if count == 0 {
+            return 0.0;
+        }
         let offset = self.shift_offset;
 
         self.shift_register[offset] = sample;
@@ -604,6 +641,9 @@ impl ConvolutionFilter {
     pub fn f_pair(a: &mut Self, x: f32, b: &mut Self, y: f32) -> (f32, f32) {
         let (count_a, offset_a) = (a.sample_count, a.shift_offset);
         let (count_b, offset_b) = (b.sample_count, b.shift_offset);
+        if count_a == 0 || count_b == 0 {
+            return (a.f(x), b.f(y));
+        }
 
         a.shift_register[offset_a] = x;
         a.shift_register[offset_a + count_a] = x;
@@ -1018,6 +1058,7 @@ impl JitterFilter {
 
     /// `JitterFilter::initialize`
     pub fn initialize(&mut self, max_jitter: i32, cutoff_frequency: f32, audio_frequency: f32) {
+        let max_jitter = max_jitter.max(1);
         self.max_jitter = max_jitter;
         self.history = vec![0.0; max_jitter as usize];
         self.offset = 0;
@@ -1027,6 +1068,9 @@ impl JitterFilter {
 
     /// `JitterFilter::fast_f`
     pub fn fast_f(&mut self, sample: f32, jitter_scale: f32) -> f32 {
+        if self.max_jitter <= 0 || self.history.is_empty() {
+            return sample;
+        }
         self.history[self.offset as usize] = sample;
         self.offset += 1;
 
@@ -1037,9 +1081,10 @@ impl JitterFilter {
         let dist = self
             .generator
             .uniform_real_0_b((self.max_jitter - 1) as f32);
-        let s = self
+        let raw_s = self
             .noise_filter
             .fast_f(dist * self.jitter_scale * jitter_scale);
+        let s = if raw_s.is_finite() { raw_s } else { 0.0 };
         let s_i_0 = clamp_f32(s.floor(), 0.0, (self.max_jitter - 1) as f32);
         let s_i_1 = clamp_f32(s.ceil(), 0.0, (self.max_jitter - 1) as f32);
 
@@ -1140,8 +1185,8 @@ mod tests {
 
         for i in 0..44100 {
             let t = i as f32 / 44100.0;
-            let slow = Maths::sin((2.0 * std::f32::consts::PI * 50.0 * t));
-            let fast = Maths::sin((2.0 * std::f32::consts::PI * 10000.0 * t));
+            let slow = Maths::sin(2.0 * std::f32::consts::PI * 50.0 * t);
+            let fast = Maths::sin(2.0 * std::f32::consts::PI * 10000.0 * t);
             low_sum += low.fast_f(slow).abs();
             high_sum += high.fast_f(fast).abs();
         }
@@ -1163,7 +1208,7 @@ mod tests {
         let mut diverged = false;
         for i in 0..44100 {
             let t = i as f32 / 44100.0;
-            let y = filter.fast_f(Maths::sin((2.0 * std::f32::consts::PI * 50.0 * t)));
+            let y = filter.fast_f(Maths::sin(2.0 * std::f32::consts::PI * 50.0 * t));
             if !y.is_finite() {
                 diverged = true;
                 break;
@@ -1606,5 +1651,55 @@ mod tests {
         let out = leveler.f(100.0);
         assert!(out.abs() > 0.0);
         assert!(leveler.attenuation() <= 10.0);
+    }
+
+    #[test]
+    fn zero_sample_count_convolution_returns_zero_without_underflow() {
+        let mut a = ConvolutionFilter::new();
+        let mut b = ConvolutionFilter::new();
+        assert_eq!(a.f(1.0), 0.0);
+        assert_eq!(a.f_two(1.0, 2.0), (0.0, 0.0));
+        assert_eq!(ConvolutionFilter::f_pair(&mut a, 1.0, &mut b, 2.0), (0.0, 0.0));
+        assert_eq!(
+            ConvolutionFilter::f_pair_two(&mut a, 1.0, 2.0, &mut b, 3.0, 4.0),
+            (0.0, 0.0, 0.0, 0.0)
+        );
+        assert_eq!(a.f_multi(&[1.0, 2.0]), [0.0, 0.0]);
+        assert_eq!(a.f_multi8([1.0; 8]), [0.0; 8]);
+    }
+
+    #[test]
+    fn uninitialized_or_degenerate_dsp_filters_do_not_panic_or_produce_nan() {
+        let mut ring: RingBuffer<f32> = RingBuffer::new();
+        assert_eq!(ring.read_block(0), Vec::<f32>::new());
+        ring.read_into(0, &mut []);
+        ring.read_and_remove(0, &mut []);
+        ring.remove_beginning(5);
+        ring.initialize(4);
+        ring.write(1.0);
+        ring.write(2.0);
+        assert_eq!(ring.read_block(2), vec![1.0, 2.0]);
+
+        let mut lpf = LowPassFilter {
+            dt: 0.0,
+            ..LowPassFilter::new()
+        };
+        assert_eq!(lpf.fast_f(5.0), 0.0);
+
+        let mut deriv = DerivativeFilter::new();
+        assert_eq!(deriv.f(3.0), 0.0);
+
+        let mut delay = DelayFilter::new();
+        delay.initialize(-0.5, 10000.0);
+        assert_eq!(delay.fast_f(4.0), 4.0);
+        delay.initialize(f64::NAN, 10000.0);
+        assert_eq!(delay.fast_f(5.0), 5.0);
+
+        let mut jitter = JitterFilter::new();
+        assert_eq!(jitter.fast_f(2.5, 1.0), 2.5);
+        jitter.initialize(0, 100.0, 44100.0);
+        jitter.set_jitter_scale(1.0);
+        let y = jitter.fast_f(3.0, 1.0);
+        assert!(y.is_finite());
     }
 }

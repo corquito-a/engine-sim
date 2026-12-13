@@ -44,10 +44,20 @@ const WM_CLOSE: u32 = 0x0010;
 const WM_PAINT: u32 = 0x000F;
 const WM_GETMINMAXINFO: u32 = 0x0024;
 const WM_KILLFOCUS: u32 = 0x0008;
+const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+const WM_TIMER: u32 = 0x0113;
 const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP: u32 = 0x0202;
 const WM_MOUSEWHEEL: u32 = 0x020A;
+const WM_CAPTURECHANGED: u32 = 0x0215;
+const WM_ENTERSIZEMOVE: u32 = 0x0231;
+const WM_EXITSIZEMOVE: u32 = 0x0232;
+
+const MK_LBUTTON: Wparam = 0x0001;
+const VK_LBUTTON: i32 = 0x01;
+const VK_RBUTTON: i32 = 0x02;
+const MODAL_TIMER_ID: usize = 1;
 
 const CS_HREDRAW: u32 = 0x0002;
 const CS_VREDRAW: u32 = 0x0001;
@@ -60,9 +70,36 @@ const IDC_ARROW: usize = 32512;
 
 const SM_CXSCREEN: i32 = 0;
 const SM_CYSCREEN: i32 = 1;
+const SM_SWAPBUTTON: i32 = 23;
+
+#[derive(Clone, Copy)]
+struct ModalHook {
+    data: *mut (),
+    call: unsafe fn(*mut ()),
+}
+
+struct ModalHookGuard(Option<ModalHook>);
+
+impl Drop for ModalHookGuard {
+    fn drop(&mut self) {
+        let prev = self.0.take();
+        MODAL_HOOK.with(|hook| hook.set(prev));
+    }
+}
 
 // A paint may be dispatched inside Windows' modal sizing loop, not only pump().
-thread_local! { static PAINT_EPOCH: std::cell::Cell<u64> = const {std::cell::Cell::new(0)}; }
+thread_local! {
+    static PAINT_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static MODAL_HOOK: std::cell::Cell<Option<ModalHook>> = const { std::cell::Cell::new(None) };
+}
+
+fn invoke_modal_tick() {
+    if let Some(hook) = MODAL_HOOK.with(|h| h.get()) {
+        MODAL_HOOK.with(|h| h.set(None));
+        unsafe { (hook.call)(hook.data) };
+        MODAL_HOOK.with(|h| h.set(Some(hook)));
+    }
+}
 
 /// Win32 MINMAXINFO, five POINT fields in SDK order.
 #[repr(C)]
@@ -180,6 +217,10 @@ extern "system" {
     fn GetActiveWindow() -> Hwnd;
     fn AdjustWindowRectEx(rect: *mut Rect, style: u32, menu: i32, ex_style: u32) -> i32;
     fn SetFocus(hwnd: Hwnd) -> Hwnd;
+    fn SetCapture(hwnd: Hwnd) -> Hwnd;
+    fn ReleaseCapture() -> i32;
+    fn SetTimer(hwnd: Hwnd, id: usize, elapse_ms: u32, timer_func: isize) -> usize;
+    fn KillTimer(hwnd: Hwnd, id: usize) -> i32;
     fn SetProcessDPIAware() -> i32;
     fn MessageBoxW(hwnd: Hwnd, text: *const u16, caption: *const u16, kind: u32) -> i32;
 }
@@ -246,7 +287,22 @@ unsafe extern "system" fn wnd_proc(
         }
         // pump observes destruction with IsWindow. Do not leave a thread-wide
         // WM_QUIT behind when a failed open or Drop destroys this window.
-        WM_DESTROY => 0,
+        WM_DESTROY => {
+            KillTimer(hwnd, MODAL_TIMER_ID);
+            0
+        }
+        WM_ENTERSIZEMOVE => {
+            SetTimer(hwnd, MODAL_TIMER_ID, 16, 0);
+            0
+        }
+        WM_EXITSIZEMOVE => {
+            KillTimer(hwnd, MODAL_TIMER_ID);
+            0
+        }
+        WM_TIMER if w_param == MODAL_TIMER_ID => {
+            invoke_modal_tick();
+            0
+        }
         // Validate here; the next present restores the retained image in full.
         // Track even reentrant paints from Windows' modal sizing loop.
         WM_PAINT => {
@@ -570,21 +626,106 @@ impl Window {
         }
     }
 
+    /// Message pump allowing a shared `RefCell<Window>` to drive resize/present
+    /// ticks inside Windows' modal move/resize loop (`WM_TIMER`) without holding
+    /// an active `&mut Window` borrow across `DispatchMessageW`.
+    pub fn pump_shared(
+        cell: &std::cell::RefCell<Self>,
+        mut on_modal_tick: &mut dyn FnMut(),
+    ) -> bool {
+        unsafe fn invoke(data: *mut ()) {
+            let slot = &mut *data.cast::<&mut dyn FnMut()>();
+            (*slot)();
+        }
+        let hook = ModalHook {
+            data: (&mut on_modal_tick as *mut &mut dyn FnMut()).cast(),
+            call: invoke,
+        };
+        let _guard = ModalHookGuard(MODAL_HOOK.with(|slot| slot.replace(Some(hook))));
+
+        unsafe {
+            let mut msg = Msg {
+                hwnd: 0,
+                message: 0,
+                w_param: 0,
+                l_param: 0,
+                time: 0,
+                pt: Point { x: 0, y: 0 },
+                private: 0,
+            };
+
+            loop {
+                {
+                    let mut win = cell.borrow_mut();
+                    if win.hwnd == 0 || IsWindow(win.hwnd) == 0 {
+                        win.hwnd = 0;
+                        return false;
+                    }
+                    if PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) == 0 {
+                        return true;
+                    }
+                    if msg.message == WM_QUIT {
+                        return false;
+                    }
+                    if msg.hwnd == win.hwnd {
+                        win.pointer_message(msg.message, msg.w_param, msg.l_param);
+                    }
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+                {
+                    let mut win = cell.borrow_mut();
+                    if win.hwnd == 0 || IsWindow(win.hwnd) == 0 {
+                        win.hwnd = 0;
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+
     // Wheel LPARAM uses SCREEN coordinates, unlike mouse-move/button messages.
     // Preserve high-resolution wheel fractions across frames; dividing each
     // message by WHEEL_DELTA would silently discard touchpad/smooth-wheel input.
+    // Button `down` tracks client messages (`WM_LBUTTONDOWN`..`WM_LBUTTONUP`,
+    // `MK_LBUTTON`, capture/focus loss, non-client clicks) rather than raw
+    // `GetAsyncKeyState(1)`, so swapped mouse buttons and title-bar drags stay accurate.
     fn pointer_message(&mut self, message: u32, w_param: Wparam, l_param: Lparam) {
         let mut position = Point {
             x: (l_param as u16 as i16) as i32,
             y: ((l_param >> 16) as u16 as i16) as i32,
         };
         match message {
-            WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP => {
+            WM_LBUTTONDOWN => {
                 self.pointer.x = position.x;
                 self.pointer.y = position.y;
-                if message == WM_LBUTTONDOWN {
-                    self.pointer.pressed = true;
+                self.pointer.pressed = true;
+                self.pointer.down = true;
+                unsafe {
+                    SetCapture(self.hwnd);
                 }
+            }
+            WM_LBUTTONUP => {
+                self.pointer.x = position.x;
+                self.pointer.y = position.y;
+                self.pointer.down = false;
+                unsafe {
+                    ReleaseCapture();
+                }
+            }
+            WM_MOUSEMOVE => {
+                self.pointer.x = position.x;
+                self.pointer.y = position.y;
+                if (w_param & MK_LBUTTON) == 0 {
+                    self.pointer.down = false;
+                }
+            }
+            WM_CAPTURECHANGED => {
+                self.pointer.down = false;
+            }
+            WM_NCLBUTTONDOWN => {
+                self.pointer.down = false;
+                self.pointer.pressed = false;
             }
             WM_MOUSEWHEEL => {
                 if unsafe { ScreenToClient(self.hwnd, &mut position) } == 0 {
@@ -618,6 +759,15 @@ impl Window {
         }
 
         unsafe {
+            // Skip pixel conversion and GDI work when minimized or zero-sized.
+            let (client_width, client_height) = self.client_size();
+            let copy_width = self.width.min(client_width) as i32;
+            let copy_height = self.height.min(client_height) as i32;
+            if copy_width == 0 || copy_height == 0 {
+                self.repaint = true;
+                return;
+            }
+
             // Windows wants BGRA, the framebuffer holds RGBA.
             // open() validated dimensions and allocated an exact-sized DIB.
             // The frame owns a distinct Vec, so source and destination cannot alias.
@@ -632,19 +782,6 @@ impl Window {
                 frame.update_bgra_to(dib, &mut self.damage)
             };
             debug_assert!(converted);
-
-            // The DIB is exactly the framebuffer, but the *client area* is
-            // whatever Windows made of the window request: on a display whose DPI
-            // was set after the window opened, it can be a few pixels smaller. GDI
-            // clips, so asking for the intersection shows the part that fits
-            // instead of nothing -- and `open` says so on the console.
-            let (client_width, client_height) = self.client_size();
-            let copy_width = self.width.min(client_width) as i32;
-            let copy_height = self.height.min(client_height) as i32;
-            if copy_width == 0 || copy_height == 0 {
-                self.repaint = true;
-                return;
-            }
 
             if self.damage.is_empty() {
                 return;
@@ -704,7 +841,15 @@ impl Window {
             }
         }
         if self.input_blocked {
-            if down.is_empty() && unsafe { GetAsyncKeyState(1) } >= 0 {
+            let primary_vk = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
+                VK_RBUTTON
+            } else {
+                VK_LBUTTON
+            };
+            if down.is_empty()
+                && !self.pointer.down
+                && unsafe { GetAsyncKeyState(primary_vk) } >= 0
+            {
                 self.input_blocked = false;
             }
             return Vec::new();
@@ -725,18 +870,26 @@ impl Window {
     /// Raw client pixels for the responsive layout's shared hit-test geometry.
     pub fn pointer_pixels(&mut self) -> crate::telemetry::Pointer {
         if self.input_blocked || unsafe { GetActiveWindow() } != self.hwnd {
-            self.pointer = crate::telemetry::Pointer::default();
+            self.pointer.pressed = false;
+            self.pointer.wheel = 0;
+            if unsafe { GetActiveWindow() } != self.hwnd {
+                self.pointer.down = false;
+            }
             self.wheel_remainder = 0;
-            return self.pointer;
+            return crate::telemetry::Pointer::default();
         }
-        let mut p = self.pointer;
-        p.down = unsafe { GetAsyncKeyState(1) } < 0;
+        let p = self.pointer;
         self.pointer.pressed = false;
         self.pointer.wheel = 0;
         p
     }
 
     pub fn block_input_until_release(&mut self) {
+        if self.pointer.down {
+            unsafe {
+                ReleaseCapture();
+            }
+        }
         self.input_blocked = true;
         self.pointer = crate::telemetry::Pointer::default();
         self.wheel_remainder = 0;
@@ -746,6 +899,11 @@ impl Window {
             .encode_utf16()
             .collect();
         let title: Vec<_> = "Engine load failed\0".encode_utf16().collect();
+        if self.pointer.down {
+            unsafe {
+                ReleaseCapture();
+            }
+        }
         self.input_blocked = true;
         self.pointer = crate::telemetry::Pointer::default();
         self.wheel_remainder = 0;
@@ -757,6 +915,11 @@ impl Window {
     pub fn choose_engine(&mut self) -> Result<Option<String>, String> {
         // A modal picker can eat button-up/key-up messages. Never carry an
         // old click into the resumed simulator frame.
+        if self.pointer.down {
+            unsafe {
+                ReleaseCapture();
+            }
+        }
         self.pointer = crate::telemetry::Pointer::default();
         self.wheel_remainder = 0;
         self.input_blocked = true;
@@ -777,6 +940,20 @@ impl Window {
             (rect.right - rect.left).max(0) as usize,
             (rect.bottom - rect.top).max(0) as usize,
         )
+    }
+}
+
+impl crate::FrameSurface for Window {
+    fn client_size(&self) -> (usize, usize) {
+        Window::client_size(self)
+    }
+
+    fn resize(&mut self, width: usize, height: usize) -> Result<(), String> {
+        Window::resize(self, width, height)
+    }
+
+    fn present(&mut self, frame: &Framebuffer) {
+        Window::present(self, frame)
     }
 }
 
@@ -911,6 +1088,10 @@ mod fake {
         pub fail: &'static str,
         pub unfocused: bool,
         pub left_down: bool,
+        pub right_down: bool,
+        pub swap_buttons: bool,
+        pub captured: bool,
+        pub active_timers: std::collections::HashSet<usize>,
         pub calls: Vec<&'static str>,
         pub registered: bool,
         pub alive: bool,
@@ -921,6 +1102,7 @@ mod fake {
         pub client_size: Option<(i32, i32)>,
         pub pixels: Vec<u8>,
         pub messages: std::collections::VecDeque<u32>,
+        pub full_messages: std::collections::VecDeque<(Hwnd, u32, Wparam, Lparam)>,
         pub pending_blits: usize,
         pub blit_rects: Vec<(i32, i32, i32, i32, i32, i32)>,
         pub displayed: Vec<Vec<u8>>,
@@ -975,8 +1157,12 @@ mod fake {
         }
         i32::from(call("adjust"))
     }
-    pub unsafe fn GetSystemMetrics(_: i32) -> i32 {
-        1920
+    pub unsafe fn GetSystemMetrics(index: i32) -> i32 {
+        if index == SM_SWAPBUTTON {
+            STATE.with(|s| i32::from(s.borrow().swap_buttons))
+        } else {
+            1920
+        }
     }
     pub unsafe fn CreateWindowExW(
         _: u32,
@@ -1006,6 +1192,29 @@ mod fake {
     }
     pub unsafe fn SetFocus(_: Hwnd) -> Hwnd {
         10
+    }
+    pub unsafe fn SetCapture(_: Hwnd) -> Hwnd {
+        call("set_capture");
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            let prev = if s.captured { 10 } else { 0 };
+            s.captured = true;
+            prev
+        })
+    }
+    pub unsafe fn ReleaseCapture() -> i32 {
+        call("release_capture");
+        STATE.with(|s| s.borrow_mut().captured = false);
+        1
+    }
+    pub unsafe fn SetTimer(_: Hwnd, id: usize, _: u32, _: isize) -> usize {
+        call("set_timer");
+        STATE.with(|s| s.borrow_mut().active_timers.insert(id));
+        id
+    }
+    pub unsafe fn KillTimer(_: Hwnd, id: usize) -> i32 {
+        call("kill_timer");
+        STATE.with(|s| i32::from(s.borrow_mut().active_timers.remove(&id)))
     }
     pub unsafe fn GetDC(_: Hwnd) -> Hdc {
         if !call("getdc") {
@@ -1098,12 +1307,27 @@ mod fake {
     pub unsafe fn PeekMessageW(msg: *mut Msg, _: Hwnd, min: u32, max: u32, _: u32) -> i32 {
         STATE.with(|s| {
             let mut s = s.borrow_mut();
+            let fpos = s
+                .full_messages
+                .iter()
+                .position(|&(_, m, _, _)| (min == 0 && max == 0) || (m >= min && m <= max));
+            if let Some(pos) = fpos {
+                let (hwnd, message, w_param, l_param) = s.full_messages.remove(pos).unwrap();
+                (*msg).hwnd = hwnd;
+                (*msg).message = message;
+                (*msg).w_param = w_param;
+                (*msg).l_param = l_param;
+                return 1;
+            }
             let pos = s
                 .messages
                 .iter()
                 .position(|&m| (min == 0 && max == 0) || (m >= min && m <= max));
             if let Some(pos) = pos {
+                (*msg).hwnd = 10;
                 (*msg).message = s.messages.remove(pos).unwrap();
+                (*msg).w_param = 0;
+                (*msg).l_param = 0;
                 1
             } else {
                 0
@@ -1114,7 +1338,8 @@ mod fake {
         1
     }
     pub unsafe fn DispatchMessageW(msg: *const Msg) -> Lresult {
-        wnd_proc(10, (*msg).message, 0, 0)
+        let hwnd = if (*msg).hwnd == 0 { 10 } else { (*msg).hwnd };
+        wnd_proc(hwnd, (*msg).message, (*msg).w_param, (*msg).l_param)
     }
     pub unsafe fn DefWindowProcW(_: Hwnd, _: u32, _: Wparam, _: Lparam) -> Lresult {
         0
@@ -1171,7 +1396,8 @@ mod fake {
     }
     pub unsafe fn GetAsyncKeyState(key: i32) -> i16 {
         STATE.with(|s| {
-            if key == 1 && s.borrow().left_down {
+            let s = s.borrow();
+            if (key == VK_LBUTTON && s.left_down) || (key == VK_RBUTTON && s.right_down) {
                 i16::MIN
             } else {
                 0
@@ -1340,14 +1566,9 @@ mod lifecycle_tests {
     fn pointer_edges_are_consumed_scaled_and_released_on_focus_loss() {
         reset();
         let mut window = Window::open("pointer", 32, 24).unwrap();
-        window.pointer = crate::telemetry::Pointer {
-            x: 16,
-            y: 12,
-            pressed: true,
-            wheel: -2,
-            ..Default::default()
-        };
-        STATE.with(|s| s.borrow_mut().left_down = true);
+        let lparam = ((12u32 << 16) | 16) as Lparam;
+        window.pointer_message(WM_LBUTTONDOWN, MK_LBUTTON, lparam);
+        window.pointer_message(WM_MOUSEWHEEL, (-240i16 as u16 as usize) << 16, ((212u32 << 16) | 116) as Lparam);
         let p = window.pointer();
         assert_eq!((p.x, p.y), (640, 400));
         assert!(p.pressed && p.down);
@@ -1360,6 +1581,122 @@ mod lifecycle_tests {
         let p = window.pointer();
         assert!(!p.down && !p.pressed);
         assert_eq!(p.wheel, 0);
+    }
+
+    #[test]
+    fn client_messages_drive_pointer_down_capture_and_nonclient_release() {
+        reset();
+        let mut window = Window::open("capture", 32, 24).unwrap();
+        // Raw GetAsyncKeyState without a client WM_LBUTTONDOWN must not set down.
+        STATE.with(|s| s.borrow_mut().left_down = true);
+        assert!(!window.pointer().down);
+
+        let pos = ((12u32 << 16) | 16) as Lparam;
+        window.pointer_message(WM_LBUTTONDOWN, MK_LBUTTON, pos);
+        STATE.with(|s| assert!(s.borrow().captured));
+        let p = window.pointer();
+        assert!(p.pressed && p.down);
+
+        // Moving with MK_LBUTTON cleared clears held state even if LBUTTONUP dropped.
+        window.pointer_message(WM_MOUSEMOVE, 0, pos);
+        assert!(!window.pointer().down);
+
+        // Re-press, then lose capture -> clears down.
+        window.pointer_message(WM_LBUTTONDOWN, MK_LBUTTON, pos);
+        assert!(window.pointer().down);
+        window.pointer_message(WM_CAPTURECHANGED, 0, 0);
+        assert!(!window.pointer().down);
+
+        // Title-bar/border non-client click clears down & pressed.
+        window.pointer_message(WM_LBUTTONDOWN, MK_LBUTTON, pos);
+        window.pointer_message(WM_NCLBUTTONDOWN, 0, pos);
+        let p = window.pointer();
+        assert!(!p.down && !p.pressed);
+
+        // Normal LBUTTONUP releases capture and clears down.
+        window.pointer_message(WM_LBUTTONDOWN, MK_LBUTTON, pos);
+        window.pointer_message(WM_LBUTTONUP, 0, pos);
+        STATE.with(|s| assert!(!s.borrow().captured));
+        assert!(!window.pointer().down);
+    }
+
+    #[test]
+    fn swapped_mouse_buttons_keep_blocked_input_until_primary_release() {
+        reset();
+        let mut window = Window::open("swapped", 32, 24).unwrap();
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.swap_buttons = true;
+            s.right_down = true;
+        });
+        window.block_input_until_release();
+        assert!(window.keys().is_empty());
+        assert!(window.input_blocked);
+        STATE.with(|s| s.borrow_mut().right_down = false);
+        window.keys();
+        assert!(!window.input_blocked);
+    }
+
+    #[test]
+    fn zero_sized_client_area_skips_present_and_marks_repaint() {
+        reset();
+        let mut window = Window::open("minimized", 32, 24).unwrap();
+        let mut frame = Framebuffer::new(32, 24);
+        frame.clear(crate::Rgba8::WHITE);
+        window.present(&frame);
+        let blits = || STATE.with(|s| s.borrow().calls.iter().filter(|c| **c == "blit").count());
+        let first = blits();
+
+        STATE.with(|s| s.borrow_mut().client_size = Some((0, 0)));
+        frame.clear(crate::Rgba8::BLACK);
+        window.present(&frame);
+        assert!(window.repaint);
+        assert_eq!(blits(), first);
+
+        STATE.with(|s| s.borrow_mut().client_size = Some((32, 24)));
+        window.present(&frame);
+        assert!(!window.repaint);
+        assert_eq!(blits(), first + 1);
+    }
+
+    #[test]
+    fn modal_sizemove_timer_runs_pump_shared_tick_and_preserves_paint_epoch() {
+        reset();
+        let window = std::cell::RefCell::new(Window::open("modal", 64, 64).unwrap());
+        let hwnd = window.borrow().hwnd;
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.client_size = Some((64, 64));
+            s.full_messages.push_back((hwnd, WM_ENTERSIZEMOVE, 0, 0));
+            s.full_messages.push_back((hwnd, WM_PAINT, 0, 0));
+            s.full_messages
+                .push_back((hwnd, WM_TIMER, MODAL_TIMER_ID, 0));
+            s.full_messages.push_back((hwnd, WM_EXITSIZEMOVE, 0, 0));
+        });
+
+        let mut ticks = 0usize;
+        let frame = Framebuffer::new(96, 96);
+        assert!(Window::pump_shared(&window, &mut || {
+            ticks += 1;
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                assert!(s.active_timers.contains(&MODAL_TIMER_ID));
+                s.client_size = Some((96, 96));
+            });
+            let mut win = window.borrow_mut();
+            let (cw, ch) = win.client_size();
+            win.resize(cw, ch).unwrap();
+            win.present(&frame);
+        }));
+        assert_eq!(ticks, 1);
+        STATE.with(|s| {
+            let s = s.borrow();
+            assert!(!s.active_timers.contains(&MODAL_TIMER_ID));
+            assert!(s.calls.contains(&"set_timer"));
+            assert!(s.calls.contains(&"kill_timer"));
+        });
+        assert_eq!(window.borrow().width, 96);
+        assert_eq!(window.borrow().height, 96);
     }
 
     #[test]

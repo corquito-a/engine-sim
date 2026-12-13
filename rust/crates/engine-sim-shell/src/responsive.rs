@@ -21,8 +21,25 @@ pub(crate) struct Layout {
     height: i32,
     pub primary_width: i32,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LayoutMode {
+    Desktop,
+    Compact,
+    Bars,
+}
+
+pub(crate) fn layout_mode(width: usize, height: usize) -> LayoutMode {
+    if width >= 1280 && height >= 800 {
+        LayoutMode::Desktop
+    } else if width >= 640 && height >= 480 {
+        LayoutMode::Compact
+    } else {
+        LayoutMode::Bars
+    }
+}
+
 pub(crate) fn compact(width: usize, height: usize) -> bool {
-    width >= 640 && height >= 480 && (width < 1280 || height < 800)
+    layout_mode(width, height) == LayoutMode::Compact
 }
 impl Layout {
     pub fn new(width: usize, height: usize, collapsed: bool, scroll: i32) -> Self {
@@ -166,11 +183,20 @@ pub(crate) fn copy_tile(target: &mut Framebuffer, source: &Framebuffer, tile: Ti
 impl Dashboard {
     /// Physical client pixels in; keys follow the existing control safety path.
     pub fn input(&mut self, mut p: Pointer) -> Vec<Key> {
-        if !compact(self.width, self.height) {
-            let (x, y) = crate::viewport::Viewport::new(self.width, self.height).logical(p.x, p.y);
-            p.x = x;
-            p.y = y;
-            return self.telemetry.input(p);
+        match layout_mode(self.width, self.height) {
+            LayoutMode::Bars => {
+                self.telemetry.cancel_pointer();
+                self.page_drag = false;
+                return vec![];
+            }
+            LayoutMode::Desktop => {
+                let (x, y) =
+                    crate::viewport::Viewport::new(self.width, self.height).logical(p.x, p.y);
+                p.x = x;
+                p.y = y;
+                return self.telemetry.input(p);
+            }
+            LayoutMode::Compact => {}
         }
         let layout = Layout::new(
             self.width,
@@ -331,5 +357,35 @@ mod tests {
         let tile = layout.modal(true, None).unwrap();
         assert_eq!((tile.w, tile.h), (500, 340));
         assert!(tile.x >= 0 && tile.y >= 36 && tile.y + tile.h <= 456);
+    }
+
+    #[test]
+    fn bars_fallback_ignores_pointer_and_cancels_drag_instead_of_clicking_invisible_ui() {
+        use crate::telemetry::UnitSystem;
+        assert_eq!(layout_mode(1280, 800), LayoutMode::Desktop);
+        assert_eq!(layout_mode(960, 540), LayoutMode::Compact);
+        assert_eq!(layout_mode(640, 480), LayoutMode::Compact);
+        for (w, h) in [(640, 360), (500, 600), (1000, 400)] {
+            assert_eq!(layout_mode(w, h), LayoutMode::Bars);
+            let mut d = Dashboard::new(w, h, crate::dashboard::Colours::default_palette());
+            d.page_drag = true;
+            let v = crate::viewport::Viewport::new(w, h);
+            for (lx, ly) in [(830, 60), (538, 60), (640, 60), (1050, 60)] {
+                let x = (v.left + lx * v.width / 1280) as i32;
+                let y = (v.top + ly * v.height / 800) as i32;
+                let keys = d.input(Pointer {
+                    x,
+                    y,
+                    pressed: true,
+                    down: true,
+                    wheel: 2,
+                });
+                assert!(keys.is_empty(), "{w}x{h} emitted keys on bars click");
+            }
+            assert!(!d.page_drag);
+            assert_eq!(d.telemetry.units, UnitSystem::Metric);
+            assert!(d.telemetry.settings.is_none());
+            assert!(!d.telemetry.recent_open);
+        }
     }
 }

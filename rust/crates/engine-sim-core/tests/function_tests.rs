@@ -139,3 +139,33 @@ fn first_nan_coordinate_does_not_index_an_empty_curve() {
     curve.add_sample(1.0, 3.0);
     assert_eq!(curve.len(), 2);
 }
+
+#[test]
+fn gaussian_filter_out_of_range_and_nan_return_zero() {
+    let filter = default_gaussian_filter();
+    assert_eq!(filter.evaluate(4.0), 0.0);
+    assert_eq!(filter.evaluate(-10.0), 0.0);
+    assert_eq!(filter.evaluate(f64::NAN), 0.0);
+    assert_eq!(filter.evaluate(f64::INFINITY), 0.0);
+
+    let tiny = GaussianFilter::new(1.0, 0.0, 10);
+    assert_eq!(tiny.evaluate(0.0), 0.0);
+    assert_eq!(tiny.evaluate(1.0), 0.0);
+}
+
+#[test]
+fn zero_filter_radius_and_nan_queries_return_finite_values() {
+    let mut curve = Function::new(0, 0.0);
+    curve.add_sample(0.0, 2.0);
+    curve.add_sample(1.0, 5.0);
+
+    assert_eq!(curve.sample_triangle(0.0), 2.0);
+    assert_eq!(curve.sample_triangle(0.5), 0.0);
+    assert_eq!(curve.sample_triangle(1.0), 5.0);
+    assert_eq!(curve.sample_triangle(f64::NAN), 0.0);
+
+    assert_eq!(curve.sample_gaussian(0.0), 2.0);
+    assert_eq!(curve.sample_gaussian(0.5), 0.0);
+    assert_eq!(curve.sample_gaussian(1.0), 5.0);
+    assert_eq!(curve.sample_gaussian(f64::NAN), 0.0);
+}

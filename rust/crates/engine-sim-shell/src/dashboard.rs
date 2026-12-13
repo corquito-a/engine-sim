@@ -631,8 +631,8 @@ impl Dashboard {
     /// fixed.
     pub fn draw(&self, frame: &mut Framebuffer, readout: &Readout, history: &History) {
         assert_eq!((frame.width(), frame.height()), (self.width, self.height));
-        if (self.width >= 960 && self.height >= 540)
-            || crate::responsive::compact(self.width, self.height)
+        if crate::responsive::layout_mode(self.width, self.height)
+            != crate::responsive::LayoutMode::Bars
         {
             self.draw_ivory(frame, readout, history);
             return;

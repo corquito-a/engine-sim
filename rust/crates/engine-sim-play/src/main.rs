@@ -74,6 +74,13 @@ impl Device {
     }
 }
 
+/// What the player should do after parsing arguments.
+enum Action {
+    Help,
+    AppState(Options),
+    Run(Play),
+}
+
 /// The command line, split into the player's own flags and the runner's.
 struct Play {
     device: Device,
@@ -82,33 +89,75 @@ struct Play {
     options: Options,
 }
 
+fn cli_flag_takes_value(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--seconds"
+            | "--fps"
+            | "--wav"
+            | "--csv"
+            | "--throttle"
+            | "--dyno"
+            | "--gear"
+            | "--clutch"
+            | "--shift"
+            | "--lift"
+            | "--starter"
+            | "--search"
+    )
+}
+
 impl Play {
-    fn parse(arguments: Vec<String>) -> Result<Self, String> {
+    fn parse_action(arguments: Vec<String>) -> Result<Action, String> {
         let mut rest = Vec::new();
         let mut null = false;
         let mut pacing = false;
         let mut device = false;
         let mut keys = false;
+        let mut help = false;
+        let mut expect_cli_value = false;
 
         for argument in arguments {
+            if expect_cli_value {
+                expect_cli_value = false;
+                rest.push(argument);
+                continue;
+            }
             match argument.as_str() {
                 "--null-device" => null = true,
                 "--pacing" => pacing = true,
                 "--device" => device = true,
                 "--keys" => keys = true,
-                "--help" | "-h" => {
-                    print(PLAY_USAGE);
-                    print(&usage("engine-sim-play"));
-                    std::process::exit(0);
+                "--help" | "-h" => help = true,
+                _ => {
+                    if !argument.contains('=') && cli_flag_takes_value(&argument) {
+                        expect_cli_value = true;
+                    }
+                    rest.push(argument);
                 }
-                _ => rest.push(argument),
             }
+        }
+
+        if help {
+            return Ok(Action::Help);
         }
 
         // Pacing is a property of the null sink: a speaker already paces itself,
         // and asking for both is a request for two clocks.
         if pacing && device {
             return Err("--pacing and --device are different clocks; pick one".to_string());
+        }
+
+        if null && device {
+            return Err("--null-device and --device are different sinks; pick one".to_string());
+        }
+
+        let options = Options::parse(rest)?;
+
+        // `--app-state` is a question about the script, not a run: every front end
+        // answers it the same way and exits, with or without a sink flag.
+        if options.app_state {
+            return Ok(Action::AppState(options));
         }
 
         let device = if pacing {
@@ -127,12 +176,27 @@ impl Play {
             );
         };
 
-        Ok(Play {
+        Ok(Action::Run(Play {
             device,
             pacing,
             keys,
-            options: Options::parse(rest)?,
-        })
+            options,
+        }))
+    }
+
+    #[cfg(test)]
+    fn parse(arguments: Vec<String>) -> Result<Self, String> {
+        match Self::parse_action(arguments)? {
+            Action::Help => {
+                print(PLAY_USAGE);
+                print(&usage("engine-sim-play"));
+                std::process::exit(0);
+            }
+            Action::AppState(_) => {
+                Err("--app-state does not configure a playback run".to_string())
+            }
+            Action::Run(play) => Ok(play),
+        }
     }
 }
 
@@ -165,23 +229,26 @@ fn main() -> ExitCode {
 }
 
 fn run(arguments: Vec<String>) -> Result<ExitCode, String> {
-    // `--app-state` is a question about the script, not a run: every front end
-    // answers it the same way and exits. It is answered before `Play::parse`,
-    // which refuses to go on without a sink.
-    if arguments.iter().any(|argument| argument == "--app-state") {
-        let options = Options::parse(arguments)?;
-        print(&engine_sim_cli::app_state(&options)?);
-        return Ok(ExitCode::SUCCESS);
-    }
-
-    let play = Play::parse(arguments)?;
+    let play = match Play::parse_action(arguments)? {
+        Action::Help => {
+            print(PLAY_USAGE);
+            print(&usage("engine-sim-play"));
+            return Ok(ExitCode::SUCCESS);
+        }
+        Action::AppState(options) => {
+            print(&engine_sim_cli::app_state(&options)?);
+            return Ok(ExitCode::SUCCESS);
+        }
+        Action::Run(play) => play,
+    };
     let options = play.options;
 
     let mut program = load(&options, &search_paths(&options))?;
     let mut simulator = build(&mut program, &options)?;
 
     let dropped = Arc::new(AtomicUsize::new(0));
-    let mut recorder = Recorder::new(make_sink(play.device, &dropped)?);
+    let mut recorder =
+        Recorder::with_recording(make_sink(play.device, &dropped)?, options.wav.is_some());
 
     let mut controller: Box<dyn Controller> = if play.keys {
         Box::new(keys::Keyboard::start(&options)?)
@@ -190,10 +257,12 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, String> {
     };
 
     let run = simulate(&mut simulator, &options, &mut recorder, &mut *controller);
-    let interrupted = controller.stop_requested();
-    // Restore raw terminal settings before diagnostics/file I/O, on both paths.
+    let interrupted =
+        controller.stop_requested() || run.stop_reason == engine_sim_cli::StopReason::Cancelled;
+    // Restore raw terminal settings and release audio sink before diagnostics/file I/O.
     drop(controller);
     if interrupted {
+        drop(recorder);
         eprintln!("\nengine-sim-play: interrupted, audio closed and terminal restored");
         return Ok(ExitCode::from(130));
     }
@@ -313,6 +382,27 @@ mod tests {
         };
         assert!(err.contains("--pacing and --device"));
 
+        let err = match Play::parse(vec![
+            "--null-device".into(),
+            "--device".into(),
+            "assets/main.mr".into(),
+        ]) {
+            Ok(_) => panic!("expected null/device conflict error"),
+            Err(err) => err,
+        };
+        assert!(err.contains("--null-device and --device"));
+
+        // Value-taking CLI options preserve values that happen to resemble player flags.
+        let p = Play::parse(vec![
+            "--null-device".into(),
+            "--wav".into(),
+            "--device".into(),
+            "assets/main.mr".into(),
+        ])
+        .unwrap();
+        assert_eq!(p.device, Device::Null);
+        assert_eq!(p.options.wav.as_deref(), Some("--device"));
+
         let default_res = Play::parse(vec!["assets/main.mr".into()]);
         if cfg!(feature = "alsa") {
             assert_eq!(default_res.unwrap().device, Device::Alsa);
@@ -322,6 +412,28 @@ mod tests {
                 Err(err) => err,
             };
             assert!(err.contains("--null-device"));
+        }
+    }
+
+    #[test]
+    fn app_state_with_player_flags_and_help_actions_parse_cleanly() {
+        assert!(matches!(
+            Play::parse_action(vec!["--app-state".into(), "--help".into()]).unwrap(),
+            Action::Help
+        ));
+        match Play::parse_action(vec![
+            "--null-device".into(),
+            "--keys".into(),
+            "assets/main.mr".into(),
+            "--app-state".into(),
+        ])
+        .unwrap()
+        {
+            Action::AppState(opts) => {
+                assert!(opts.app_state);
+                assert_eq!(opts.script, "assets/main.mr");
+            }
+            _ => panic!("expected Action::AppState"),
         }
     }
 

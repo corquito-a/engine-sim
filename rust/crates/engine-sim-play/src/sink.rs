@@ -79,6 +79,9 @@ impl PacedSink {
 
 impl AudioSink for PacedSink {
     fn write(&mut self, samples: &[i16]) -> usize {
+        if samples.is_empty() {
+            return 0;
+        }
         let accepted = samples.len();
         let block = Duration::from_secs_f64(accepted as f64 / SAMPLE_RATE);
 
@@ -128,14 +131,24 @@ impl AudioSink for PacedSink {
 pub struct Recorder {
     inner: Box<dyn AudioSink>,
     samples: Vec<i16>,
+    record_samples: bool,
     peak_latency: usize,
 }
 
 impl Recorder {
+    #[cfg(test)]
     pub fn new(inner: Box<dyn AudioSink>) -> Self {
+        Self::with_recording(inner, true)
+    }
+
+    /// Creates a recorder that optionally retains accepted samples in memory.
+    /// When `--wav` is not requested, retaining samples would grow unboundedly on
+    /// long interactive sessions for no consumer.
+    pub fn with_recording(inner: Box<dyn AudioSink>, record_samples: bool) -> Self {
         Self {
             inner,
             samples: Vec::new(),
+            record_samples,
             peak_latency: 0,
         }
     }
@@ -158,7 +171,9 @@ impl AudioSink for Recorder {
         // cheap end of not trusting that in a loop that must not panic.
         let accepted = self.inner.write(samples).min(samples.len());
 
-        self.samples.extend_from_slice(&samples[..accepted]);
+        if self.record_samples {
+            self.samples.extend_from_slice(&samples[..accepted]);
+        }
         self.peak_latency = self.peak_latency.max(self.inner.latency_samples());
 
         accepted
@@ -317,5 +332,18 @@ mod tests {
         sink.write(&block);
 
         assert_eq!(dropped.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn paced_sink_empty_write_does_not_count_as_dropped_and_discarding_recorder_keeps_peak() {
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let mut sink = PacedSink::new(Arc::clone(&dropped));
+        assert_eq!(sink.write(&[]), 0);
+        assert_eq!(dropped.load(Ordering::Relaxed), 0);
+
+        let mut recorder = Recorder::with_recording(Box::new(RisingLatency { queue: 0 }), false);
+        assert_eq!(recorder.write(&[1, 2, 3, 4]), 4);
+        assert!(recorder.samples().is_empty());
+        assert_eq!(recorder.peak_latency(), 100);
     }
 }

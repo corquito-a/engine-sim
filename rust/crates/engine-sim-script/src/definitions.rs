@@ -444,17 +444,23 @@ impl Arena {
     /// A port's *effective* type is not the definition it named but that
     /// definition's alias type: `[::string]` resolves to the `string`
     /// definition, whose alias output is declared `[::string_channel]`, and the
-    /// reference reports `string_channel`. The chain is followed recursively
-    /// with no cycle guard, exactly as the original does.
+    /// reference reports `string_channel`. Cycles return `definition` so
+    /// downstream resolution/expansion phases remain finite even when an invalid
+    /// circular alias reaches them.
     pub fn alias_type(&self, definition: StructureId) -> StructureId {
-        let Some(alias) = self.alias_output(definition) else {
-            return definition;
-        };
-
-        match self.type_definition(alias) {
-            Some(next) => self.alias_type(next),
-            None => definition,
+        let mut current = definition;
+        let mut visited = Vec::new();
+        while let Some(alias) = self.alias_output(current) {
+            let Some(next) = self.type_definition(alias) else {
+                return current;
+            };
+            if next == definition || next == current || visited.contains(&next) {
+                return definition;
+            }
+            visited.push(current);
+            current = next;
         }
+        current
     }
 
     /// `IrAttributeDefinition::getTypeDefinition` -- the alias type of the
@@ -626,6 +632,38 @@ mod tests {
 
         graph.arena.resolve_all_definitions();
         assert_eq!(graph.arena.errors().len(), 1);
+    }
+
+    #[test]
+    fn cyclic_alias_type_chains_terminate_without_stack_overflow() {
+        let mut self_cycle = graph(
+            &[("a.mr", "public node a { alias output __out [a]: 1; }\n")],
+            &[&[]],
+        );
+        self_cycle.arena.resolve_all_definitions();
+        let a_def = match self_cycle.arena.kind(self_cycle.units[0]) {
+            Kind::Unit(data) => data.definitions[0],
+            _ => panic!("not a unit"),
+        };
+        assert_eq!(self_cycle.arena.alias_type(a_def), a_def);
+
+        let mut pair_and_tail = graph(
+            &[(
+                "a.mr",
+                "public node c { alias output __out [a]: 1; }\n\
+                 public node a { alias output __out [b]: 1; }\n\
+                 public node b { alias output __out [a]: 1; }\n",
+            )],
+            &[&[]],
+        );
+        pair_and_tail.arena.resolve_all_definitions();
+        let defs = match pair_and_tail.arena.kind(pair_and_tail.units[0]) {
+            Kind::Unit(data) => data.definitions.clone(),
+            _ => panic!("not a unit"),
+        };
+        assert_eq!(pair_and_tail.arena.alias_type(defs[0]), defs[0]);
+        assert_eq!(pair_and_tail.arena.alias_type(defs[1]), defs[1]);
+        assert_eq!(pair_and_tail.arena.alias_type(defs[2]), defs[2]);
     }
 
     #[test]

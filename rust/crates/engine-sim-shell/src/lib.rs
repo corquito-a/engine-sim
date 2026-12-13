@@ -59,3 +59,11 @@ pub mod win32;
 pub use controls::{apply, Controls, KeyTracker};
 pub use dashboard::{Dashboard, Driven, History, Readout};
 pub use framebuffer::{Framebuffer, Rgba8};
+
+/// Surface subset passed into modal move/resize timer ticks so frames keep
+/// resizing and presenting without holding a borrow on the full shell host.
+pub trait FrameSurface {
+    fn client_size(&self) -> (usize, usize);
+    fn resize(&mut self, width: usize, height: usize) -> Result<(), String>;
+    fn present(&mut self, frame: &Framebuffer);
+}

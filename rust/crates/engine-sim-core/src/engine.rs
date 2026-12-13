@@ -70,6 +70,9 @@ pub fn place_rod(
 
     // (bank->m_x + bank->m_dx * s - p_x)^2 + (bank->m_y + bank->m_dy * s - p_y)^2 = L^2
     let a = bank.dx() * bank.dx() + bank.dy() * bank.dy();
+    if a <= 0.0 || !a.is_finite() {
+        return None;
+    }
     let b = -2.0 * bank.dx() * (p_x - bank.x()) - 2.0 * bank.dy() * (p_y - bank.y());
     let c = (p_x - bank.x()) * (p_x - bank.x()) + (p_y - bank.y()) * (p_y - bank.y())
         - rod.length * rod.length;
@@ -257,11 +260,17 @@ impl Engine {
 
     /// `Engine::getThrottlePlateAngle`
     pub fn get_throttle_plate_angle(&self) -> f64 {
+        if self.intakes.is_empty() {
+            return (1.0 - self.throttle_value) * (constants::PI / 2.0);
+        }
         (1.0 - self.intakes[0].throttle_plate_position()) * (constants::PI / 2.0)
     }
 
     /// `Engine::getManifoldPressure`
     pub fn get_manifold_pressure(&self) -> f64 {
+        if self.intakes.is_empty() {
+            return f64::NAN;
+        }
         let mut pressure_sum = 0.0;
         for intake in self.intakes.iter() {
             pressure_sum += intake.system.pressure();
@@ -275,7 +284,9 @@ impl Engine {
         if self.crankshafts.is_empty() {
             0.0
         } else {
-            bodies[self.crankshafts[0].body.get()].v_theta.abs()
+            bodies
+                .get(self.crankshafts[0].body.get())
+                .map_or(0.0, |b| b.v_theta.abs())
         }
     }
 
@@ -284,13 +295,20 @@ impl Engine {
         if self.crankshafts.is_empty() {
             0.0
         } else {
-            units::to_rpm(bodies[self.crankshafts[0].body.get()].v_theta).abs()
+            bodies
+                .get(self.crankshafts[0].body.get())
+                .map_or(0.0, |b| units::to_rpm(b.v_theta).abs())
         }
     }
 
     /// `Engine::isSpinningCw`
     pub fn is_spinning_cw(&self, bodies: &[RigidBody]) -> bool {
-        bodies[self.crankshafts[0].body.get()].v_theta <= 0.0
+        if self.crankshafts.is_empty() {
+            return true;
+        }
+        bodies
+            .get(self.crankshafts[0].body.get())
+            .is_none_or(|b| b.v_theta <= 0.0)
     }
 
     /// `Engine::getIntakeFlowRate`
@@ -376,10 +394,14 @@ impl Engine {
         if total_fuel == 0.0 {
             0.0
         } else {
-            (oxygen_molar_mass * total_oxygen)
-                / (total_fuel * octane_molar_mass
-                    + nitrogen_molar_mass * total_inert
-                    + oxygen_molar_mass * total_oxygen)
+            let denom = total_fuel * octane_molar_mass
+                + nitrogen_molar_mass * total_inert
+                + oxygen_molar_mass * total_oxygen;
+            if denom == 0.0 {
+                0.0
+            } else {
+                (oxygen_molar_mass * total_oxygen) / denom
+            }
         }
     }
 
@@ -401,7 +423,12 @@ impl Engine {
 
     /// `Engine::getTotalVolumeFuelConsumed`
     pub fn get_total_volume_fuel_consumed(&self) -> f64 {
-        self.get_total_fuel_mass_consumed() / self.fuel.density()
+        let density = self.fuel.density();
+        if density == 0.0 {
+            0.0
+        } else {
+            self.get_total_fuel_mass_consumed() / density
+        }
     }
 
     /// `Engine::update`
@@ -771,5 +798,37 @@ mod tests {
         engine.intakes[0].flow_rate = 0.85 * expected_theoretical;
         let ve = engine.get_volumetric_efficiency(&bodies);
         assert!((ve - 85.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn empty_or_unattached_engine_accessors_do_not_panic() {
+        use crate::fuel::FuelParameters;
+
+        let curve = Arc::new(Function::default());
+        let fuel = Arc::new(Fuel::new(FuelParameters {
+            molecular_mass: units::mass(114.23, units::G),
+            energy_density: 44.0e6,
+            density: 0.0,
+            turbulence_to_flame_speed_ratio: curve.clone(),
+            molecular_afr: 12.5,
+            burning_efficiency_randomness: 0.0,
+            max_burning_efficiency: 1.0,
+            max_dilution_effect: 1.0,
+            max_turbulence_effect: 1.0,
+            low_efficiency_attenuation: 0.0,
+        }));
+        let engine = Engine::new(
+            "empty".to_owned(),
+            fuel,
+            curve.clone(),
+            IgnitionModule::new(0, curve, 5000.0, 0.05),
+        );
+
+        assert!(engine.get_manifold_pressure().is_nan());
+        assert!((engine.get_throttle_plate_angle() - constants::PI / 2.0).abs() < 1e-12);
+        assert_eq!(engine.get_speed(&[]), 0.0);
+        assert_eq!(engine.get_rpm(&[]), 0.0);
+        assert!(engine.is_spinning_cw(&[]));
+        assert_eq!(engine.get_total_volume_fuel_consumed(), 0.0);
     }
 }

@@ -461,6 +461,9 @@ impl Simulator {
         };
 
         let a = bank.dx() * bank.dx() + bank.dy() * bank.dy();
+        if a <= 0.0 || !a.is_finite() || rod.length <= 0.0 || !rod.length.is_finite() {
+            return;
+        }
         let b = -2.0 * bank.dx() * (p_x - bank.x()) - 2.0 * bank.dy() * (p_y - bank.y());
         let c = (p_x - bank.x()) * (p_x - bank.x()) + (p_y - bank.y()) * (p_y - bank.y())
             - rod.length * rod.length;
@@ -588,6 +591,10 @@ impl Simulator {
             self.physics_processing_time = self.physics_processing_time * 0.98 + 0.02 * last_frame;
 
             return false;
+        }
+        if self.engine.crankshafts.is_empty() {
+            self.current_iteration += 1;
+            return true;
         }
 
         let timestep = self.get_timestep();
@@ -826,9 +833,13 @@ impl Simulator {
 
             let index = self.engine.exhausts[exhaust_index].index.max(0) as usize;
 
-            self.exhaust_flow_staging_buffer[index] += attenuation_sound
-                * (audio_volume * delayed_exhaust_pulse / cylinder_count as f64)
-                * (1.0 / (exhaust_length * exhaust_length));
+            if exhaust_length > 0.0 && exhaust_length.is_finite() {
+                if let Some(slot) = self.exhaust_flow_staging_buffer.get_mut(index) {
+                    *slot += attenuation_sound
+                        * (audio_volume * delayed_exhaust_pulse / cylinder_count as f64)
+                        * (1.0 / (exhaust_length * exhaust_length));
+                }
+            }
         }
 
         if self.async_audio() {
@@ -1033,7 +1044,10 @@ impl Simulator {
 
     /// `Dynamometer::getTorque` for the attached dynamometer.
     pub fn dyno_torque(&self) -> f64 {
-        self.solver.constraints[self.dyno_constraint].output_torque(&self.solver.bodies)
+        self.solver
+            .constraints
+            .get(self.dyno_constraint)
+            .map_or(0.0, |c| c.output_torque(&self.solver.bodies))
     }
 
     /// `Simulator::getFilteredDynoTorque`
@@ -1063,6 +1077,9 @@ impl Simulator {
 
     /// `PistonEngineSimulator::getAverageOutputSignal`
     pub fn get_average_output_signal(&self) -> f64 {
+        if self.engine.exhausts.is_empty() {
+            return f64::NAN;
+        }
         let mut sum = 0.0;
         for exhaust in self.engine.exhausts.iter() {
             sum += exhaust.system.pressure();
@@ -1082,9 +1099,11 @@ impl Simulator {
             self.road_error = self.set_rolling_road_enabled(enabled).err();
             return;
         }
-        if let Some(dyno) = self.solver.constraints[self.dyno_constraint]
-            .as_any_mut()
-            .downcast_mut::<Dynamometer>()
+        if let Some(dyno) = self
+            .solver
+            .constraints
+            .get_mut(self.dyno_constraint)
+            .and_then(|c| c.as_any_mut().downcast_mut::<Dynamometer>())
         {
             dyno.enabled = enabled;
         }
@@ -1095,9 +1114,11 @@ impl Simulator {
             self.set_rolling_road_hold(hold);
             return;
         }
-        if let Some(dyno) = self.solver.constraints[self.dyno_constraint]
-            .as_any_mut()
-            .downcast_mut::<Dynamometer>()
+        if let Some(dyno) = self
+            .solver
+            .constraints
+            .get_mut(self.dyno_constraint)
+            .and_then(|c| c.as_any_mut().downcast_mut::<Dynamometer>())
         {
             dyno.hold = hold;
         }
@@ -1115,18 +1136,22 @@ impl Simulator {
         if self.road_config.is_some() {
             return;
         }
-        if let Some(dyno) = self.solver.constraints[self.dyno_constraint]
-            .as_any_mut()
-            .downcast_mut::<Dynamometer>()
+        if let Some(dyno) = self
+            .solver
+            .constraints
+            .get_mut(self.dyno_constraint)
+            .and_then(|c| c.as_any_mut().downcast_mut::<Dynamometer>())
         {
             dyno.rotation_speed = speed;
         }
     }
 
     pub fn set_starter_enabled(&mut self, enabled: bool) {
-        if let Some(starter) = self.solver.constraints[self.starter_constraint]
-            .as_any_mut()
-            .downcast_mut::<StarterMotor>()
+        if let Some(starter) = self
+            .solver
+            .constraints
+            .get_mut(self.starter_constraint)
+            .and_then(|c| c.as_any_mut().downcast_mut::<StarterMotor>())
         {
             starter.enabled = enabled;
         }
@@ -1573,5 +1598,30 @@ mod tests {
         assert!(cam_ex[180].is_finite());
         assert!(cam_in[179].is_nan());
         assert!(cam_in[181].is_nan());
+    }
+
+    #[test]
+    fn empty_engine_simulator_step_and_controls_do_not_panic() {
+        let mut ignition = IgnitionModule::new(0, Arc::new(Function::new(4, 0.0)), 600.0, 0.5);
+        ignition.enabled = false;
+        let engine = Engine::new(
+            "empty".to_string(),
+            test_fuel(),
+            Arc::new(Function::new(4, 0.0)),
+            ignition,
+        );
+        let vehicle = Vehicle::default();
+        let tx = Transmission::new(vec![3.0], 100.0);
+        let mut sim = Simulator::new(engine, vehicle, tx);
+
+        sim.set_dyno_enabled(true);
+        sim.set_dyno_hold(true);
+        sim.set_dyno_rotation_speed(100.0);
+        sim.set_starter_enabled(true);
+        sim.change_gear(0);
+        assert_eq!(sim.dyno_torque(), 0.0);
+        assert!(sim.get_average_output_signal().is_nan());
+        sim.step(4);
+        assert_eq!(sim.current_iteration, 4);
     }
 }
