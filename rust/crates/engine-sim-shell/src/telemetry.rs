@@ -8,6 +8,13 @@ pub enum UnitSystem {
     Metric,
     Imperial,
 }
+const DYNO_ACTIONS: [DynoAction; 4] = [
+    DynoAction::Previous,
+    DynoAction::Next,
+    DynoAction::New,
+    DynoAction::Clear,
+];
+
 /// Desktop primary-plot plate width (`x = 12..12 + primary_width`), reserving
 /// ~1/3 of the middle row for the camshaft-degree pressure card.
 pub fn primary_width(collapsed: bool) -> i32 {
@@ -667,18 +674,14 @@ impl Telemetry {
         }
         let primary_w = primary_width(self.collapsed);
         if self.main == Channel::Dyno && p.pressed && (473..493).contains(&p.y) {
-            self.dyno_action = [
-                DynoAction::Previous,
-                DynoAction::Next,
-                DynoAction::New,
-                DynoAction::Clear,
-            ]
-            .into_iter()
-            .enumerate()
-            .find_map(|(i, action)| {
+            self.dyno_action = None;
+            for (i, action) in DYNO_ACTIONS.into_iter().enumerate() {
                 let (x, w) = dyno_button_rect(primary_w, i);
-                (x..x + w).contains(&p.x).then_some(action)
-            });
+                if (x..x + w).contains(&p.x) {
+                    self.dyno_action = Some(action);
+                    break;
+                }
+            }
             if self.dyno_action.is_some() {
                 self.cancel_drag();
                 return keys;
@@ -1275,15 +1278,7 @@ mod tests {
         for collapsed in [false, true] {
             ui.collapsed = collapsed;
             let primary_w = primary_width(collapsed);
-            for (i, action) in [
-                DynoAction::Previous,
-                DynoAction::Next,
-                DynoAction::New,
-                DynoAction::Clear,
-            ]
-            .into_iter()
-            .enumerate()
-            {
+            for (i, action) in DYNO_ACTIONS.into_iter().enumerate() {
                 let (bx, bw) = dyno_button_rect(primary_w, i);
                 ui.input(Pointer {
                     x: bx + bw / 2,
@@ -1401,10 +1396,8 @@ mod tests {
         assert_eq!(s.readout(Channel::Audio, &r, &h), Some(41.2));
         assert_eq!(s.readout(Channel::VolumetricEfficiency, &r, &h), Some(91.5));
         assert_eq!(s.readout(Channel::ExhaustTemperature, &r, &h), Some(100.0));
-        assert!(
-            (s.readout(Channel::IntakeFlow, &r, &h).unwrap() - 28.316846592 / 60.0).abs()
-                < 1e-12
-        );
+        let expected_flow = 28.316846592 / 60.0;
+        assert!((s.readout(Channel::IntakeFlow, &r, &h).unwrap() - expected_flow).abs() < 1e-12);
         assert_eq!(s.readout(Channel::SimFrequency, &r, &h), Some(20_000.0));
         assert_eq!(s.readout(Channel::Fps, &r, &h), Some(59.8));
         assert_eq!(Channel::SimFrequency.format_value(20_000.0), "20000 HZ");

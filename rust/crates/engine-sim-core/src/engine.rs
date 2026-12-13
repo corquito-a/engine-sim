@@ -325,8 +325,8 @@ impl Engine {
         let ambient_pressure = units::pressure(1.0, units::ATM);
         let ambient_temperature = units::celcius(25.0);
         let rpm = self.get_rpm(bodies).max(0.0);
-        let theoretical_air_per_rev =
-            0.5 * (ambient_pressure * self.displacement) / (constants::R * ambient_temperature);
+        let cyl_air = 0.5 * (ambient_pressure * self.displacement);
+        let theoretical_air_per_rev = cyl_air / (constants::R * ambient_temperature);
         let theoretical_air_per_sec = theoretical_air_per_rev * rpm / 60.0;
         let actual_air_per_sec = self.get_intake_flow_rate();
         if !actual_air_per_sec.is_finite() || !theoretical_air_per_sec.is_finite() {
@@ -754,9 +754,7 @@ mod tests {
         engine.exhausts.push(e1);
         assert!((engine.get_exhaust_temperature() - units::celcius(400.0)).abs() < 1e-6);
 
-        engine
-            .intakes
-            .push(Intake::new(&IntakeParameters::default()));
+        engine.intakes.push(Intake::new(&IntakeParameters::default()));
         assert!(engine.get_volumetric_efficiency(&bodies).is_nan());
 
         engine.displacement = units::volume(2.0, units::L);
@@ -765,10 +763,9 @@ mod tests {
         bodies[0].v_theta = units::rpm(3000.0);
         let ambient_pressure = units::pressure(1.0, units::ATM);
         let ambient_temperature = units::celcius(25.0);
-        let expected_theoretical = 0.5
-            * (ambient_pressure * engine.displacement)
-            / (constants::R * ambient_temperature)
-            * (3000.0 / 60.0);
+        let cyl_air = 0.5 * (ambient_pressure * engine.displacement);
+        let rev_air = cyl_air / (constants::R * ambient_temperature);
+        let expected_theoretical = rev_air * (3000.0 / 60.0);
         engine.intakes[0].flow_rate = 0.85 * expected_theoretical;
         assert!((engine.get_volumetric_efficiency(&bodies) - 85.0).abs() < 1e-9);
     }

@@ -13,7 +13,7 @@
 use std::collections::VecDeque;
 
 use engine_sim_app::settings::{ApplicationSettings, Configuration};
-use engine_sim_core::simulator::CAM_PRESSURE_SAMPLES;
+use engine_sim_core::simulator::{CamPressureTrace, CAM_PRESSURE_SAMPLES};
 use engine_sim_core::{units, Simulator};
 
 use crate::controls::Controls;
@@ -155,9 +155,8 @@ impl Readout {
                 f64::NAN
             }
         };
-        let volumetric_efficiency = simulator
-            .engine
-            .get_volumetric_efficiency(&simulator.solver.bodies);
+        let engine = &simulator.engine;
+        let volumetric_efficiency = engine.get_volumetric_efficiency(&simulator.solver.bodies);
         let latency = simulator.synthesizer_latency();
         let audio_queue_ms = if latency.is_finite() {
             latency * 1000.0
@@ -248,11 +247,8 @@ impl Readout {
 
     /// Attaches a real wall-clock measured FPS estimate (leaving invalid/non-positive values as NaN).
     pub fn with_fps(mut self, fps: f64) -> Self {
-        self.fps = if fps.is_finite() && fps > 0.0 {
-            fps
-        } else {
-            f64::NAN
-        };
+        let valid = fps.is_finite() && fps > 0.0;
+        self.fps = if valid { fps } else { f64::NAN };
         self
     }
 }
@@ -357,14 +353,8 @@ impl History {
         self.cam_angle_deg = angle_deg;
     }
 
-    pub fn cam_pressures(
-        &self,
-    ) -> (&[f64; CAM_PRESSURE_SAMPLES], &[f64; CAM_PRESSURE_SAMPLES], f64) {
-        (
-            &self.cam_intake_kpa,
-            &self.cam_exhaust_kpa,
-            self.cam_angle_deg,
-        )
+    pub fn cam_pressures(&self) -> (&CamPressureTrace, &CamPressureTrace, f64) {
+        (&self.cam_intake_kpa, &self.cam_exhaust_kpa, self.cam_angle_deg)
     }
 
     pub fn push(&mut self, readout: &Readout) {

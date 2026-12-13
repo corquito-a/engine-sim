@@ -30,6 +30,9 @@ pub const DYNO_TORQUE_SAMPLES: usize = 512;
 /// Number of 1-degree bins covering one full 360-degree camshaft cycle (720-degree 4-stroke crank cycle).
 pub const CAM_PRESSURE_SAMPLES: usize = 360;
 
+/// Fixed 360-degree camshaft-cycle pressure trace in kPa.
+pub type CamPressureTrace = [f64; CAM_PRESSURE_SAMPLES];
+
 /// `Simulator`
 /// The widest convolution pass the audio path asks for; `Synthesizer::render_block`
 /// uses the same number, so a block rendered on the worker batching is identical.
@@ -1159,16 +1162,8 @@ impl Simulator {
     /// manifold pressures in kPa (`NaN` for bins not yet sampled). Bin `180`
     /// corresponds to cylinder-0 Overlap TDC (`360` deg crank, `-180..+180` deg
     /// centered at Overlap TDC in the dashboard plot).
-    pub fn cam_pressure_traces(
-        &self,
-    ) -> (
-        &[f64; CAM_PRESSURE_SAMPLES],
-        &[f64; CAM_PRESSURE_SAMPLES],
-    ) {
-        (
-            &self.cam_intake_pressure_samples,
-            &self.cam_exhaust_pressure_samples,
-        )
+    pub fn cam_pressure_traces(&self) -> (&CamPressureTrace, &CamPressureTrace) {
+        (&self.cam_intake_pressure_samples, &self.cam_exhaust_pressure_samples)
     }
 
     fn record_cam_pressure_sample(&mut self) {
@@ -1180,9 +1175,8 @@ impl Simulator {
             return;
         }
         let n = CAM_PRESSURE_SAMPLES as i32;
-        let index =
-            ((CAM_PRESSURE_SAMPLES as f64 * cycle_angle / (4.0 * constants::PI)).floor() as i32)
-                .clamp(0, n - 1);
+        let raw_bin = (CAM_PRESSURE_SAMPLES as f64 * cycle_angle / (4.0 * constants::PI)).floor();
+        let index = (raw_bin as i32).clamp(0, n - 1);
         let intake_kpa = if self.engine.intakes.is_empty() {
             f64::NAN
         } else {
@@ -1195,11 +1189,8 @@ impl Simulator {
         };
 
         if self.last_cam_pressure_sample >= 0 && self.last_cam_pressure_sample != index {
-            let step_dir = if self.engine.is_spinning_cw(&self.solver.bodies) {
-                1
-            } else {
-                -1
-            };
+            let cw = self.engine.is_spinning_cw(&self.solver.bodies);
+            let step_dir = if cw { 1 } else { -1 };
             let delta = if step_dir > 0 {
                 (index - self.last_cam_pressure_sample).rem_euclid(n)
             } else {
@@ -1209,22 +1200,22 @@ impl Simulator {
                 let prev_idx = self.last_cam_pressure_sample as usize;
                 let prev_in = self.cam_intake_pressure_samples[prev_idx];
                 let prev_ex = self.cam_exhaust_pressure_samples[prev_idx];
+                let prev_sample = self.last_cam_pressure_sample;
                 for step in 1..delta {
                     let t = step as f64 / delta as f64;
-                    let bin =
-                        (self.last_cam_pressure_sample + step_dir * step).rem_euclid(n) as usize;
-                    self.cam_intake_pressure_samples[bin] =
-                        if prev_in.is_finite() && intake_kpa.is_finite() {
-                            prev_in + (intake_kpa - prev_in) * t
-                        } else {
-                            intake_kpa
-                        };
-                    self.cam_exhaust_pressure_samples[bin] =
-                        if prev_ex.is_finite() && exhaust_kpa.is_finite() {
-                            prev_ex + (exhaust_kpa - prev_ex) * t
-                        } else {
-                            exhaust_kpa
-                        };
+                    let bin = (prev_sample + step_dir * step).rem_euclid(n) as usize;
+                    let next_in = if prev_in.is_finite() && intake_kpa.is_finite() {
+                        prev_in + (intake_kpa - prev_in) * t
+                    } else {
+                        intake_kpa
+                    };
+                    let next_ex = if prev_ex.is_finite() && exhaust_kpa.is_finite() {
+                        prev_ex + (exhaust_kpa - prev_ex) * t
+                    } else {
+                        exhaust_kpa
+                    };
+                    self.cam_intake_pressure_samples[bin] = next_in;
+                    self.cam_exhaust_pressure_samples[bin] = next_ex;
                 }
             }
         }

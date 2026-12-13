@@ -457,24 +457,16 @@ fn channel_plot(
 impl Dashboard {
     fn draw_primary(&self, f: &mut Framebuffer, r: &Readout, history: &History, width: i32) {
         let units = self.telemetry.units;
-        plate(
-            f,
-            12,
-            466,
-            width,
-            214,
-            if self.telemetry.main == Channel::Dyno
-                && (r.rolling_road || history.dyno_wheel_points().next().is_some())
-            {
-                if width < 740 {
-                    "ROLLING ROAD"
-                } else {
-                    "ROLLING ROAD / CRANK + WHEEL"
-                }
-            } else {
-                self.telemetry.main.name()
-            },
-        );
+        let rolling = self.telemetry.main == Channel::Dyno
+            && (r.rolling_road || history.dyno_wheel_points().next().is_some());
+        let heading = if rolling && width < 740 {
+            "ROLLING ROAD"
+        } else if rolling {
+            "ROLLING ROAD / CRANK + WHEEL"
+        } else {
+            self.telemetry.main.name()
+        };
+        plate(f, 12, 466, width, 214, heading);
         if self.telemetry.view(self.telemetry.main).trace {
             channel_plot(
                 f,
@@ -658,8 +650,9 @@ impl Dashboard {
         let uw = console_font::width(1, unit);
         text(f, x + w - 12 - uw, 498, 1, unit);
 
-        let (mut raw_min, mut raw_max, mut has_samples) =
-            (f64::INFINITY, f64::NEG_INFINITY, false);
+        let mut raw_min = f64::INFINITY;
+        let mut raw_max = f64::NEG_INFINITY;
+        let mut has_samples = false;
         for &v in cam_in.iter().chain(cam_ex.iter()) {
             if v.is_finite() {
                 raw_min = raw_min.min(v);
@@ -723,13 +716,7 @@ impl Dashboard {
         let hi_lbl = instrument_number(disp_max, 0);
         let lo_lbl = instrument_number(disp_min, 0);
         text(f, (px - 3 - console_font::width(1, &hi_lbl)).max(x + 3), py, 1, &hi_lbl);
-        text(
-            f,
-            (px - 3 - console_font::width(1, &lo_lbl)).max(x + 3),
-            py + ph - 6,
-            1,
-            &lo_lbl,
-        );
+        text(f, (px - 3 - console_font::width(1, &lo_lbl)).max(x + 3), py + ph - 6, 1, &lo_lbl);
 
         if cam_deg.is_finite() {
             let cx = px + (crate::dashboard::fraction(cam_deg, 360.0) * pw as f64).round() as i32;
@@ -741,6 +728,10 @@ impl Dashboard {
         }
 
         if has_samples {
+            let y_of = |val: f64| {
+                let frac = crate::dashboard::fraction(val - min_kpa, max_kpa - min_kpa);
+                py + ph - (frac * ph as f64) as i32
+            };
             for (trace, col) in [(cam_ex, ACCENT), (cam_in, INTAKE_COL)] {
                 let mut prev: Option<(i32, i32)> = None;
                 for (deg, &val) in trace.iter().enumerate() {
@@ -749,9 +740,7 @@ impl Dashboard {
                         continue;
                     }
                     let tx = px + (deg as f64 / trace.len() as f64 * pw as f64).round() as i32;
-                    let ty = py + ph
-                        - (crate::dashboard::fraction(val - min_kpa, max_kpa - min_kpa)
-                            * ph as f64) as i32;
+                    let ty = y_of(val);
                     if let Some((ax, ay)) = prev {
                         f.line(ax, ay, tx, ty, col);
                     } else {
@@ -761,10 +750,7 @@ impl Dashboard {
                 }
                 if let Some((ax, ay)) = prev {
                     if trace[0].is_finite() {
-                        let y0 = py + ph
-                            - (crate::dashboard::fraction(trace[0] - min_kpa, max_kpa - min_kpa)
-                                * ph as f64) as i32;
-                        f.line(ax, ay, px + pw, y0, col);
+                        f.line(ax, ay, px + pw, y_of(trace[0]), col);
                     }
                 }
             }
@@ -772,13 +758,7 @@ impl Dashboard {
             text(f, px + 8, py + 10, 2, "NO CAM SAMPLES");
         }
 
-        for (deg, lbl) in [
-            (0, "-180"),
-            (90, "-90"),
-            (180, "0"),
-            (270, "+90"),
-            (360, "+180"),
-        ] {
+        for (deg, lbl) in [(0, "-180"), (90, "-90"), (180, "0"), (270, "+90"), (360, "+180")] {
             let lw = console_font::width(1, lbl);
             let lx = (px + deg * pw / 360 - lw / 2).clamp(x + 4, x + w - 4 - lw);
             text(f, lx, 647, 1, lbl);
@@ -964,13 +944,7 @@ impl Dashboard {
                     continue;
                 }
                 text(&mut panel, 2, top + 2, 2, ":");
-                text(
-                    &mut panel,
-                    22,
-                    top + 2,
-                    2,
-                    &console_font::elide(2, c.name(), 248),
-                );
+                text(&mut panel, 22, top + 2, 2, &console_font::elide(2, c.name(), 248));
                 if view.numeric {
                     text(
                         &mut panel,
@@ -1893,11 +1867,8 @@ mod tests {
         assert_eq!(&empty_cam.pixels()[notch_at..notch_at + 4], &INK.channels());
         let mut tdc_pulse = h.clone();
         for deg in 0..360 {
-            let intake = if (179..=181).contains(&deg) {
-                140.0
-            } else {
-                80.0
-            };
+            let in_tdc = (179..=181).contains(&deg);
+            let intake = if in_tdc { 140.0 } else { 80.0 };
             tdc_pulse.set_cam_pressure_bin(deg, intake, 100.0);
         }
         tdc_pulse.set_cam_angle_deg(180.0);
