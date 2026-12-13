@@ -171,3 +171,121 @@ impl Rng {
 fn _assert_constants() -> f64 {
     constants::R
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_fuel() -> Fuel {
+        let mut curve = Function::new(5, 6.0);
+        curve.add_sample(0.0, 1.0);
+        curve.add_sample(5.0, 3.5);
+        curve.add_sample(10.0, 6.0);
+        curve.add_sample(20.0, 11.0);
+        Fuel::new(FuelParameters {
+            molecular_mass: units::mass(100.0, units::G) / units::MOL,
+            energy_density: units::energy(48.1, units::KJ) / units::G,
+            density: units::mass(0.755, units::KG) / units::L,
+            turbulence_to_flame_speed_ratio: Arc::new(curve),
+            molecular_afr: 25.0,
+            burning_efficiency_randomness: 0.25,
+            max_burning_efficiency: 0.92,
+            max_dilution_effect: 1.5,
+            max_turbulence_effect: 2.0,
+            low_efficiency_attenuation: 0.4,
+        })
+    }
+
+    #[test]
+    fn fuel_parameters_getters_roundtrip() {
+        let fuel = test_fuel();
+        assert_eq!(
+            fuel.molecular_mass(),
+            units::mass(100.0, units::G) / units::MOL
+        );
+        assert_eq!(
+            fuel.energy_density(),
+            units::energy(48.1, units::KJ) / units::G
+        );
+        assert_eq!(fuel.density(), units::mass(0.755, units::KG) / units::L);
+        assert_eq!(fuel.molecular_afr(), 25.0);
+        assert_eq!(fuel.burning_efficiency_randomness(), 0.25);
+        assert_eq!(fuel.max_burning_efficiency(), 0.92);
+        assert_eq!(fuel.max_dilution_effect(), 1.5);
+        assert_eq!(fuel.max_turbulence_effect(), 2.0);
+        assert_eq!(fuel.low_efficiency_attenuation(), 0.4);
+        assert_eq!(fuel.turbulence_to_flame_speed_ratio().len(), 4);
+    }
+
+    #[test]
+    fn laminar_burning_velocity_peaks_at_reference_er_and_scales_with_state() {
+        let fuel = test_fuel();
+        let ref_afr = 1.21 * fuel.molecular_afr();
+        let s_l_ref = fuel.laminar_burning_velocity(
+            ref_afr,
+            units::kelvin(298.0),
+            units::pressure(1.0, units::ATM),
+        );
+        assert!(
+            (s_l_ref - units::distance(30.5, units::CM) / units::SEC).abs() < 1e-12,
+            "reference S_L at ER=1.21, 298 K, 1 atm should equal b_m = 0.305 m/s, got {s_l_ref}"
+        );
+
+        let lean = fuel.laminar_burning_velocity(
+            0.8 * fuel.molecular_afr(),
+            units::kelvin(298.0),
+            units::pressure(1.0, units::ATM),
+        );
+        let rich = fuel.laminar_burning_velocity(
+            1.6 * fuel.molecular_afr(),
+            units::kelvin(298.0),
+            units::pressure(1.0, units::ATM),
+        );
+        assert!(lean < s_l_ref && rich < s_l_ref);
+
+        let hot = fuel.laminar_burning_velocity(
+            ref_afr,
+            units::kelvin(600.0),
+            units::pressure(1.0, units::ATM),
+        );
+        let pressurized = fuel.laminar_burning_velocity(
+            ref_afr,
+            units::kelvin(298.0),
+            units::pressure(10.0, units::ATM),
+        );
+        assert!(hot > s_l_ref);
+        assert!(pressurized < s_l_ref);
+    }
+
+    #[test]
+    fn flame_speed_applies_turbulence_ratio_curve() {
+        let fuel = test_fuel();
+        let ref_afr = 1.21 * fuel.molecular_afr();
+        let t = units::kelvin(298.0);
+        let p = units::pressure(1.0, units::ATM);
+        let s_l = fuel.laminar_burning_velocity(ref_afr, t, p);
+        let turbulence = 5.0 * s_l;
+        let expected = fuel
+            .turbulence_to_flame_speed_ratio()
+            .sample_triangle(turbulence / s_l)
+            * s_l;
+        let actual = fuel.flame_speed(turbulence, ref_afr, t, p, 0.0, 0.0);
+        assert!((actual - expected).abs() < 1e-12);
+        assert!(actual > s_l);
+    }
+
+    #[test]
+    fn rng_is_deterministic_handles_zero_seed_and_stays_in_unit_interval() {
+        let mut a = Rng::new(0);
+        let mut b = Rng::default();
+        let mut c = Rng::new(42);
+        let seq_a: Vec<f64> = (0..256).map(|_| a.next_unit()).collect();
+        let seq_b: Vec<f64> = (0..256).map(|_| b.next_unit()).collect();
+        let seq_c: Vec<f64> = (0..256).map(|_| c.next_unit()).collect();
+
+        assert_eq!(seq_a, seq_b);
+        assert_ne!(seq_a, seq_c);
+        assert!(seq_a.iter().all(|&v| (0.0..=1.0).contains(&v)));
+        assert!(seq_c.iter().all(|&v| (0.0..=1.0).contains(&v)));
+    }
+}

@@ -51,6 +51,13 @@ pub use powf::powf;
 
 /// The seven functions, as methods, for code that is generic over the width.
 ///
+/// ```
+/// use engine_sim_maths::Maths;
+/// assert_eq!(Maths::sin(0.0_f64), 0.0);
+/// assert_eq!(Maths::powf(2.0_f64, 3.0), 8.0);
+/// assert_eq!(Maths::exp(0.0_f32), 1.0);
+/// ```
+///
 /// The trait exists because the inherent methods on `f32` and `f64` would win
 /// over a trait in scope, silently keeping the platform library. Every call site
 /// in the port therefore names the trait explicitly (`Maths::sin(x)`), which is
@@ -224,5 +231,73 @@ pub mod c {
     #[no_mangle]
     pub extern "C" fn powf(x: f32, y: f32) -> f32 {
         crate::powf(x, y)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn abi_marker_matches_constant() {
+        assert_eq!(engine_sim_maths_abi(), ABI);
+        assert_eq!(ABI, 2);
+    }
+
+    #[test]
+    fn maths_trait_f64_and_f32_match_c_shims_bit_for_bit() {
+        for &x in &[-1.5_f64, -0.7, -0.1, 0.0, 0.25, 0.75, 1.25, 3.14159] {
+            assert_eq!(Maths::sin(x).to_bits(), c::sin(x).to_bits());
+            assert_eq!(Maths::cos(x).to_bits(), c::cos(x).to_bits());
+            assert_eq!(Maths::tan(x).to_bits(), c::tan(x).to_bits());
+            assert_eq!(Maths::tanh(x).to_bits(), c::tanh(x).to_bits());
+            assert_eq!(Maths::exp(x).to_bits(), c::exp(x).to_bits());
+
+            let mut s64 = 0.0_f64;
+            let mut c64 = 0.0_f64;
+            c::sincos(x, &mut s64, &mut c64);
+            assert_eq!(s64.to_bits(), c::sin(x).to_bits());
+            assert_eq!(c64.to_bits(), c::cos(x).to_bits());
+
+            let xf = x as f32;
+            assert_eq!(Maths::sin(xf).to_bits(), c::sinf(xf).to_bits());
+            assert_eq!(Maths::cos(xf).to_bits(), c::cosf(xf).to_bits());
+            assert_eq!(Maths::tan(xf).to_bits(), c::tanf(xf).to_bits());
+            assert_eq!(Maths::tanh(xf).to_bits(), c::tanhf(xf).to_bits());
+            assert_eq!(Maths::exp(xf).to_bits(), c::expf(xf).to_bits());
+
+            let mut s32 = 0.0_f32;
+            let mut c32 = 0.0_f32;
+            c::sincosf(xf, &mut s32, &mut c32);
+            assert_eq!(s32.to_bits(), c::sinf(xf).to_bits());
+            assert_eq!(c32.to_bits(), c::cosf(xf).to_bits());
+        }
+
+        for &x in &[-1.0_f64, -0.5, 0.0, 0.5, 1.0] {
+            assert_eq!(Maths::acos(x).to_bits(), c::acos(x).to_bits());
+            let xf = x as f32;
+            assert_eq!(Maths::acos(xf).to_bits(), c::acosf(xf).to_bits());
+        }
+
+        for &(b, e) in &[(0.5_f64, 2.5), (2.0, -3.0), (10.0, 0.25), (1.001, 40.0)] {
+            assert_eq!(Maths::powf(b, e).to_bits(), c::pow(b, e).to_bits());
+            let bf = b as f32;
+            let ef = e as f32;
+            assert_eq!(Maths::powf(bf, ef).to_bits(), c::powf(bf, ef).to_bits());
+        }
+    }
+
+    #[test]
+    fn maths_boundary_and_domain_cases() {
+        assert_eq!(Maths::acos(1.0_f64), 0.0);
+        assert_eq!(Maths::acos(1.0_f32), 0.0);
+        assert!(Maths::acos(1.5_f64).is_nan());
+        assert!(Maths::acos(-1.5_f32).is_nan());
+        assert_eq!(Maths::exp(0.0_f64), 1.0);
+        assert_eq!(Maths::exp(0.0_f32), 1.0);
+        assert_eq!(Maths::tanh(100.0_f64), 1.0);
+        assert_eq!(Maths::tanh(-100.0_f64), -1.0);
+        assert_eq!(Maths::tanh(100.0_f32), 1.0);
+        assert_eq!(Maths::tanh(-100.0_f32), -1.0);
     }
 }

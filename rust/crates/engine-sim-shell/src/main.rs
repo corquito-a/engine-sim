@@ -308,6 +308,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         held: shell.hold.clone(),
         controls: controls_for(&options),
         frame_time: 1.0 / options.fps,
+        fps: FpsTracker::new(),
         ignored: Vec::new(),
     };
 
@@ -370,6 +371,36 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
+/// Measures real wall-clock frame presentation rate as an exponential moving average.
+struct FpsTracker {
+    last: Option<std::time::Instant>,
+    ema: Option<f64>,
+}
+
+impl FpsTracker {
+    fn new() -> Self {
+        Self {
+            last: None,
+            ema: None,
+        }
+    }
+
+    fn tick(&mut self) -> f64 {
+        let now = std::time::Instant::now();
+        if let Some(prev) = self.last.replace(now) {
+            let dt = now.duration_since(prev).as_secs_f64();
+            if dt.is_finite() && dt > 0.0 {
+                let inst = 1.0 / dt;
+                self.ema = Some(match self.ema {
+                    Some(prev_ema) => prev_ema * 0.9 + inst * 0.1,
+                    None => inst,
+                });
+            }
+        }
+        self.ema.unwrap_or(f64::NAN)
+    }
+}
+
 /// Renders one frame per simulation frame, for as long as `--frames` asks.
 struct HeadlessRenderer {
     dashboard: Dashboard,
@@ -386,6 +417,7 @@ struct HeadlessRenderer {
     held: Option<Vec<HeldKey>>,
     controls: engine_sim_shell::Controls,
     frame_time: f64,
+    fps: FpsTracker,
     ignored: Vec<engine_sim_shell::controls::Ignored>,
 }
 
@@ -423,9 +455,12 @@ impl Controller for HeadlessRenderer {
             return;
         }
 
-        let readout =
-            Readout::from_simulator(simulator, engine_time).driven(Driven::from(&self.controls));
+        let fps = self.fps.tick();
+        let readout = Readout::from_simulator(simulator, engine_time)
+            .driven(Driven::from(&self.controls))
+            .with_fps(fps);
         self.history.push(&readout);
+        self.history.update_cam_pressures(simulator);
         self.dashboard.schematic.update_pose(simulator);
         self.dashboard
             .draw(&mut self.frame, &readout, &self.history);
@@ -446,58 +481,139 @@ impl Controller for HeadlessRenderer {
     }
 }
 
-/// The window. Compiled only on Windows, where the two backends live; on any
-/// other target there is nothing to open, and the honest answer is the one
-/// function in this file that cannot pretend.
-#[cfg(not(windows))]
-fn windows_app(_rest: &[String], _width: usize, _height: usize) -> Result<(), String> {
-    Err(
-        "the window is Windows x64 only; use --headless --frames <n> --out <file.ppm>, \
-         which renders the same frames through the same dashboard"
-            .to_string(),
-    )
+#[cfg(any(windows, test))]
+trait ShellHost {
+    fn client_size(&self) -> (usize, usize);
+    fn supports_resize(&self) -> bool {
+        false
+    }
+    fn resize(&mut self, _width: usize, _height: usize) -> Result<(), String> {
+        Ok(())
+    }
+    fn configure_rolling_road(&self) -> bool {
+        false
+    }
+    fn open_audio(
+        &mut self,
+        sample_rate: u32,
+    ) -> Result<Box<dyn engine_sim_cli::AudioSink>, String>;
+    fn pump(&mut self) -> bool;
+    fn keys(&mut self) -> Vec<engine_sim_app::input::Key>;
+    fn input_dashboard(&mut self, dashboard: &mut Dashboard) -> Vec<engine_sim_app::input::Key>;
+    fn block_input_until_release(&mut self);
+    fn choose_engine(&mut self) -> Result<Option<String>, String>;
+    fn show_load_error(&mut self, message: &str);
+    fn present(&mut self, frame: &Framebuffer);
 }
 
-/// The frame loop, with a window in front of it and a sound card behind it.
-///
-/// The sequence is `engine_sim_cli::simulate`'s, line for line: a frame is
-/// `start_frame`, the steps it asks for, the audio block collected from the
-/// previous frame, `end_frame`, then the block this frame renders. Nothing about
-/// the order is the shell's invention, which is the point -- the audio the window
-/// plays is the audio `--wav` writes.
 #[cfg(windows)]
-fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), String> {
-    let mut options = Options::parse(rest.to_vec())?;
-    let mut program = load(&options, &search_paths(&options))?;
-    let mut simulator = build(&mut program, &options)?;
+struct Win32Host {
+    window: engine_sim_shell::win32::Window,
+}
 
-    // The application ships with the ignition off -- `ignition_module.cpp:15` sets
-    // `m_enabled = false` in the constructor -- and `A` is how it is turned on.
-    // `build()` turns it on because a headless run has no keyboard to press, so a
-    // window puts it back: otherwise the very first `A` would stop the engine.
-    simulator.engine.ignition.enabled = false;
+#[cfg(windows)]
+impl ShellHost for Win32Host {
+    fn client_size(&self) -> (usize, usize) {
+        self.window.client_size()
+    }
 
-    // The version is in the title bar: a screenshot and a bug report then say
-    // which build they came from without anyone having to be asked.
-    let title = format!("Engine Simulator {}", release_version());
-    let mut window = engine_sim_shell::win32::Window::open(&title, width, height)?;
+    fn supports_resize(&self) -> bool {
+        true
+    }
 
-    // Actual client dimensions (including resize/DPI differences) are followed
-    // transactionally at each frame boundary below.
+    fn resize(&mut self, width: usize, height: usize) -> Result<(), String> {
+        self.window.resize(width, height)
+    }
 
-    // A sound card is not a precondition. A machine with no output device -- a
-    // runner, a server, a laptop with the wrong default -- still gets the
-    // dashboard, and says so once instead of refusing to start.
-    let mut audio = match engine_sim_shell::waveout::WaveOutSink::open(44_100) {
+    fn configure_rolling_road(&self) -> bool {
+        true
+    }
+
+    fn open_audio(&mut self, sample_rate: u32) -> Result<Box<dyn AudioSink>, String> {
+        Ok(Box::new(engine_sim_shell::waveout::WaveOutSink::open(
+            sample_rate,
+        )?))
+    }
+
+    fn pump(&mut self) -> bool {
+        self.window.pump()
+    }
+
+    fn keys(&mut self) -> Vec<engine_sim_app::input::Key> {
+        self.window.keys()
+    }
+
+    fn input_dashboard(&mut self, dashboard: &mut Dashboard) -> Vec<engine_sim_app::input::Key> {
+        dashboard.input(self.window.pointer_pixels())
+    }
+
+    fn block_input_until_release(&mut self) {
+        self.window.block_input_until_release();
+    }
+
+    fn choose_engine(&mut self) -> Result<Option<String>, String> {
+        self.window.choose_engine()
+    }
+
+    fn show_load_error(&mut self, message: &str) {
+        self.window.show_load_error(message);
+    }
+
+    fn present(&mut self, frame: &Framebuffer) {
+        self.window.present(frame);
+    }
+}
+
+#[cfg(any(windows, test))]
+fn drain_opt_audio(
+    simulator: &mut Simulator,
+    audio: &mut Option<Box<dyn engine_sim_cli::AudioSink>>,
+) -> (usize, usize) {
+    match audio.as_mut() {
+        Some(sink) => engine_sim_shell::audio_output::drain_audio(simulator, Some(&mut **sink)),
+        None => engine_sim_shell::audio_output::drain_audio(simulator, None),
+    }
+}
+
+#[cfg(any(windows, test))]
+fn run_session<H: ShellHost>(
+    host: &mut H,
+    mut options: Options,
+    mut simulator: Simulator,
+    width: usize,
+    height: usize,
+    pace: bool,
+) -> Result<Vec<String>, String> {
+    let mut notes = Vec::new();
+    let mut log = |msg: String| {
+        print(&msg);
+        notes.push(msg);
+    };
+
+    if !host.supports_resize() {
+        let (client_width, client_height) = host.client_size();
+        if (client_width, client_height) != (width, height) {
+            log(format!(
+                "window    client area is {client_width}x{client_height}, not {width}x{height}: \
+                 the dashboard is cropped to what fits\n"
+            ));
+        }
+    }
+
+    let mut audio = match host.open_audio(44_100) {
         Ok(sink) => Some(sink),
         Err(error) => {
-            print(&format!("no sound card: {error}\n"));
+            log(format!("no sound card: {error}\n"));
             None
         }
     };
 
+    if host.configure_rolling_road() {
+        simulator
+            .configure_rolling_road(engine_sim_core::rolling_road::RollingRoadConfig::default())?;
+    }
+
     let colours = Colours::default_palette();
-    simulator.configure_rolling_road(engine_sim_core::rolling_road::RollingRoadConfig::default())?;
     let mut dashboard = Dashboard::new(width, height, colours)
         .with_engine(&simulator)
         .with_engine_name(&options.script);
@@ -505,13 +621,10 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     let mut history = History::for_dashboard(options.fps);
     let mut controls = controls_for(&options);
 
-    // `build` checks `--gear` for range but leaves the shift to the loop, which a
-    // window does not have: it starts in the gear you asked for.
     if let Some(gear) = options.gear {
         simulator.change_gear(gear as i32 - 1);
     }
 
-    // The bindings a control surface will not run, said once rather than silently.
     let mut reported: Vec<engine_sim_shell::controls::Ignored> = Vec::new();
 
     let frame_time = 1.0 / options.fps;
@@ -519,11 +632,11 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
     let opened = std::time::Instant::now();
     let mut frames = 0usize;
     let mut animation_clock = std::time::Instant::now();
+    let mut fps_tracker = FpsTracker::new();
     let mut audio_samples = 0usize;
     let mut audio_queued = 0usize;
-
-    // Opt-in only. The harness supplies a new path and a bounded duration.
     let mut native_profile = native_profile::NativeProfile::from_env()?;
+
     loop {
         if native_profile.as_ref().is_some_and(|p| p.finished()) {
             break;
@@ -533,24 +646,24 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
         let mut profile_frame = native_profile.as_ref().map(|p| p.begin(started));
         let samples_before = audio_samples;
         let queued_before = audio_queued;
-        if !window.pump() {
+        if !host.pump() {
             break;
         }
-        // Resize only after the message pump, at a frame boundary. Keep the
-        // existing telemetry/history/engine state; never stretch a stale DIB.
-        let (client_width, client_height) = window.client_size();
-        if client_width >= 64
-            && client_height >= 64
-            && (client_width, client_height) != (frame.width(), frame.height())
-        {
-            window.resize(client_width, client_height)?;
-            frame = Framebuffer::new(client_width, client_height);
-            dashboard.resize(client_width, client_height);
+        if host.supports_resize() {
+            let (client_width, client_height) = host.client_size();
+            if client_width >= 64
+                && client_height >= 64
+                && (client_width, client_height) != (frame.width(), frame.height())
+            {
+                host.resize(client_width, client_height)?;
+                frame = Framebuffer::new(client_width, client_height);
+                dashboard.resize(client_width, client_height);
+            }
         }
         frames += 1;
 
-        let mut held = window.keys();
-        for key in dashboard.input(window.pointer_pixels()) {
+        let mut held = host.keys();
+        for key in host.input_dashboard(&mut dashboard) {
             if !held.contains(&key) {
                 held.push(key);
             }
@@ -571,10 +684,10 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
             let selected = if experiment_request.is_some() {
                 Ok(Some(options.script.clone()))
             } else if let Some(path) = recent {
-                window.block_input_until_release();
+                host.block_input_until_release();
                 Ok(Some(path))
             } else {
-                window.choose_engine()
+                host.choose_engine()
             };
             let experiments = experiment_request.unwrap_or(dashboard.telemetry.applied_experiments);
             match selected {
@@ -585,11 +698,13 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
                     experiments.corrected_delay,
                 ) {
                     Ok(mut prepared) => {
-                        if let Err(error) = prepared.simulator.configure_rolling_road(
-                            engine_sim_core::rolling_road::RollingRoadConfig::default(),
-                        ) {
-                            print(&format!("cannot configure rolling road: {error}\n"));
-                            continue;
+                        if host.configure_rolling_road() {
+                            if let Err(error) = prepared.simulator.configure_rolling_road(
+                                engine_sim_core::rolling_road::RollingRoadConfig::default(),
+                            ) {
+                                log(format!("cannot configure rolling road: {error}\n"));
+                                continue;
+                            }
                         }
                         if let Some(mut old) = audio.take() {
                             old.close();
@@ -604,27 +719,27 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
                             .with_engine(&simulator)
                             .with_engine_name(&options.script);
                         dashboard.telemetry.advance_cover(false, 1.);
-                        audio = match engine_sim_shell::waveout::WaveOutSink::open(44_100) {
+                        audio = match host.open_audio(44_100) {
                             Ok(sink) => Some(sink),
                             Err(error) => {
-                                print(&format!("no sound card after reload: {error}\n"));
+                                log(format!("no sound card after reload: {error}\n"));
                                 None
                             }
                         };
-                        print(&format!(
+                        log(format!(
                             "loaded    {} (ignition off, neutral)\n",
                             options.script
                         ));
                     }
                     Err(error) => {
-                        print(&format!("engine load failed: {error}\n"));
-                        window.show_load_error(&error);
+                        log(format!("engine load failed: {error}\n"));
+                        host.show_load_error(&error);
                     }
                 },
                 Ok(None) => {}
                 Err(error) => {
-                    print(&format!("engine picker failed: {error}\n"));
-                    window.show_load_error(&error);
+                    log(format!("engine picker failed: {error}\n"));
+                    host.show_load_error(&error);
                 }
             }
             continue;
@@ -638,7 +753,7 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
                 continue;
             }
             if !reported.iter().any(|seen| seen.key == item.key) {
-                print(&format!(
+                log(format!(
                     "note: {:?} is bound to {:?}, which this shell does not do\n",
                     item.key, item.action
                 ));
@@ -659,10 +774,7 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
             p.mark(1);
         }
         simulator.collect_audio_block();
-        let (read, queued) = engine_sim_shell::audio_output::drain_audio(
-            &mut simulator,
-            audio.as_mut().map(|sink| sink as &mut dyn AudioSink),
-        );
+        let (read, queued) = drain_opt_audio(&mut simulator, &mut audio);
         audio_samples += read;
         audio_queued += queued;
         if let Some(p) = profile_frame.as_mut() {
@@ -675,10 +787,7 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
 
         let produced = simulator.render_audio_block();
         if !options.async_audio {
-            let (read, queued) = engine_sim_shell::audio_output::drain_audio(
-                &mut simulator,
-                audio.as_mut().map(|sink| sink as &mut dyn AudioSink),
-            );
+            let (read, queued) = drain_opt_audio(&mut simulator, &mut audio);
             audio_samples += read;
             audio_queued += queued;
         }
@@ -689,9 +798,12 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
 
         engine_time += steps as f64 * simulator.get_timestep();
 
-        let readout =
-            Readout::from_simulator(&simulator, engine_time).driven(Driven::from(&controls));
+        let fps = fps_tracker.tick();
+        let readout = Readout::from_simulator(&simulator, engine_time)
+            .driven(Driven::from(&controls))
+            .with_fps(fps);
         history.push(&readout);
+        history.update_cam_pressures(&simulator);
         dashboard.schematic.update_pose(&simulator);
         dashboard
             .telemetry
@@ -705,26 +817,17 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
             p.mark(5);
         }
 
-        window.present(&frame);
+        host.present(&frame);
         dashboard.note_frame_presented();
         if let Some(p) = profile_frame.as_mut() {
             p.mark(6);
         }
 
-        // Real time, by the clock, whatever the sound card is doing.
-        //
-        // This was conditional on there being *no* device -- the reasoning being
-        // that the queue paces the loop by itself and a sleep on top would starve
-        // it. That is backwards: a frame produces as much audio as it lasts, so
-        // sleeping to sixty a second keeps the queue where it started, and leaving
-        // the sleep to the queue makes the loop run four frames as fast as it can
-        // and then stop for four frames' worth of audio -- a window that updates
-        // in little bursts and audio that is permanently one queue behind. The
-        // queue is still a bound: `write` blocks when it is full, which is what
-        // keeps a fast machine from running away.
-        let spent = started.elapsed().as_secs_f64();
-        if spent < frame_time {
-            std::thread::sleep(std::time::Duration::from_secs_f64(frame_time - spent));
+        if pace {
+            let spent = started.elapsed().as_secs_f64();
+            if spent < frame_time {
+                std::thread::sleep(std::time::Duration::from_secs_f64(frame_time - spent));
+            }
         }
 
         if let Some(mut sample) = profile_frame {
@@ -749,23 +852,14 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
         profile.flush()?;
     }
 
-    // The block that was dispatched before the loop ended is part of the run, so
-    // it is collected and played rather than cut off: `engine_sim_cli::simulate`
-    // ends the same way.
     simulator.collect_audio_block();
-    let (read, queued) = engine_sim_shell::audio_output::drain_audio(
-        &mut simulator,
-        audio.as_mut().map(|sink| sink as &mut dyn AudioSink),
-    );
+    let (read, queued) = drain_opt_audio(&mut simulator, &mut audio);
     audio_samples += read;
     audio_queued += queued;
 
-    // How the loop kept up, said at the point the window closes. It is the number
-    // a report about stuttering needs, and the loop is the only thing that can
-    // measure it.
     let elapsed = opened.elapsed().as_secs_f64();
     if frames > 0 && elapsed > 0.0 {
-        print(&format!(
+        log(format!(
             "window    {} frames in {:.1} s ({:.1} fps); engine {:.2} s\n",
             frames,
             elapsed,
@@ -774,28 +868,67 @@ fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), Strin
         ));
     }
     if audio_queued < audio_samples {
-        print(&format!(
+        log(format!(
             "audio     {} of {} samples were not queued: the device was not keeping up\n",
             audio_samples - audio_queued,
             audio_samples
         ));
     }
-
-    finish(audio, &simulator)
-}
-
-#[cfg(windows)]
-fn finish(
-    audio: Option<engine_sim_shell::waveout::WaveOutSink>,
-    simulator: &Simulator,
-) -> Result<(), String> {
     if let Some(mut audio) = audio {
         audio.close();
     }
-    print(&format!(
+    log(format!(
         "rendered {:.2} s of engine time\n",
         simulator.rendered_samples() as f64 / 44_100.0
     ));
+    Ok(notes)
+}
+
+/// The window. Compiled only on Windows, where the two backends live; on any
+/// other target there is nothing to open, and the honest answer is the one
+/// function in this file that cannot pretend.
+#[cfg(not(windows))]
+fn windows_app(_rest: &[String], _width: usize, _height: usize) -> Result<(), String> {
+    Err(
+        "the window is Windows x64 only; use --headless --frames <n> --out <file.ppm>, \
+         which renders the same frames through the same dashboard"
+            .to_string(),
+    )
+}
+
+/// The frame loop, with a window in front of it and a sound card behind it.
+///
+/// The sequence is `engine_sim_cli::simulate`'s, line for line: a frame is
+/// `start_frame`, the steps it asks for, the audio block collected from the
+/// previous frame, `end_frame`, then the block this frame renders. Nothing about
+/// the order is the shell's invention, which is the point -- the audio the window
+/// plays is the audio `--wav` writes.
+#[cfg(windows)]
+fn windows_app(rest: &[String], width: usize, height: usize) -> Result<(), String> {
+    let options = Options::parse(rest.to_vec())?;
+    let mut program = load(&options, &search_paths(&options))?;
+    let mut simulator = build(&mut program, &options)?;
+
+    // The application ships with the ignition off -- `ignition_module.cpp:15` sets
+    // `m_enabled = false` in the constructor -- and `A` is how it is turned on.
+    // `build()` turns it on because a headless run has no keyboard to press, so a
+    // window puts it back: otherwise the very first `A` would stop the engine.
+    simulator.engine.ignition.enabled = false;
+
+    // The version is in the title bar: a screenshot and a bug report then say
+    // which build they came from without anyone having to be asked.
+    let title = format!("Engine Simulator {}", release_version());
+    let window = engine_sim_shell::win32::Window::open(&title, width, height)?;
+    let mut host = Win32Host { window };
+    let _ = run_session(&mut host, options, simulator, width, height, true)?;
+    finish(None)
+}
+
+#[cfg(windows)]
+fn finish(audio: Option<engine_sim_shell::waveout::WaveOutSink>) -> Result<(), String> {
+    if let Some(mut audio) = audio {
+        audio.close();
+    }
     Ok(())
 }
 
@@ -1128,6 +1261,7 @@ mod tests {
             ]),
             controls: controls_for(&options),
             frame_time: 1.0 / 60.0,
+            fps: FpsTracker::new(),
             ignored: Vec::new(),
         };
         let mut sim = fixture::simulator();
@@ -1308,5 +1442,201 @@ mod tests {
             "empty entries are skipped"
         );
         assert!(parse_hold("NOTAKEY").is_err(), "no such key");
+    }
+
+    struct FakeAudio {
+        accept_limit: usize,
+        closed: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl engine_sim_cli::AudioSink for FakeAudio {
+        fn write(&mut self, samples: &[i16]) -> usize {
+            samples.len().min(self.accept_limit)
+        }
+        fn latency_samples(&self) -> usize {
+            0
+        }
+        fn close(&mut self) {
+            self.closed
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    struct ScriptedHost {
+        client: (usize, usize),
+        frames_left: usize,
+        keys_seq: std::collections::VecDeque<Vec<engine_sim_app::input::Key>>,
+        pointer_seq: std::collections::VecDeque<engine_sim_shell::telemetry::Pointer>,
+        pick_result: Option<Result<Option<String>, String>>,
+        audio_ok: bool,
+        audio_accept: usize,
+        audio_opens: usize,
+        audio_closes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        presented: usize,
+        errors: Vec<String>,
+        blocked: usize,
+    }
+
+    impl ScriptedHost {
+        fn new(frames: usize) -> Self {
+            Self {
+                client: (960, 540),
+                frames_left: frames,
+                keys_seq: Default::default(),
+                pointer_seq: Default::default(),
+                pick_result: None,
+                audio_ok: true,
+                audio_accept: usize::MAX,
+                audio_opens: 0,
+                audio_closes: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                presented: 0,
+                errors: Vec::new(),
+                blocked: 0,
+            }
+        }
+    }
+
+    impl ShellHost for ScriptedHost {
+        fn client_size(&self) -> (usize, usize) {
+            self.client
+        }
+        fn open_audio(
+            &mut self,
+            _sample_rate: u32,
+        ) -> Result<Box<dyn engine_sim_cli::AudioSink>, String> {
+            self.audio_opens += 1;
+            if self.audio_ok {
+                Ok(Box::new(FakeAudio {
+                    accept_limit: self.audio_accept,
+                    closed: std::sync::Arc::clone(&self.audio_closes),
+                }))
+            } else {
+                Err("no audio device".to_string())
+            }
+        }
+        fn pump(&mut self) -> bool {
+            if self.frames_left == 0 {
+                false
+            } else {
+                self.frames_left -= 1;
+                true
+            }
+        }
+        fn keys(&mut self) -> Vec<engine_sim_app::input::Key> {
+            self.keys_seq.pop_front().unwrap_or_default()
+        }
+        fn input_dashboard(
+            &mut self,
+            dashboard: &mut Dashboard,
+        ) -> Vec<engine_sim_app::input::Key> {
+            let p = self.pointer_seq.pop_front().unwrap_or_default();
+            dashboard.telemetry.input(p)
+        }
+        fn block_input_until_release(&mut self) {
+            self.blocked += 1;
+        }
+        fn choose_engine(&mut self) -> Result<Option<String>, String> {
+            self.pick_result.take().unwrap_or(Ok(None))
+        }
+        fn show_load_error(&mut self, message: &str) {
+            self.errors.push(message.to_string());
+        }
+        fn present(&mut self, _frame: &Framebuffer) {
+            self.presented += 1;
+        }
+    }
+
+    #[test]
+    fn interactive_session_reports_dpi_audio_shortfall_and_quit() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let script = root.join("assets/main.mr");
+        let (options, sim) = if script.is_file() {
+            let mut opts = Options::parse(vec![
+                script.to_string_lossy().into_owned(),
+                "--search".into(),
+                root.join("es").to_string_lossy().into_owned(),
+                "--search".into(),
+                root.join("assets").to_string_lossy().into_owned(),
+            ])
+            .unwrap();
+            opts.fps = 60.0;
+            let mut program = load(&opts, &search_paths(&opts)).unwrap();
+            let sim = build(&mut program, &opts).unwrap();
+            (opts, sim)
+        } else {
+            let mut opts = Options::parse(vec!["assets/main.mr".into()]).unwrap();
+            opts.fps = 60.0;
+            (opts, fixture::simulator())
+        };
+        let mut host = ScriptedHost::new(6);
+        host.client = (800, 500);
+        host.audio_accept = 0;
+        host.keys_seq.push_back(vec![]);
+        host.keys_seq.push_back(vec![]);
+        host.keys_seq
+            .push_back(vec![engine_sim_app::input::Key::Escape]);
+        let notes = run_session(&mut host, options, sim, 960, 540, false).unwrap();
+        assert_eq!(host.presented, 3);
+        assert_eq!(
+            host.audio_closes.load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
+        assert!(notes.iter().any(|n| n.contains("800x500, not 960x540")));
+        if script.is_file() {
+            assert!(notes.iter().any(|n| n.contains("not keeping up")));
+        }
+        assert!(notes.iter().any(|n| n.contains("rendered ")));
+    }
+
+    #[test]
+    fn interactive_session_preserves_state_on_failed_reload_and_reloads_cleanly() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let script = root.join("assets/main.mr");
+        if !script.is_file() {
+            return;
+        }
+        let args = vec![
+            script.to_string_lossy().into_owned(),
+            "--search".into(),
+            root.join("es").to_string_lossy().into_owned(),
+            "--search".into(),
+            root.join("assets").to_string_lossy().into_owned(),
+        ];
+        let mut options = Options::parse(args.clone()).unwrap();
+        options.fps = 60.0;
+        let mut program = load(&options, &search_paths(&options)).unwrap();
+        let sim = build(&mut program, &options).unwrap();
+
+        let mut host = ScriptedHost::new(3);
+        let mut click = engine_sim_shell::telemetry::Pointer::default();
+        click.x = 1100;
+        click.y = 85;
+        click.pressed = true;
+        click.down = true;
+        host.pointer_seq.push_back(click);
+        host.pick_result = Some(Ok(Some("/nonexistent/missing_engine.mr".to_string())));
+
+        let notes = run_session(&mut host, options, sim, 960, 540, false).unwrap();
+        assert_eq!(host.errors.len(), 1);
+        assert!(notes.iter().any(|n| n.contains("engine load failed:")));
+        assert_eq!(host.presented, 2);
+
+        let mut options2 = Options::parse(args).unwrap();
+        options2.fps = 60.0;
+        let mut program2 = load(&options2, &search_paths(&options2)).unwrap();
+        let sim2 = build(&mut program2, &options2).unwrap();
+        let mut host2 = ScriptedHost::new(3);
+        host2.pointer_seq.push_back(click);
+        host2.pick_result = Some(Ok(Some(script.to_string_lossy().into_owned())));
+        let notes2 = run_session(&mut host2, options2, sim2, 960, 540, false).unwrap();
+        assert!(host2.errors.is_empty());
+        assert_eq!(host2.audio_opens, 2);
+        assert_eq!(
+            host2
+                .audio_closes
+                .load(std::sync::atomic::Ordering::Relaxed),
+            2
+        );
+        assert!(notes2.iter().any(|n| n.contains("loaded    ")));
     }
 }

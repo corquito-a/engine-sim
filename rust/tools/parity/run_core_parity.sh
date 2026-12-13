@@ -69,9 +69,25 @@ echo "== running =="
 
 if diff -q "$WORK/cpp.txt" "$WORK/rust.txt" >/dev/null; then
     echo "PASS: $(wc -l < "$WORK/cpp.txt") checkpoints bit-identical ($STEPS steps)"
-    [ "$KEEP" = "--keep" ] || rm -rf "$WORK"
 else
     echo "FAIL: $(diff "$WORK/cpp.txt" "$WORK/rust.txt" | grep -c '^<') mismatches"
     diff "$WORK/cpp.txt" "$WORK/rust.txt" | head -20
+    exit 1
+fi
+
+echo "== running (PARITY_DYNO=1, 500 steps) =="
+DYNO_STEPS=500
+if [ "$STEPS" -lt "$DYNO_STEPS" ]; then
+    DYNO_STEPS="$STEPS"
+fi
+PARITY_DYNO=1 "$WORK/core_reference" "$DYNO_STEPS" > "$WORK/cpp_dyno.txt"
+PARITY_DYNO=1 "$RUST_DIR/target/release/examples/core_trace" "$DYNO_STEPS" > "$WORK/rust_dyno.txt"
+
+if diff -q "$WORK/cpp_dyno.txt" "$WORK/rust_dyno.txt" >/dev/null; then
+    echo "PASS (dyno): $(wc -l < "$WORK/cpp_dyno.txt") checkpoints bit-identical ($DYNO_STEPS steps)"
+    [ "$KEEP" = "--keep" ] || rm -rf "$WORK"
+else
+    echo "FAIL (dyno): $(diff "$WORK/cpp_dyno.txt" "$WORK/rust_dyno.txt" | grep -c '^<') mismatches"
+    diff "$WORK/cpp_dyno.txt" "$WORK/rust_dyno.txt" | head -20
     exit 1
 fi

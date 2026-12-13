@@ -51,8 +51,8 @@ impl RollingRoadConfig {
         Ok(self)
     }
     pub fn equivalent_mass(self, tyre_radius: f64) -> f64 {
-        self.roller_inertia_kg_m2 / self.roller_radius_m.powi(2)
-            + self.driven_wheel_inertia_kg_m2 / tyre_radius.powi(2)
+        self.roller_inertia_kg_m2 / (self.roller_radius_m * self.roller_radius_m)
+            + self.driven_wheel_inertia_kg_m2 / (tyre_radius * tyre_radius)
     }
 }
 
@@ -499,10 +499,10 @@ impl Simulator {
             m.absorber_work += -brake * wv * dt;
             let delta =
                 0.5 * (driven * driven - s.driven_omega * s.driven_omega) * s.factor * s.factor;
-            m.wheel_delta_energy +=
-                delta * config.driven_wheel_inertia_kg_m2 / self.vehicle.tire_radius.powi(2);
-            m.roller_delta_energy +=
-                delta * config.roller_inertia_kg_m2 / config.roller_radius_m.powi(2);
+            let r_tire = self.vehicle.tire_radius;
+            let r_roll = config.roller_radius_m;
+            m.wheel_delta_energy += delta * config.driven_wheel_inertia_kg_m2 / (r_tire * r_tire);
+            m.roller_delta_energy += delta * config.roller_inertia_kg_m2 / (r_roll * r_roll);
         }
     }
 }

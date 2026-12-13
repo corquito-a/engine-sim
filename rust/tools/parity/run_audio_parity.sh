@@ -20,7 +20,7 @@
 #           coasts back down through every region in reverse, under closed
 #           throttle: the overrun path a coasting car spends its time in.
 #
-# Each of the 39 renders is compared three ways:
+# Each of the 51 renders is compared three ways:
 #
 #   1. the port against the reference, line for line -- the whole trace, not only
 #      its audio, because a change that alters the sound usually alters what led
@@ -120,14 +120,21 @@ ENGINES=(
     atg-video-2_11_merlin_v12
 )
 
-# Distinct layouts (I6, odd-fire V6, cross-plane V8, V10, 65-degree V12)
-# verified with a 1 s wide-open pull so audio parity spans every topology.
+# Distinct layouts and remaining standalone assets verified with a 1 s
+# wide-open pull so audio parity spans all 25 repository engines.
 TOPOLOGY_PULL_ENGINES=(
+    atg-video-2_02_subaru_ej25_uh
     atg-video-2_03_2jz
     atg-video-2_05_odd_fire_v6
+    atg-video-2_06_even_fire_v6
     atg-video-2_07_gm_ls
     atg-video-2_10_lfa_v10
     atg-video-2_12_ferrari_412_t2
+    audi_i5
+    bmw_M52B28
+    chevrolet_chev_truck_454
+    chevrolet_engine_03_for_e1
+    kohler_kohler_ch750
 )
 
 # The repository root, not `rust/`: the impulse-response paths the scripts name

@@ -303,6 +303,42 @@ impl Engine {
         air_intake
     }
 
+    /// Average exhaust manifold/collector gas temperature in Kelvin; NaN when no
+    /// exhaust system is attached.
+    pub fn get_exhaust_temperature(&self) -> f64 {
+        if self.exhausts.is_empty() {
+            return f64::NAN;
+        }
+        let mut temp_sum = 0.0;
+        for exhaust in self.exhausts.iter() {
+            temp_sum += exhaust.system.temperature();
+        }
+        temp_sum / self.exhausts.len() as f64
+    }
+
+    /// Volumetric efficiency percentage, matching `RightGaugeCluster::renderFuelAirCluster`.
+    /// Returns NaN when no intake system or positive engine displacement is present.
+    pub fn get_volumetric_efficiency(&self, bodies: &[RigidBody]) -> f64 {
+        if self.intakes.is_empty() || self.displacement <= 0.0 || !self.displacement.is_finite() {
+            return f64::NAN;
+        }
+        let ambient_pressure = units::pressure(1.0, units::ATM);
+        let ambient_temperature = units::celcius(25.0);
+        let rpm = self.get_rpm(bodies).max(0.0);
+        let cyl_air = 0.5 * (ambient_pressure * self.displacement);
+        let theoretical_air_per_rev = cyl_air / (constants::R * ambient_temperature);
+        let theoretical_air_per_sec = theoretical_air_per_rev * rpm / 60.0;
+        let actual_air_per_sec = self.get_intake_flow_rate();
+        if !actual_air_per_sec.is_finite() || !theoretical_air_per_sec.is_finite() {
+            return f64::NAN;
+        }
+        if theoretical_air_per_sec.abs() < 1e-3 {
+            0.0
+        } else {
+            100.0 * (actual_air_per_sec / theoretical_air_per_sec)
+        }
+    }
+
     /// `Engine::getIntakeAfr`
     pub fn get_intake_afr(&self) -> f64 {
         let mut total_oxygen = 0.0;
@@ -652,5 +688,88 @@ mod tests {
             engine.update(1.0 / 60.0, &bodies);
         }
         assert!(engine.get_throttle() > fast_target_throttle);
+    }
+
+    #[test]
+    fn exhaust_temperature_and_volumetric_efficiency_handle_missing_and_nominal_state() {
+        use crate::fuel::FuelParameters;
+        use crate::function::Function;
+        use crate::parts::{ExhaustSystem, ExhaustSystemParameters, Intake, IntakeParameters};
+
+        let curve = Arc::new(Function::default());
+        let fuel = Arc::new(Fuel::new(FuelParameters {
+            molecular_mass: units::mass(114.23, units::G),
+            energy_density: 44.0e6,
+            density: 740.0,
+            turbulence_to_flame_speed_ratio: curve.clone(),
+            molecular_afr: 12.5,
+            burning_efficiency_randomness: 0.0,
+            max_burning_efficiency: 1.0,
+            max_dilution_effect: 1.0,
+            max_turbulence_effect: 1.0,
+            low_efficiency_attenuation: 0.0,
+        }));
+        let mut engine = Engine::new(
+            "telemetry".to_owned(),
+            fuel,
+            curve.clone(),
+            IgnitionModule::new(0, curve, 5000.0, 0.05),
+        );
+        let crank = Arc::new(Crankshaft::new(CrankshaftParameters {
+            mass: 5.0,
+            flywheel_mass: 5.0,
+            moment_of_inertia: 0.2,
+            crank_throw: 0.03,
+            rod_journals: 1,
+            pos_x: 0.0,
+            pos_y: 0.0,
+            tdc: 0.0,
+            friction_torque: 1.0,
+        }));
+        crank.body.set(0);
+        engine.crankshafts.push(crank);
+        let mut bodies = vec![RigidBody::default()];
+
+        assert!(engine.get_exhaust_temperature().is_nan());
+        assert!(engine.get_volumetric_efficiency(&bodies).is_nan());
+
+        let exhaust_params = ExhaustSystemParameters {
+            length: 1.0,
+            collector_cross_section_area: 0.01,
+            ..Default::default()
+        };
+        let mut e0 = ExhaustSystem::new(&exhaust_params);
+        e0.system.reset(
+            units::pressure(1.0, units::ATM),
+            units::celcius(300.0),
+            crate::gas::Mix::DEFAULT,
+        );
+        let mut e1 = ExhaustSystem::new(&exhaust_params);
+        e1.system.reset(
+            units::pressure(1.0, units::ATM),
+            units::celcius(500.0),
+            crate::gas::Mix::DEFAULT,
+        );
+        engine.exhausts.push(e0);
+        engine.exhausts.push(e1);
+        let avg_temp = engine.get_exhaust_temperature();
+        assert!((avg_temp - units::celcius(400.0)).abs() < 1e-6);
+
+        let intake = Intake::new(&IntakeParameters::default());
+        engine.intakes.push(intake);
+        assert!(engine.get_volumetric_efficiency(&bodies).is_nan());
+
+        engine.displacement = units::volume(2.0, units::L);
+        assert_eq!(engine.get_volumetric_efficiency(&bodies), 0.0);
+
+        bodies[0].v_theta = units::rpm(3000.0);
+        let ambient_pressure = units::pressure(1.0, units::ATM);
+        let ambient_temperature = units::celcius(25.0);
+        let cyl_air = 0.5 * (ambient_pressure * engine.displacement);
+        let rev_air = cyl_air / (constants::R * ambient_temperature);
+        let expected_theoretical = rev_air * (3000.0 / 60.0);
+        engine.intakes[0].flow_rate = 0.85 * expected_theoretical;
+        let ve = engine.get_volumetric_efficiency(&bodies);
+        assert!((ve - 85.0).abs() < 1e-9);
     }
 }

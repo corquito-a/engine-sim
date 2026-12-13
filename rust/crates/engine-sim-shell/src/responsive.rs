@@ -13,7 +13,7 @@ pub(crate) struct Tile {
     pub y: i32,
 }
 pub(crate) struct Layout {
-    tiles: [Tile; 11],
+    tiles: [Tile; 12],
     count: usize,
     pub scroll: i32,
     pub max_scroll: i32,
@@ -28,14 +28,16 @@ impl Layout {
     pub fn new(width: usize, height: usize, collapsed: bool, scroll: i32) -> Self {
         let width = width.min(i32::MAX as usize) as i32;
         let height = height.min(i32::MAX as usize) as i32;
+        let desktop_primary_w = crate::telemetry::primary_width(collapsed);
+        let (cam_sx, cam_sw) = crate::telemetry::cam_card_bounds(collapsed);
         let mut result = Self {
-            tiles: [Tile::default(); 11],
+            tiles: [Tile::default(); 12],
             count: 0,
             scroll: 0,
             max_scroll: 0,
             width,
             height,
-            primary_width: (width - 32).clamp(458, 926),
+            primary_width: (width - 32).clamp(458, desktop_primary_w),
         };
         let header_left = (width - 12 - 570) / 2;
         result.push(500, 0, 300, 110, 48);
@@ -47,6 +49,7 @@ impl Layout {
             (12, 112, 458, 344),
             (480, 112, 458, 344),
             (12, 466, result.primary_width, 214),
+            (cam_sx, 466, cam_sw, 214),
         ] {
             result.push(sx, sy, w, h, y);
             y += h + 12;
@@ -232,13 +235,15 @@ impl Dashboard {
             return vec![];
         }
         let (mut x, y) = source.unwrap_or((-1, -1));
-        if (473..493).contains(&y) {
-            if x >= layout.primary_width - 116 {
-                x = if self.telemetry.collapsed { 1142 } else { 812 };
-            } else if layout.primary_width < 740 {
+        if (473..493).contains(&y) && (12..12 + layout.primary_width).contains(&x) {
+            let desktop_w = crate::telemetry::primary_width(self.telemetry.collapsed);
+            if x >= crate::telemetry::settings_button_x(layout.primary_width) {
+                x = crate::telemetry::settings_button_x(desktop_w) + 2;
+            } else {
                 for index in 0..4 {
-                    if (168 + index * 72..232 + index * 72).contains(&x) {
-                        x = 380 + index * 90 + 2;
+                    let (bx, bw) = crate::telemetry::dyno_button_rect(layout.primary_width, index);
+                    if (bx..bx + bw).contains(&x) {
+                        x = crate::telemetry::dyno_button_rect(desktop_w, index).0 + 2;
                         break;
                     }
                 }

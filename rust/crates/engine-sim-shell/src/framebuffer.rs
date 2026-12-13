@@ -1,5 +1,15 @@
 //! An RGBA8 framebuffer, and the six operations a dashboard needs.
 //!
+//! ```
+//! use engine_sim_shell::framebuffer::{Framebuffer, Rgba8};
+//! let mut fb = Framebuffer::new(2, 2);
+//! fb.clear(Rgba8::rgb(10, 20, 30));
+//! assert_eq!(&fb.pixels()[..4], &[10, 20, 30, 255]);
+//! let mut copy = Framebuffer::new(2, 2);
+//! assert!(copy.copy_from(&fb));
+//! assert_eq!(copy.pixels(), fb.pixels());
+//! ```
+//!
 //! Everything a frame is made of goes through here, which is what makes the
 //! shell testable without a display: [`Framebuffer::to_ppm`] turns one into a
 //! file this project can hash, and [`Framebuffer::xorshift`] into a number a test
