@@ -15,12 +15,12 @@ use std::collections::VecDeque;
 use engine_sim_app::settings::{ApplicationSettings, Configuration};
 use engine_sim_core::{units, Simulator};
 
-const CAM_BINS: usize = engine_sim_core::simulator::CAM_PRESSURE_SAMPLES;
-type CamTrace = engine_sim_core::simulator::CamPressureTrace;
-
 use crate::controls::Controls;
 use crate::font;
 use crate::framebuffer::{Framebuffer, Rgba8};
+
+const CAM_BINS: usize = engine_sim_core::simulator::CAM_PRESSURE_SAMPLES;
+type CamTrace = engine_sim_core::simulator::CamPressureTrace;
 
 /// The numbers on screen at one frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -357,7 +357,11 @@ impl History {
     }
 
     pub fn cam_pressures(&self) -> (&CamTrace, &CamTrace, f64) {
-        (&self.cam_intake_kpa, &self.cam_exhaust_kpa, self.cam_angle_deg)
+        (
+            &self.cam_intake_kpa,
+            &self.cam_exhaust_kpa,
+            self.cam_angle_deg,
+        )
     }
 
     pub fn push(&mut self, readout: &Readout) {

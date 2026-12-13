@@ -1164,7 +1164,10 @@ impl Simulator {
     /// corresponds to cylinder-0 Overlap TDC (`360` deg crank, `-180..+180` deg
     /// centered at Overlap TDC in the dashboard plot).
     pub fn cam_pressure_traces(&self) -> (&CamPressureTrace, &CamPressureTrace) {
-        (&self.cam_intake_pressure_samples, &self.cam_exhaust_pressure_samples)
+        (
+            &self.cam_intake_pressure_samples,
+            &self.cam_exhaust_pressure_samples,
+        )
     }
 
     fn record_cam_pressure_sample(&mut self) {
