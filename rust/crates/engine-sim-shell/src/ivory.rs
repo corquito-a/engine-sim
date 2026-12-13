@@ -36,9 +36,9 @@ fn circle(f: &mut Framebuffer, x: i32, y: i32, r: i32, c: Rgba8) {
 fn instrument_number(value: f64, decimals: usize) -> String {
     if !value.is_finite() {
         "--".into()
-    } else if value == 0. {
+    } else if value.abs() < 0.5 * 10_f64.powi(-(decimals as i32)) {
         format!("{:.decimals$}", 0.)
-    } else if value.abs() < 0.01 || value.abs() >= 10_000. {
+    } else if value.abs() >= 10_000. {
         format!("{value:.1e}")
     } else {
         format!("{value:.decimals$}")
@@ -285,12 +285,15 @@ fn current_readout(
     c: Channel,
     r: &Readout,
     units: UnitSystem,
+    history: &History,
 ) {
-    let value = units.convert(c, c.value(r));
+    let value = units.convert(c, history.numeric_value(c, r));
     let number = if !value.is_finite() {
         "NO DATA".into()
     } else if c == Channel::Gear {
         units.format_value(c, c.value(r))
+    } else if c == Channel::Throttle {
+        format!("{value:.0}")
     } else if c == Channel::Rpm {
         rpm_number(value)
     } else {
@@ -341,9 +344,11 @@ fn channel_plot(
         // Keep measured acquisition order; sorting by RPM invents connections
         // when a sweep reverses or revisits the same speed.
         let hold = history.dyno_run_is_hold();
+        let raw: Vec<_> = history.dyno_points().copied().collect();
+        let plotted = crate::dyno::smooth_curve(&raw, hold);
         for power in [false, true] {
             let mut prev = None;
-            for (rpm, torque, kw) in history.dyno_points() {
+            for (rpm, torque, kw) in &plotted {
                 let px = x + (crate::dashboard::fraction(*rpm, rpm_max) * w as f64) as i32;
                 let py = y + h
                     - (crate::dashboard::fraction(
@@ -370,7 +375,12 @@ fn channel_plot(
         // Wheel contact power is independent of crank output and absorber-only
         // power. Use the same power axis, including both sets in its bounds.
         let mut previous = None;
-        for (rpm, kw) in history.dyno_wheel_points() {
+        let raw_wheel: Vec<_> = history
+            .dyno_wheel_points()
+            .map(|&(rpm, kw)| (rpm, kw, kw))
+            .collect();
+        let plotted_wheel = crate::dyno::smooth_curve(&raw_wheel, hold);
+        for (rpm, kw, _) in &plotted_wheel {
             let px = x + (crate::dashboard::fraction(*rpm, rpm_max) * w as f64) as i32;
             let py = y + h
                 - (crate::dashboard::fraction(*kw - power_min, power_max - power_min) * h as f64)
@@ -503,6 +513,27 @@ impl Dashboard {
                 );
             text(f, 60, 560, 4, &value);
         }
+        if self.telemetry.main == Channel::Dyno {
+            let (torque, power) = history.dyno_peaks();
+            for (i, (name, channel, peak)) in [
+                ("PEAK TORQUE", Channel::Torque, torque),
+                ("PEAK POWER", Channel::Power, power),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let label = peak.map_or_else(
+                    || format!("{name}: --"),
+                    |(value, rpm)| {
+                        format!(
+                            "{name}: {} @ {rpm:.0} RPM",
+                            units.format_value(channel, value)
+                        )
+                    },
+                );
+                text(f, 60, 628 + i as i32 * 14, 1, &label);
+            }
+        }
         let value_x = width - 112;
         f.line(value_x - 8, 528, value_x - 8, 640, GRID);
         text(f, value_x, 516, 1, "CURRENT");
@@ -527,7 +558,7 @@ impl Dashboard {
             if let Some(c) = c {
                 let y = 532 + i as i32 * 36;
                 text(f, value_x, y, 1, c.name());
-                current_readout(f, value_x, y + 10, 108, c, r, self.telemetry.units);
+                current_readout(f, value_x, y + 10, 108, c, r, self.telemetry.units, history);
             }
         }
         let (low, high) = self
@@ -793,7 +824,7 @@ impl Dashboard {
                         2,
                         top + 20,
                         2,
-                        &units.format_value(*c, c.value(r)),
+                        &units.format_value(*c, history.numeric_value(*c, r)),
                     );
                 }
                 text(&mut panel, 275, top + 2, 2, "...");
@@ -815,7 +846,7 @@ impl Dashboard {
                 }
                 panel.line(196, top + 46, 196, top + view.height - 30, GRID);
                 text(&mut panel, 204, top + 48, 1, "CURRENT");
-                current_readout(&mut panel, 202, top + 63, 94, *c, r, units);
+                current_readout(&mut panel, 202, top + 63, 94, *c, r, units, history);
                 let y = top + view.height - 25;
                 for (x, label) in [
                     (0, "UP"),
@@ -883,7 +914,7 @@ impl Dashboard {
                     "A  Ignition on / off",
                     "S  Starter - hold",
                     "Q W E R  Throttle",
-                    "1 / 10 / 20 / 100%",
+                    "5 / 25 / 50 / 100%",
                 ],
             ),
             (
@@ -1107,7 +1138,7 @@ mod tests {
     use super::*;
     use crate::dashboard::Colours;
     #[test]
-    fn rpm_presentation_rounds_solver_residuals_without_changing_low_flow() {
+    fn numeric_presentation_rounds_subresolution_solver_residuals() {
         assert_eq!(rpm_number(1e-17), "0");
         assert_eq!(rpm_number(-1e-17), "0");
         assert_eq!(rpm_number(0.49), "0");
@@ -1115,7 +1146,7 @@ mod tests {
         assert_eq!(rpm_number(4200.4), "4200");
         assert_eq!(rpm_number(f64::NAN), "--");
         assert_eq!(Channel::Rpm.format_value(1e-17), "0 RPM");
-        assert!(Channel::Flow.format_value(1e-17).contains("e-17"));
+        assert_eq!(Channel::Flow.format_value(1e-17), "0.00 L/S");
     }
     #[test]
     fn gated_shift_indicator_tracks_neutral_and_actual_gear_count() {
@@ -1153,13 +1184,13 @@ mod tests {
         }
     }
     #[test]
-    fn tiny_flow_values_remain_visible_and_true_zero_has_no_sign() {
+    fn tiny_flow_values_round_to_unsigned_zero() {
         assert_eq!(instrument_number(-0., 2), "0.00");
-        assert_eq!(instrument_number(0.000_012, 2), "1.2e-5");
-        assert_eq!(instrument_number(-0.000_012, 2), "-1.2e-5");
+        assert_eq!(instrument_number(0.000_012, 2), "0.00");
+        assert_eq!(instrument_number(-0.000_012, 2), "0.00");
         assert_eq!(Channel::Flow.unit(), "L/S");
         assert!(Channel::Flow.format_value(-0.).starts_with("0.00"));
-        assert!(Channel::Flow.format_value(0.000_012).contains("e-5"));
+        assert_eq!(Channel::Flow.format_value(0.000_012), "0.00 L/S");
     }
     #[test]
     fn retained_projection_matches_full_redraw_across_changes_and_resize() {

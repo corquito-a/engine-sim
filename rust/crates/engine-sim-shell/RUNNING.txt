@@ -25,12 +25,12 @@ It prints three lines -- renderer, sound, window -- and names which one failed
 and why. That output is the whole bug report; paste it.
 
 
-Keys (the application's own table, not this program's invention)
+Keys (shell presets; historical reference-app table is unchanged)
     S             starter motor, while held
     A             ignition on/off -- it starts off, as in the original
-    Q W E R       speed control to 0.01, 0.1, 0.2, 1.0; when two are held the
-                  first in that order wins, so W and R together are 0.1
-    Space (hold)  fine control: the throttle keys climb slowly, and the clutch
+    Q W E R       speed control to 0.05, 0.25, 0.50, 1.0; when two are held the
+                  first in that order wins, so W and R together are 0.25
+    Space (hold)  retains throttle target when preset keys are released; clutch
                   engages over a second instead of a millisecond
     Up / Down     upshift / downshift
     T / U (hold)  clutch in / clutch out, at 0.2 per second

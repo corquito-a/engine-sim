@@ -11,6 +11,10 @@ pub struct Run {
     pub wheel_points: VecDeque<(f64, f64)>,
     pub points: VecDeque<(f64, f64, f64)>,
     pub discarded: u64,
+    pub limiter_stopped: bool,
+    /// (value, RPM), retained independently of bounded trace storage.
+    pub peak_torque: Option<(f64, f64)>,
+    pub peak_power: Option<(f64, f64)>,
     last_time: Option<f64>,
 }
 #[derive(Clone, Debug)]
@@ -23,6 +27,7 @@ pub struct Capture {
     engaged: bool,
     armed: bool,
     interrupted: bool,
+    stopped: bool,
 }
 impl Capture {
     pub fn new(capacity: usize) -> Self {
@@ -35,6 +40,7 @@ impl Capture {
             engaged: false,
             armed: false,
             interrupted: false,
+            stopped: false,
         }
     }
     pub fn selected(&self) -> Option<&Run> {
@@ -47,7 +53,7 @@ impl Capture {
         self.armed && self.active == self.selected
     }
     pub fn is_capturing_selected(&self) -> bool {
-        self.engaged && self.active == self.selected && self.active.is_some()
+        !self.stopped && self.engaged && self.active == self.selected && self.active.is_some()
     }
     pub fn navigate(&mut self, step: i32) {
         if self.runs.is_empty() {
@@ -76,17 +82,22 @@ impl Capture {
             wheel_points: VecDeque::new(),
             points: VecDeque::new(),
             discarded: 0,
+            limiter_stopped: false,
+            peak_torque: None,
+            peak_power: None,
             last_time: None,
         });
         self.active = Some(id);
         self.selected = Some(id);
     }
     pub fn begin(&mut self) {
+        self.stopped = false;
         self.allocate(false, None);
         self.armed = true;
     }
     /// Clearing the captures does not affect ignition, dyno or the time history.
     pub fn clear(&mut self) {
+        self.stopped = false;
         self.runs.clear();
         self.selected = None;
         self.active = None;
@@ -94,6 +105,19 @@ impl Capture {
         self.interrupted = false;
     }
     pub fn push(&mut self, r: &Readout) {
+        // Freeze before adding the cut sample. Remain latched through limiter
+        // cycling, gear changes and switch toggles; only NEW RUN/CLEAR rearms.
+        if r.dyno && r.limiter_active && self.active.is_some() {
+            if let Some(run) = self.runs.iter_mut().find(|run| Some(run.id) == self.active) {
+                run.limiter_stopped = true;
+            }
+            self.stopped = true;
+        }
+        if self.stopped {
+            self.engaged = r.dyno;
+            return;
+        }
+
         let gear = r.rolling_road.then_some(r.gear);
         let valid = r.dyno
             && (!r.rolling_road || (r.gear >= 0 && r.clutch >= 0.95 && r.wheel_power.is_finite()))
@@ -123,6 +147,12 @@ impl Capture {
                 }
                 run.discarded = run.discarded.saturating_add(1);
             }
+            if run.peak_torque.is_none_or(|p| r.torque > p.0) {
+                run.peak_torque = Some((r.torque, r.rpm));
+            }
+            if run.peak_power.is_none_or(|p| r.power > p.0) {
+                run.peak_power = Some((r.power, r.rpm));
+            }
             run.points.push_back((r.rpm, r.torque, r.power));
             if r.rolling_road {
                 run.wheel_points.push_back((r.rpm, r.wheel_power));
@@ -139,6 +169,31 @@ impl Capture {
         self.engaged = r.dyno;
     }
 }
+/// Light display-only 25/50/25 smoothing. Keep RPM, endpoints and reversal/
+/// repeated-RPM boundaries exact; never reorder or alter captured measurements.
+/// Call on one run only. Hold-mode scatter is deliberately left untouched.
+pub(crate) fn smooth_curve(points: &[(f64, f64, f64)], hold: bool) -> Vec<(f64, f64, f64)> {
+    let mut result = points.to_vec();
+    if hold {
+        return result;
+    }
+    for (i, w) in points.windows(3).enumerate() {
+        let (a, b, c) = (w[0], w[1], w[2]);
+        let forward = a.0 < b.0 && b.0 < c.0;
+        let reverse = a.0 > b.0 && b.0 > c.0;
+        if (forward || reverse)
+            && w.iter()
+                .all(|p| p.0.is_finite() && p.1.is_finite() && p.2.is_finite())
+        {
+            result[i + 1] = (
+                b.0,
+                0.25 * a.1 + 0.5 * b.1 + 0.25 * c.1,
+                0.25 * a.2 + 0.5 * b.2 + 0.25 * c.2,
+            );
+        }
+    }
+    result
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,6 +206,61 @@ mod tests {
             power: -20.,
             ..Default::default()
         }
+    }
+    #[test]
+    fn slight_plot_smoothing_preserves_raw_rpm_edges_and_boundaries() {
+        let raw = [(1000., 10., 20.), (2000., 14., 28.), (3000., 10., 20.)];
+        let plotted = smooth_curve(&raw, false);
+        assert_eq!(plotted, vec![raw[0], (2000., 12., 24.), raw[2]]);
+        assert_eq!(raw[1], (2000., 14., 28.));
+        assert_eq!(smooth_curve(&raw, true), raw);
+        for rpms in [[1000., 2000., 1500.], [1000., 1000., 2000.]] {
+            let boundary = [
+                (rpms[0], 10., 20.),
+                (rpms[1], 14., 28.),
+                (rpms[2], 10., 20.),
+            ];
+            assert_eq!(smooth_curve(&boundary, false), boundary);
+        }
+        assert_eq!(smooth_curve(&[], false), vec![]);
+        assert_eq!(smooth_curve(&raw[..2], false), raw[..2]);
+    }
+    #[test]
+    fn limiter_freezes_run_and_peaks_until_explicit_new_run() {
+        let mut c = Capture::new(2);
+        for (time, rpm, torque, power) in [
+            (0., 2000., 180., 35.),
+            (1., 3000., 160., 50.),
+            (2., 4000., 150., 45.),
+        ] {
+            c.push(&Readout {
+                rpm,
+                torque,
+                power,
+                ..reading(time, true)
+            });
+        }
+        assert_eq!(c.selected().unwrap().points.len(), 2);
+        assert_eq!(c.selected().unwrap().peak_torque, Some((180., 2000.)));
+        assert_eq!(c.selected().unwrap().peak_power, Some((50., 3000.)));
+        c.push(&Readout {
+            limiter_active: true,
+            torque: 999.,
+            power: 999.,
+            ..reading(3., true)
+        });
+        assert!(c.selected().unwrap().limiter_stopped);
+        assert!(!c.is_capturing_selected());
+        for i in 4..8 {
+            c.push(&reading(i as f64, i % 2 == 0));
+        }
+        assert_eq!(c.len(), 1);
+        assert_eq!(c.selected().unwrap().peak_power, Some((50., 3000.)));
+        c.begin();
+        c.push(&reading(8., true));
+        assert_eq!(c.len(), 2);
+        assert!(c.is_capturing_selected());
+        assert!(!c.selected().unwrap().limiter_stopped);
     }
     #[test]
     fn road_runs_keep_wheel_results_but_never_join_gears_or_open_clutch() {

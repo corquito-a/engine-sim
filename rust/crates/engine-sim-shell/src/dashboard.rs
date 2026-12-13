@@ -23,6 +23,8 @@ use crate::framebuffer::{Framebuffer, Rgba8};
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Readout {
     pub engine_time: f64,
+    /// Actual ignition-cut rev limiter, not an inferred redline crossing.
+    pub limiter_active: bool,
     /// Revs per minute, as `Engine::get_rpm(&bodies)` reports them.
     pub rpm: f64,
     /// The engine's redline, so the bar's warning zone is the engine's, not a
@@ -114,6 +116,7 @@ impl Readout {
 
         Self {
             engine_time,
+            limiter_active: simulator.engine.ignition.rev_limit_timer > 0.,
             rpm: simulator.engine.get_rpm(&simulator.solver.bodies),
             redline: simulator.engine.redline,
             throttle: 1. - simulator.engine.get_throttle(),
@@ -261,6 +264,55 @@ impl History {
         }
     }
 
+    /// Display-only trailing 0.1 simulated-second, time-weighted mean. Raw
+    /// history and physics are untouched; current invalid values remain invalid.
+    pub fn numeric_value(&self, channel: crate::telemetry::Channel, current: &Readout) -> f64 {
+        use crate::telemetry::Channel;
+        let raw = channel.value(current);
+        if !matches!(channel, Channel::Flow | Channel::ManifoldPressure)
+            || !raw.is_finite()
+            || !current.engine_time.is_finite()
+        {
+            return raw;
+        }
+        if self
+            .samples
+            .back()
+            .is_some_and(|r| r.engine_time > current.engine_time)
+        {
+            return raw;
+        }
+        let cutoff = current.engine_time - 0.1;
+        let mut end = current.engine_time;
+        let mut value = raw;
+        let (mut sum, mut duration) = (0.0, 0.0);
+        for sample in self.samples.iter().rev() {
+            if !sample.engine_time.is_finite() {
+                break;
+            }
+            if sample.engine_time >= end {
+                continue;
+            }
+            let start = sample.engine_time.max(cutoff);
+            let dt = end - start;
+            sum += value * dt;
+            duration += dt;
+            if start <= cutoff {
+                break;
+            }
+            value = channel.value(sample);
+            if !value.is_finite() {
+                return f64::NAN;
+            }
+            end = sample.engine_time;
+        }
+        if duration > 0.0 {
+            sum / duration
+        } else {
+            raw
+        }
+    }
+
     pub fn push(&mut self, readout: &Readout) {
         if self.rpm.len() == self.capacity {
             self.rpm.pop_front();
@@ -302,6 +354,12 @@ impl History {
     pub fn dyno_latest_point(&self) -> Option<&(f64, f64, f64)> {
         self.dyno.selected().and_then(|run| run.points.back())
     }
+    /// Selected run's full-run peaks, including samples evicted from the curve.
+    pub fn dyno_peaks(&self) -> (Option<(f64, f64)>, Option<(f64, f64)>) {
+        self.dyno
+            .selected()
+            .map_or((None, None), |r| (r.peak_torque, r.peak_power))
+    }
     pub fn dyno_run_is_hold(&self) -> bool {
         self.dyno.selected().is_some_and(|run| run.hold)
     }
@@ -334,7 +392,9 @@ impl History {
                 } else {
                     "SWEEP"
                 };
-                let state = if self.dyno.selected_is_armed() {
+                let state = if run.limiter_stopped {
+                    "STOPPED AT LIMITER"
+                } else if self.dyno.selected_is_armed() {
                     "ARMED"
                 } else if self.dyno.is_capturing_selected() {
                     "LIVE"

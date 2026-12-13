@@ -158,3 +158,48 @@ A recovered rustfmt 1.11.0 (from the separately pinned toolchain-cache commit
 1aa885df2a1bea85380cff4a37520b22b21e6aa2, Rust 1.100.1 payload) formatted the
 changed files locally. The compilation toolchain remains the repository's
 1.100.0 pin; its hosted formatting gate remains authoritative.
+
+## Windows feedback follow-up (not yet repackaged)
+
+- Shell Q/W/E/R targets are now 5/25/50/100 percent; the historical app
+  binding table remains unchanged for reference/parity callers.
+- Throttle numbers use integer percent. Exhaust-flow and absolute manifold
+  pressure numbers use a trailing 0.1 simulated-second time-weighted mean
+  (right-endpoint samples, partial window at startup). Physics and raw traces
+  remain untouched. The live preview now forwards Q and E as well as W/R.
+- Space retains the last throttle target when no throttle preset is held and
+  slows clutch engagement. It does not change throttle smoothing or act as a brake.
+- User reported no noticeable sound difference: audible improvement remains
+  unestablished. No sound elements were removed or changed in this follow-up.
+- Dyno report remains unresolved. A bounded 960-frame EJ25 rolling-road probe
+  completed through sixth gear with nonzero crank and wheel power; that does
+  not reproduce or dismiss the physical Windows failure. Need switch/load/graph
+  symptom and selected gear before claiming a fix. Neutral and an open clutch
+  disconnect the engine from roller load/capture.
+
+### Additional display/capture feedback
+
+- Removed scientific notation for sub-resolution numerical residuals: values
+  below half the displayed decimal unit round to unsigned zero. Nonfinite
+  values still show missing data; raw readouts, traces and physics stay intact.
+- Readout now carries the existing ignition rev-limit timer state. Dyno capture
+  freezes before recording the first observed active-limiter sample and labels
+  the run STOPPED AT LIMITER. It remains latched across limiter cycling, gear
+  changes and dyno toggles until NEW RUN or CLEAR. This stops recording only;
+  it does not shut the engine down or release the rolling-road load.
+- Selected runs display peak crank torque and power, each with its own RPM,
+  respecting metric/imperial units. Full-run peaks survive bounded curve-point
+  eviction and are independent of which run is currently being captured.
+- Shell all-target tests pass, including limiter latching/rearming, retained
+  peaks and tiny-number presentation. These changes are local and have not
+  been physically Windows-tested or included in a refreshed Windows artifact.
+
+### Light dyno run-sheet smoothing
+
+Dyno sweep curves (crank torque, crank power and wheel power) now use a single
+three-point 25/50/25 display-only pass. RPM coordinates and endpoints stay exact;
+repeated RPM and reversal boundaries are not blended, and hold scatter is not
+smoothed. Each run is processed independently. Captured points, raw peak values
+and their associated RPM, physics and audio remain unchanged. Shell library
+suite passes (140 tests), including smoothing/boundary preservation. Not yet in
+a refreshed Windows artifact.

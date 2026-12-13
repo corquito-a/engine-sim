@@ -79,6 +79,8 @@ fn main() -> Result<(), String> {
                 Key::T,
                 Key::Y,
                 Key::Space,
+                Key::Q,
+                Key::E,
             ]
             .into_iter()
             .enumerate()

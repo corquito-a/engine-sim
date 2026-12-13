@@ -174,6 +174,9 @@ impl Channel {
         if !value.is_finite() {
             return "NO DATA".into();
         }
+        if self == Self::Throttle {
+            return format!("{value:.0} {unit}");
+        }
         if self == Self::Rpm {
             return format!("{:.0} {unit}", if value.abs() < 0.5 { 0. } else { value });
         }
@@ -184,12 +187,9 @@ impl Channel {
                 format!("{value:.0}")
             }
         } else {
-            let value = if value == 0. { 0. } else { value };
-            if value != 0. && value.abs() < 0.01 {
-                format!("{value:.2e} {}", unit)
-            } else {
-                format!("{value:.2} {}", unit)
-            }
+            // Do not magnify roundoff below the two-decimal display resolution.
+            let value = if value.abs() < 0.005 { 0. } else { value };
+            format!("{value:.2} {unit}")
         }
     }
     pub fn compatible(self, other: Self) -> bool {
@@ -416,7 +416,7 @@ impl Telemetry {
         let value = if c == Channel::Dyno {
             history.dyno_latest_point().map(|p| p.1)
         } else {
-            Some(c.value(r))
+            Some(history.numeric_value(c, r))
         };
         value.filter(|v| v.is_finite())
     }
