@@ -25,12 +25,12 @@ It prints three lines -- renderer, sound, window -- and names which one failed
 and why. That output is the whole bug report; paste it.
 
 
-Keys (the application's own table, not this program's invention)
+Keys (shell presets; historical reference-app table is unchanged)
     S             starter motor, while held
     A             ignition on/off -- it starts off, as in the original
-    Q W E R       speed control to 0.01, 0.1, 0.2, 1.0; when two are held the
-                  first in that order wins, so W and R together are 0.1
-    Space (hold)  fine control: the throttle keys climb slowly, and the clutch
+    Q W E R       speed control to 0.05, 0.25, 0.50, 1.0; when two are held the
+                  first in that order wins, so W and R together are 0.25
+    Space (hold)  retains throttle target when preset keys are released; clutch
                   engages over a second instead of a millisecond
     Up / Down     upshift / downshift
     T / U (hold)  clutch in / clutch out, at 0.2 per second
@@ -199,3 +199,18 @@ kPa absolute    psi absolute (not boost/gauge pressure)
 L, fuel used    US gal (1 US gallon = 3.785411784 L)
 RPM, percentages, AFR and gear numbering are unchanged. No UK gallon or SCFM
 conversion is implied by the IMPERIAL button label.
+
+
+Debug experiments and frame rate (0.3.0 test build)
+-------------------------------------------------
+FPS in the upper right reports completed display frames per wall-clock second,
+not engine simulation frequency. It starts as -- until a sample is available.
+
+DEBUG is underneath ENGINE SIM at the upper left. It drops over the dashboard
+without moving or resizing it. Independent checkboxes select B (delay uses
+simulation frequency) and C (nearest core PI, PI-only; legacy RPM/script angle
+conventions retained). Select all / none stage choices. Apply & restart rebuilds
+the engine in neutral with ignition off: enable ignition and crank again.
+
+Experimental numerical modes are opt-in. Neither selected is the legacy default.
+Windows runner smoke/control checks do not replace physical sound/graphics tests.

@@ -641,6 +641,8 @@ fn run_session<H: ShellHost>(
             held: &[engine_sim_app::input::Key],
             mut profile_frame: Option<&mut native_profile::FrameProfile>,
         ) -> Result<(bool, usize), String> {
+            let _pi_scope =
+                engine_sim_core::constants::PiScope::enter(self.simulator.corrected_pi());
             let ignored = engine_sim_shell::controls::apply(
                 &mut self.controls,
                 held,
@@ -791,6 +793,8 @@ fn run_session<H: ShellHost>(
         if native_profile.as_ref().is_some_and(|p| p.finished()) {
             break;
         }
+        let _pi_scope =
+            engine_sim_core::constants::PiScope::enter(session.simulator.corrected_pi());
         let started = std::time::Instant::now();
         let mut profile_frame = native_profile.as_ref().map(|p| p.begin(started));
         let samples_before = session.audio_samples;
@@ -822,6 +826,7 @@ fn run_session<H: ShellHost>(
                     Ok(_) => {
                         if let Some(surface) = &surface {
                             surface.borrow_mut().present(&session.frame);
+                            session.dashboard.note_frame_presented();
                         }
                     }
                     Err(err) => modal_error = Some(err),
@@ -858,21 +863,33 @@ fn run_session<H: ShellHost>(
         if let Some(action) = session.dashboard.telemetry.take_dyno_action() {
             session.history.apply_dyno_action(action);
         }
+        let experiment_request = session.dashboard.telemetry.take_experiment_request();
         let browse = session.dashboard.telemetry.take_load_request();
         let recent = session.dashboard.telemetry.take_recent_request();
-        if browse || recent.is_some() {
+        if browse || recent.is_some() || experiment_request.is_some() {
+            // Pause at a frame boundary. No pending mouse/key edge is reused
+            // after the modal picker. A failed candidate never replaces state.
             session.simulator.set_starter_enabled(false);
             session.controls.starter_enabled = false;
             session.dashboard.telemetry.cancel_pointer();
-            let selected = if let Some(path) = recent {
+            let selected = if experiment_request.is_some() {
+                Ok(Some(session.options.script.clone()))
+            } else if let Some(path) = recent {
                 host.block_input_until_release();
                 Ok(Some(path))
             } else {
                 host.choose_engine()
             };
+            let experiments =
+                experiment_request.unwrap_or(session.dashboard.telemetry.applied_experiments);
             match selected {
                 Ok(Some(path)) => {
-                    match engine_sim_shell::engine_loader::prepare(&path, &session.options) {
+                    match engine_sim_shell::engine_loader::prepare_experiment(
+                        &path,
+                        &session.options,
+                        experiments.corrected_pi,
+                        experiments.corrected_delay,
+                    ) {
                         Ok(mut prepared) => {
                             if host.configure_rolling_road() && prepared.options.dyno.is_none() {
                                 if let Err(error) = prepared.simulator.configure_rolling_road(
@@ -888,6 +905,7 @@ fn run_session<H: ShellHost>(
                             if let Some(mut old) = session.audio.take() {
                                 old.close();
                             }
+                            session.dashboard.telemetry.applied_experiments = experiments;
                             session.simulator = prepared.simulator;
                             session.options = prepared.options;
                             session.controls = controls_for(&session.options);
@@ -930,6 +948,7 @@ fn run_session<H: ShellHost>(
 
         let (quitting, steps) = session.step_and_draw(&held, profile_frame.as_mut())?;
         host.present(&session.frame);
+        session.dashboard.note_frame_presented();
         if let Some(p) = profile_frame.as_mut() {
             p.mark(6);
         }

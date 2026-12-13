@@ -75,7 +75,7 @@ impl IgnitionModule {
     /// `IgnitionModule::update`
     pub fn update(&mut self, dt: f64, cycle_angle: f64, v_theta: f64) {
         if self.enabled && self.rev_limit_timer == 0.0 {
-            let four_pi = 4.0 * constants::PI;
+            let four_pi = 4.0 * constants::pi();
             let advance = self.get_timing_advance(v_theta);
 
             for i in 0..self.plugs.len() {

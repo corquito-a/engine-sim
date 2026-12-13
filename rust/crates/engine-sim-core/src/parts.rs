@@ -289,7 +289,7 @@ impl Crankshaft {
     /// `Crankshaft::resetAngle`
     pub fn reset_angle(&self, bodies: &mut [RigidBody]) {
         let body = &mut bodies[self.body.get()];
-        body.theta = body.theta % (4.0 * constants::PI);
+        body.theta = body.theta % (4.0 * constants::pi());
     }
 
     /// `Crankshaft::getAngle`
@@ -299,9 +299,9 @@ impl Crankshaft {
 
     /// `Crankshaft::getCycleAngle`
     pub fn get_cycle_angle(&self, offset: f64, bodies: &[RigidBody]) -> f64 {
-        let wrapped = (-self.get_angle(bodies) + offset) % (4.0 * constants::PI);
+        let wrapped = (-self.get_angle(bodies) + offset) % (4.0 * constants::pi());
         if wrapped < 0.0 {
-            wrapped + 4.0 * constants::PI
+            wrapped + 4.0 * constants::pi()
         } else {
             wrapped
         }
@@ -347,8 +347,8 @@ impl CylinderBank {
             display_depth: params.display_depth,
             cylinder_count: params.cylinder_count,
             index: params.index,
-            dx: Maths::cos(params.angle + constants::PI / 2.0),
-            dy: Maths::sin(params.angle + constants::PI / 2.0),
+            dx: Maths::cos(params.angle + constants::pi() / 2.0),
+            dy: Maths::sin(params.angle + constants::pi() / 2.0),
             x: params.position_x,
             y: params.position_y,
         }
@@ -395,7 +395,7 @@ impl CylinderBank {
 
     /// `CylinderBank::boreSurfaceArea`
     pub fn bore_surface_area(&self) -> f64 {
-        constants::PI * self.bore * self.bore / 4.0
+        constants::pi() * self.bore * self.bore / 4.0
     }
 }
 
@@ -433,9 +433,9 @@ impl Camshaft {
     /// (`crankshaft->getAngle()`), matching the original's use of
     /// `m_crankshaft->getAngle()`.
     pub fn get_angle(&self, crank_angle: f64) -> f64 {
-        let angle = ((crank_angle + self.advance) * 0.5) % (2.0 * constants::PI);
+        let angle = ((crank_angle + self.advance) * 0.5) % (2.0 * constants::pi());
         if angle < 0.0 {
-            angle + 2.0 * constants::PI
+            angle + 2.0 * constants::pi()
         } else {
             angle
         }
@@ -443,12 +443,12 @@ impl Camshaft {
 
     /// `Camshaft::sampleLobe`
     pub fn sample_lobe(&self, theta: f64) -> f64 {
-        let mut clamped_theta = theta % (2.0 * constants::PI);
+        let mut clamped_theta = theta % (2.0 * constants::pi());
         if clamped_theta < 0.0 {
-            clamped_theta += 2.0 * constants::PI;
+            clamped_theta += 2.0 * constants::pi();
         }
-        if clamped_theta >= constants::PI {
-            clamped_theta -= 2.0 * constants::PI;
+        if clamped_theta >= constants::pi() {
+            clamped_theta -= 2.0 * constants::pi();
         }
 
         self.lobe_profile.sample_triangle(clamped_theta)
@@ -846,7 +846,7 @@ impl Intake {
         let fuel_mix = Mix::new(1.0 - p_idle_air, p_idle_air * 0.75, p_idle_air * 0.25);
 
         let throttle = self.throttle_plate_position();
-        let flow_attenuation = Maths::cos(throttle * constants::PI / 2.0);
+        let flow_attenuation = Maths::cos(throttle * constants::pi() / 2.0);
 
         let mut flow_params = FlowParameters {
             cross_section_area_0: units::area(10.0, units::M2),

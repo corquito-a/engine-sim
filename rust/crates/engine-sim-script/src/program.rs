@@ -27,7 +27,7 @@ use crate::objects::{
 };
 use crate::values::Value;
 
-use engine_sim_core::constants::PI;
+use engine_sim_core::constants::pi;
 use engine_sim_core::fuel::{Fuel, FuelParameters};
 use engine_sim_core::function::Function;
 use engine_sim_core::units::THOU;
@@ -525,7 +525,7 @@ impl Program {
                     let angle = duration / 4.0;
                     let s = (2.0 * 50.0 * THOU / lift).powf(1.0 / gamma) - 1.0;
                     let k = s.acos() / angle;
-                    let extents = PI / k;
+                    let extents = pi() / k;
                     let step = extents / (steps as f64 - 5.0);
 
                     let max_x = (steps - 1) as f64 * step;

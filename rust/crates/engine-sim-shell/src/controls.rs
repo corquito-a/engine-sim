@@ -326,7 +326,7 @@ pub fn apply(
 /// `:776-797` in three lines: fine control keeps the previous target, everything
 /// else starts from zero, and then the four throttle keys are an `if`/`else if`
 /// chain in source order (`Q`, `W`, `E`, `R`). The chain is why the **first** held
-/// key wins: `W` and `R` together are 0.1, not 1.0 -- the opposite of a "last key
+/// key wins: `W` and `R` together are 0.25, not 1.0 -- the opposite of a "last key
 /// pressed wins" table, and a detail a keyboard does not make obvious.
 fn throttle_target(
     previous: f64,
@@ -336,7 +336,15 @@ fn throttle_target(
     let mut target = if fine { previous } else { 0.0 };
     for (binding, _) in bindings {
         if let Action::Throttle(amount) = binding.action {
-            target = amount;
+            // Shell UI targets requested by the owner; the app/reference table
+            // deliberately retains its original C++ values for parity tooling.
+            target = match binding.key {
+                Key::Q => 0.05,
+                Key::W => 0.25,
+                Key::E => 0.50,
+                Key::R => 1.0,
+                _ => amount,
+            };
             break;
         }
     }
@@ -542,11 +550,14 @@ mod tests {
 
         assert_eq!(
             throttle_target(0.0, false, &tracker.update(&[Key::W, Key::R])),
-            0.1,
+            0.25,
             "the chain is Q, W, E, R: the first held key wins"
         );
         assert_eq!(throttle_target(0.0, false, &tracker.update(&[Key::R])), 1.0);
-        assert_eq!(throttle_target(0.0, false, &tracker.update(&[Key::W])), 0.1);
+        assert_eq!(
+            throttle_target(0.0, false, &tracker.update(&[Key::W])),
+            0.25
+        );
         assert_eq!(
             throttle_target(0.0, false, &tracker.update(&[])),
             0.0,
@@ -556,6 +567,19 @@ mod tests {
 
     /// The dyno sweeps, decays, lets go at the redline, holds when held, and is
     /// always inside the engine's own range.
+    #[test]
+    fn shell_throttle_presets_are_five_twenty_five_fifty_and_full_percent() {
+        let mut tracker = KeyTracker::new();
+        for (key, wanted) in [
+            (Key::Q, 0.05),
+            (Key::W, 0.25),
+            (Key::E, 0.50),
+            (Key::R, 1.0),
+        ] {
+            assert_eq!(throttle_target(0.0, false, &tracker.update(&[key])), wanted);
+        }
+    }
+
     #[test]
     fn the_dyno_sweeps_instead_of_being_a_brake() {
         let rpm = engine_sim_core::units::rpm;

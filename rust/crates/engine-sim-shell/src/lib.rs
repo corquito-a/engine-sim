@@ -39,6 +39,7 @@ pub mod audio_queue;
 mod console_font;
 pub mod controls;
 pub mod dashboard;
+mod debug_panel;
 mod dyno;
 pub mod engine_loader;
 #[cfg(any(windows, test))]
