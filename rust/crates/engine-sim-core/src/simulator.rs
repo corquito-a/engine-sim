@@ -27,6 +27,12 @@ use engine_sim_maths::Maths;
 /// `Simulator::DynoTorqueSamples`
 pub const DYNO_TORQUE_SAMPLES: usize = 512;
 
+/// Number of 1-degree bins covering one full 360-degree camshaft cycle (720-degree 4-stroke crank cycle).
+pub const CAM_PRESSURE_SAMPLES: usize = 360;
+
+/// Fixed 360-degree camshaft-cycle pressure trace in kPa.
+pub type CamPressureTrace = [f64; CAM_PRESSURE_SAMPLES];
+
 /// `Simulator`
 /// The widest convolution pass the audio path asks for; `Synthesizer::render_block`
 /// uses the same number, so a block rendered on the worker batching is identical.
@@ -48,6 +54,11 @@ pub struct Simulator {
     pub filtered_engine_speed: f64,
     pub dyno_torque_samples: [f64; DYNO_TORQUE_SAMPLES],
     pub last_dyno_torque_sample: i32,
+
+    /// Read-only 1-degree camshaft-cycle pressure snapshots (kPa, NaN until visited).
+    pub cam_intake_pressure_samples: [f64; CAM_PRESSURE_SAMPLES],
+    pub cam_exhaust_pressure_samples: [f64; CAM_PRESSURE_SAMPLES],
+    pub last_cam_pressure_sample: i32,
 
     pub physics_processing_time: f64,
     pub simulation_start: Instant,
@@ -132,6 +143,9 @@ impl Simulator {
             filtered_engine_speed: 0.0,
             dyno_torque_samples: [0.0; DYNO_TORQUE_SAMPLES],
             last_dyno_torque_sample: 0,
+            cam_intake_pressure_samples: [f64::NAN; CAM_PRESSURE_SAMPLES],
+            cam_exhaust_pressure_samples: [f64::NAN; CAM_PRESSURE_SAMPLES],
+            last_cam_pressure_sample: -1,
             physics_processing_time: 0.0,
             simulation_start: Instant::now(),
             synthesizer: Synthesizer::new(),
@@ -654,6 +668,8 @@ impl Simulator {
 
         self.simulate_step_internal();
 
+        self.record_cam_pressure_sample();
+
         self.write_to_synthesizer();
 
         self.current_iteration += 1;
@@ -1125,6 +1141,94 @@ impl Simulator {
             self.road_sync_gear();
         }
     }
+
+    /// Current camshaft phase angle in degrees `[0, 360]` (`0.5 * cycle_angle`).
+    /// `0`/`360` deg is cylinder-0 Firing TDC and `180` deg (`360` deg crank) is
+    /// cylinder-0 Overlap TDC (the center of the cam-pressure plot).
+    /// Returns `NaN` when no crankshaft is attached or phase is non-finite.
+    pub fn cam_angle_degrees(&self) -> f64 {
+        if self.engine.crankshafts.is_empty() {
+            return f64::NAN;
+        }
+        let crank = &self.engine.crankshafts[0];
+        let cycle_angle = crank.get_cycle_angle(0.0, &self.solver.bodies);
+        if cycle_angle.is_finite() {
+            (cycle_angle * 0.5 * (180.0 / constants::PI)).clamp(0.0, 360.0)
+        } else {
+            f64::NAN
+        }
+    }
+
+    /// Read-only 360-bin `[0..360 deg]` camshaft-cycle average intake and exhaust
+    /// manifold pressures in kPa (`NaN` for bins not yet sampled). Bin `180`
+    /// corresponds to cylinder-0 Overlap TDC (`360` deg crank, `-180..+180` deg
+    /// centered at Overlap TDC in the dashboard plot).
+    pub fn cam_pressure_traces(&self) -> (&CamPressureTrace, &CamPressureTrace) {
+        (
+            &self.cam_intake_pressure_samples,
+            &self.cam_exhaust_pressure_samples,
+        )
+    }
+
+    fn record_cam_pressure_sample(&mut self) {
+        if self.engine.crankshafts.is_empty() {
+            return;
+        }
+        let crank = &self.engine.crankshafts[0];
+        let cycle_angle = crank.get_cycle_angle(0.0, &self.solver.bodies);
+        if !cycle_angle.is_finite() {
+            return;
+        }
+        let n = CAM_PRESSURE_SAMPLES as i32;
+        let raw_bin = (CAM_PRESSURE_SAMPLES as f64 * cycle_angle / (4.0 * constants::PI)).floor();
+        let index = (raw_bin as i32).clamp(0, n - 1);
+        let intake_kpa = if self.engine.intakes.is_empty() {
+            f64::NAN
+        } else {
+            self.engine.get_manifold_pressure() / units::KPA
+        };
+        let exhaust_kpa = if self.engine.exhausts.is_empty() {
+            f64::NAN
+        } else {
+            self.get_average_output_signal() / units::KPA
+        };
+
+        if self.last_cam_pressure_sample >= 0 && self.last_cam_pressure_sample != index {
+            let cw = self.engine.is_spinning_cw(&self.solver.bodies);
+            let step_dir = if cw { 1 } else { -1 };
+            let delta = if step_dir > 0 {
+                (index - self.last_cam_pressure_sample).rem_euclid(n)
+            } else {
+                (self.last_cam_pressure_sample - index).rem_euclid(n)
+            };
+            if delta > 1 && delta <= 30 {
+                let prev_idx = self.last_cam_pressure_sample as usize;
+                let prev_in = self.cam_intake_pressure_samples[prev_idx];
+                let prev_ex = self.cam_exhaust_pressure_samples[prev_idx];
+                let prev_sample = self.last_cam_pressure_sample;
+                for step in 1..delta {
+                    let t = step as f64 / delta as f64;
+                    let bin = (prev_sample + step_dir * step).rem_euclid(n) as usize;
+                    let next_in = if prev_in.is_finite() && intake_kpa.is_finite() {
+                        prev_in + (intake_kpa - prev_in) * t
+                    } else {
+                        intake_kpa
+                    };
+                    let next_ex = if prev_ex.is_finite() && exhaust_kpa.is_finite() {
+                        prev_ex + (exhaust_kpa - prev_ex) * t
+                    } else {
+                        exhaust_kpa
+                    };
+                    self.cam_intake_pressure_samples[bin] = next_in;
+                    self.cam_exhaust_pressure_samples[bin] = next_ex;
+                }
+            }
+        }
+
+        self.cam_intake_pressure_samples[index as usize] = intake_kpa;
+        self.cam_exhaust_pressure_samples[index as usize] = exhaust_kpa;
+        self.last_cam_pressure_sample = index;
+    }
 }
 
 /// The transmission's clutch, as a constraint. The transmission itself stays
@@ -1431,5 +1535,43 @@ mod tests {
             .expect("dyno constraint");
         assert!(dyno.enabled && dyno.hold);
         assert!((dyno.rotation_speed - units::rpm(3000.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn cam_pressure_traces_start_nan_and_populate_bins_across_cranking_cycle() {
+        let mut sim = build_single_cylinder_simulator();
+        let (in_initial, ex_initial) = sim.cam_pressure_traces();
+        assert!(in_initial.iter().all(|v| v.is_nan()));
+        assert!(ex_initial.iter().all(|v| v.is_nan()));
+
+        sim.set_starter_enabled(true);
+        for _ in 0..8 {
+            sim.step(64);
+        }
+
+        let angle = sim.cam_angle_degrees();
+        assert!(angle.is_finite() && (0.0..=360.0).contains(&angle));
+        let (in_after, ex_after) = sim.cam_pressure_traces();
+        let in_count = in_after.iter().filter(|v| v.is_finite()).count();
+        let ex_count = ex_after.iter().filter(|v| v.is_finite()).count();
+        assert!(in_count > 10, "cam bins visited: {in_count}");
+        assert_eq!(in_count, ex_count);
+    }
+
+    #[test]
+    fn overlap_tdc_maps_to_center_cam_bin() {
+        let mut sim = build_single_cylinder_simulator();
+        let body = sim.engine.crankshafts[0].body.get();
+        let tdc = sim.engine.crankshafts[0].tdc;
+        // `cycle_angle = (-get_angle) % 4*PI`, so `theta = tdc - 2*PI` places the
+        // piston at cylinder-0 Overlap TDC (360 deg crank = 180 deg cam).
+        sim.solver.bodies[body].theta = tdc - 2.0 * constants::PI;
+        assert!((sim.cam_angle_degrees() - 180.0).abs() < 1e-9);
+        sim.record_cam_pressure_sample();
+        let (cam_in, cam_ex) = sim.cam_pressure_traces();
+        assert!(cam_in[180].is_finite());
+        assert!(cam_ex[180].is_finite());
+        assert!(cam_in[179].is_nan());
+        assert!(cam_in[181].is_nan());
     }
 }

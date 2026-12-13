@@ -308,6 +308,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         held: shell.hold.clone(),
         controls: controls_for(&options),
         frame_time: 1.0 / options.fps,
+        fps: FpsTracker::new(),
         ignored: Vec::new(),
     };
 
@@ -370,6 +371,36 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
+/// Measures real wall-clock frame presentation rate as an exponential moving average.
+struct FpsTracker {
+    last: Option<std::time::Instant>,
+    ema: Option<f64>,
+}
+
+impl FpsTracker {
+    fn new() -> Self {
+        Self {
+            last: None,
+            ema: None,
+        }
+    }
+
+    fn tick(&mut self) -> f64 {
+        let now = std::time::Instant::now();
+        if let Some(prev) = self.last.replace(now) {
+            let dt = now.duration_since(prev).as_secs_f64();
+            if dt.is_finite() && dt > 0.0 {
+                let inst = 1.0 / dt;
+                self.ema = Some(match self.ema {
+                    Some(prev_ema) => prev_ema * 0.9 + inst * 0.1,
+                    None => inst,
+                });
+            }
+        }
+        self.ema.unwrap_or(f64::NAN)
+    }
+}
+
 /// Renders one frame per simulation frame, for as long as `--frames` asks.
 struct HeadlessRenderer {
     dashboard: Dashboard,
@@ -386,6 +417,7 @@ struct HeadlessRenderer {
     held: Option<Vec<HeldKey>>,
     controls: engine_sim_shell::Controls,
     frame_time: f64,
+    fps: FpsTracker,
     ignored: Vec<engine_sim_shell::controls::Ignored>,
 }
 
@@ -423,9 +455,12 @@ impl Controller for HeadlessRenderer {
             return;
         }
 
-        let readout =
-            Readout::from_simulator(simulator, engine_time).driven(Driven::from(&self.controls));
+        let fps = self.fps.tick();
+        let readout = Readout::from_simulator(simulator, engine_time)
+            .driven(Driven::from(&self.controls))
+            .with_fps(fps);
         self.history.push(&readout);
+        self.history.update_cam_pressures(simulator);
         self.dashboard.schematic.update_pose(simulator);
         self.dashboard
             .draw(&mut self.frame, &readout, &self.history);
@@ -597,6 +632,7 @@ fn run_session<H: ShellHost>(
     let opened = std::time::Instant::now();
     let mut frames = 0usize;
     let mut animation_clock = std::time::Instant::now();
+    let mut fps_tracker = FpsTracker::new();
     let mut audio_samples = 0usize;
     let mut audio_queued = 0usize;
     let mut native_profile = native_profile::NativeProfile::from_env()?;
@@ -748,9 +784,12 @@ fn run_session<H: ShellHost>(
 
         engine_time += steps as f64 * simulator.get_timestep();
 
-        let readout =
-            Readout::from_simulator(&simulator, engine_time).driven(Driven::from(&controls));
+        let fps = fps_tracker.tick();
+        let readout = Readout::from_simulator(&simulator, engine_time)
+            .driven(Driven::from(&controls))
+            .with_fps(fps);
         history.push(&readout);
+        history.update_cam_pressures(&simulator);
         dashboard.schematic.update_pose(&simulator);
         dashboard
             .telemetry
@@ -1206,6 +1245,7 @@ mod tests {
             ]),
             controls: controls_for(&options),
             frame_time: 1.0 / 60.0,
+            fps: FpsTracker::new(),
             ignored: Vec::new(),
         };
         let mut sim = fixture::simulator();

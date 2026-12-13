@@ -43,7 +43,20 @@ fn main() -> Result<(), String> {
     let mut total_steps = 0usize;
     let mut history = History::for_dashboard(60.);
     let mut last = Readout::default();
+    let mut prev_frame: Option<std::time::Instant> = None;
+    let mut fps_ema: Option<f64> = None;
     for frame in 0..60 {
+        let now = std::time::Instant::now();
+        if let Some(prev) = prev_frame.replace(now) {
+            let dt = now.duration_since(prev).as_secs_f64();
+            if dt.is_finite() && dt > 0.0 {
+                let inst = 1.0 / dt;
+                fps_ema = Some(match fps_ema {
+                    Some(prev_ema) => prev_ema * 0.9 + inst * 0.1,
+                    None => inst,
+                });
+            }
+        }
         let engaged = frame >= 30;
         sim.set_dyno_enabled(engaged);
         sim.set_dyno_hold(true);
@@ -64,13 +77,16 @@ fn main() -> Result<(), String> {
         sim.render_audio_block();
         let mut buffer = [0i16; 4096];
         while sim.read_audio_output(&mut buffer) > 0 {}
-        last = Readout::from_simulator(&sim, time).driven(Driven {
-            starter: true,
-            dyno: engaged,
-            dyno_hold: true,
-            dyno_rpm: 0.,
-        });
+        last = Readout::from_simulator(&sim, time)
+            .driven(Driven {
+                starter: true,
+                dyno: engaged,
+                dyno_hold: true,
+                dyno_rpm: 0.,
+            })
+            .with_fps(fps_ema.unwrap_or(f64::NAN));
         history.push(&last);
+        history.update_cam_pressures(&sim);
     }
     std::fs::create_dir_all(&output).map_err(|e| e.to_string())?;
     for (name, w, h) in [

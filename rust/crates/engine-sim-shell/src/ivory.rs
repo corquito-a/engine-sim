@@ -20,6 +20,15 @@ const SLATE: Rgba8 = Rgba8::rgb(58, 80, 94);
 const PAPER: Rgba8 = Rgba8::rgb(255, 252, 242);
 const GRID: Rgba8 = Rgba8::rgb(185, 192, 178);
 const ACCENT: Rgba8 = Rgba8::rgb(163, 83, 51);
+const INTAKE_COL: Rgba8 = Rgba8::rgb(46, 102, 138);
+const CURSOR_COL: Rgba8 = Rgba8::rgb(138, 145, 130);
+const CAM_TICKS: [(i32, &str); 5] = [
+    (0, "-180"),
+    (90, "-90"),
+    (180, "0"),
+    (270, "+90"),
+    (360, "+180"),
+];
 fn text(f: &mut Framebuffer, x: i32, y: i32, s: usize, t: &str) {
     console_font::draw(f, x, y, s, t, INK)
 }
@@ -293,6 +302,10 @@ fn current_readout(
         units.format_value(c, c.value(r))
     } else if c == Channel::Rpm {
         rpm_number(value)
+    } else if c == Channel::SimFrequency && value.abs() < 1_000_000. {
+        format!("{:.0}", if value == 0. { 0. } else { value })
+    } else if c == Channel::Fps {
+        format!("{:.1}", if value == 0. { 0. } else { value })
     } else {
         instrument_number(value, 2)
     };
@@ -423,41 +436,33 @@ fn channel_plot(
     }
 
     if decorate {
-        text(
-            f,
-            x,
-            y - 14,
-            2,
-            &console_font::elide(
-                2,
-                &format!(
-                    "{}..{} {}",
-                    instrument_number(ui.units.convert(c, min), 1),
-                    instrument_number(ui.units.convert(c, max), 1),
-                    ui.units.unit(c)
-                ),
-                w,
-            ),
-        );
+        let fmt_bound = |v: f64| {
+            if c == Channel::SimFrequency && v.is_finite() && v.abs() < 1_000_000. {
+                format!("{:.0}", if v == 0. { 0. } else { v })
+            } else {
+                instrument_number(v, 1)
+            }
+        };
+        let min_s = fmt_bound(ui.units.convert(c, min));
+        let max_s = fmt_bound(ui.units.convert(c, max));
+        let bound_lbl = format!("{min_s}..{max_s} {}", ui.units.unit(c));
+        let elided = console_font::elide(2, &bound_lbl, w);
+        text(f, x, y - 14, 2, &elided);
     }
 }
 impl Dashboard {
     fn draw_primary(&self, f: &mut Framebuffer, r: &Readout, history: &History, width: i32) {
         let units = self.telemetry.units;
-        plate(
-            f,
-            12,
-            466,
-            width,
-            214,
-            if self.telemetry.main == Channel::Dyno
-                && (r.rolling_road || history.dyno_wheel_points().next().is_some())
-            {
-                "ROLLING ROAD / CRANK + WHEEL"
-            } else {
-                self.telemetry.main.name()
-            },
-        );
+        let rolling = self.telemetry.main == Channel::Dyno
+            && (r.rolling_road || history.dyno_wheel_points().next().is_some());
+        let heading = if rolling && width < 740 {
+            "ROLLING ROAD"
+        } else if rolling {
+            "ROLLING ROAD / CRANK + WHEEL"
+        } else {
+            self.telemetry.main.name()
+        };
+        plate(f, 12, 466, width, 214, heading);
         if self.telemetry.view(self.telemetry.main).trace {
             channel_plot(
                 f,
@@ -582,16 +587,12 @@ impl Dashboard {
         }
         if self.telemetry.main == Channel::Dyno {
             for (i, label) in ["PREV", "NEXT", "NEW RUN", "CLEAR"].into_iter().enumerate() {
-                let x = if width < 740 {
-                    168 + i as i32 * 72
-                } else {
-                    380 + i as i32 * 90
-                };
-                f.stroke_rect(x, 473, if width < 740 { 64 } else { 80 }, 20, GRID);
+                let (x, bw) = crate::telemetry::dyno_button_rect(width, i);
+                f.stroke_rect(x, 473, bw, 20, GRID);
                 text(f, x + 8, 479, 1, label);
             }
         }
-        let sx = width - 116;
+        let sx = crate::telemetry::settings_button_x(width);
         f.stroke_rect(sx, 473, 110, 20, GRID);
         text(f, sx + 8, 479, 1, "SETTINGS");
         let run_label = if r.rolling_road && r.gear < 0 {
@@ -601,17 +602,168 @@ impl Dashboard {
         } else {
             history.dyno_run_label()
         };
-        text(
-            f,
-            60,
-            658,
-            1,
-            if self.telemetry.main == Channel::Dyno {
-                &run_label
+        let footer = if self.telemetry.main == Channel::Dyno {
+            &run_label
+        } else {
+            "TIME HISTORY / ENGINE SECONDS"
+        };
+        let footer = console_font::elide(1, footer, (value_x - 72).max(80));
+        text(f, 60, 658, 1, &footer);
+    }
+
+    fn draw_cam_pressure_card(
+        &self,
+        f: &mut Framebuffer,
+        r: &Readout,
+        history: &History,
+        x: i32,
+        w: i32,
+    ) {
+        let units = self.telemetry.units;
+        let title = console_font::elide(2, "PRESSURE VS CAM DEG", w - 24);
+        plate(f, x, 466, w, 214, &title);
+
+        let (cam_in, cam_ex, cam_deg) = history.cam_pressures();
+        let unit = units.unit(Channel::ManifoldPressure);
+        let in_live = units.convert(Channel::ManifoldPressure, r.manifold_pressure);
+        let ex_live = units.convert(Channel::Exhaust, r.exhaust_pressure);
+        let in_label = if in_live.is_finite() {
+            format!("IN {in_live:.1}")
+        } else {
+            "IN --".into()
+        };
+        let ex_label = if ex_live.is_finite() {
+            format!("EX {ex_live:.1}")
+        } else {
+            "EX --".into()
+        };
+
+        f.fill_rect(x + 12, 500, 10, 4, INTAKE_COL);
+        console_font::draw(f, x + 25, 498, 1, &in_label, INTAKE_COL);
+        let ex_x = x + 33 + console_font::width(1, &in_label);
+        f.fill_rect(ex_x, 500, 10, 4, ACCENT);
+        console_font::draw(f, ex_x + 13, 498, 1, &ex_label, ACCENT);
+        let uw = console_font::width(1, unit);
+        text(f, x + w - 12 - uw, 498, 1, unit);
+
+        let mut raw_min = f64::INFINITY;
+        let mut raw_max = f64::NEG_INFINITY;
+        let mut has_samples = false;
+        for &v in cam_in.iter().chain(cam_ex.iter()) {
+            if v.is_finite() {
+                raw_min = raw_min.min(v);
+                raw_max = raw_max.max(v);
+                has_samples = true;
+            }
+        }
+        let (min_kpa, max_kpa) = if has_samples {
+            let pad = ((raw_max - raw_min) * 0.15).max(5.0);
+            let lo = ((raw_min - pad).max(0.0) / 10.0).floor() * 10.0;
+            let mut hi = ((raw_max + pad) / 10.0).ceil() * 10.0;
+            if hi - lo < 20.0 {
+                hi = lo + 20.0;
+            }
+            (lo, hi)
+        } else {
+            (0.0, 150.0)
+        };
+        let disp_min = units.convert(Channel::ManifoldPressure, min_kpa);
+        let disp_max = units.convert(Channel::ManifoldPressure, max_kpa);
+
+        let disp_min_s = instrument_number(disp_min, 1);
+        let disp_max_s = instrument_number(disp_max, 1);
+        let range_lbl = format!("{disp_min_s}..{disp_max_s}");
+        text(f, x + 12, 511, 1, &range_lbl);
+
+        let px = x + 36;
+        let py = 524;
+        let pw = w - 48;
+        let ph = 118;
+        let tdc_x = px + pw / 2;
+
+        let tdc_w = console_font::width(1, "TDC");
+        text(f, tdc_x - tdc_w / 2, 511, 1, "TDC");
+
+        let cam_lbl = if cam_deg.is_finite() {
+            let rel_tdc = (cam_deg - 180.0).round();
+            if rel_tdc == 0.0 {
+                "TDC 0 DEG".into()
             } else {
-                "TIME HISTORY / ENGINE SECONDS"
-            },
-        );
+                format!("TDC {:+.0} DEG", rel_tdc)
+            }
+        } else {
+            "TDC --".into()
+        };
+        let cam_lbl_x = x + w - 12 - console_font::width(1, &cam_lbl);
+        text(f, cam_lbl_x, 511, 1, &cam_lbl);
+
+        for i in 0..=4 {
+            f.line(px, py + i * ph / 4, px + pw, py + i * ph / 4, GRID);
+        }
+        for deg in [0, 90, 270, 360] {
+            let gx = px + deg * pw / 360;
+            f.line(gx, py, gx, py + ph, GRID);
+        }
+        f.line(tdc_x, py, tdc_x, py + ph, Rgba8::rgb(122, 134, 128));
+        f.line(tdc_x, py, tdc_x, py + 4, INK);
+        f.line(tdc_x, py + ph - 4, tdc_x, py + ph, INK);
+
+        let hi_lbl = instrument_number(disp_max, 0);
+        let lo_lbl = instrument_number(disp_min, 0);
+        let hi_x = (px - 3 - console_font::width(1, &hi_lbl)).max(x + 3);
+        let lo_x = (px - 3 - console_font::width(1, &lo_lbl)).max(x + 3);
+        text(f, hi_x, py, 1, &hi_lbl);
+        text(f, lo_x, py + ph - 6, 1, &lo_lbl);
+
+        if cam_deg.is_finite() {
+            let phase_frac = crate::dashboard::fraction(cam_deg, 360.0);
+            let cx = px + (phase_frac * pw as f64).round() as i32;
+            let mut cy = py;
+            while cy < py + ph {
+                f.line(cx, cy, cx, (cy + 3).min(py + ph), CURSOR_COL);
+                cy += 6;
+            }
+        }
+
+        if has_samples {
+            let y_of = |val: f64| {
+                let frac = crate::dashboard::fraction(val - min_kpa, max_kpa - min_kpa);
+                py + ph - (frac * ph as f64) as i32
+            };
+            for (trace, col) in [(cam_ex, ACCENT), (cam_in, INTAKE_COL)] {
+                let mut prev: Option<(i32, i32)> = None;
+                for (deg, &val) in trace.iter().enumerate() {
+                    if !val.is_finite() {
+                        prev = None;
+                        continue;
+                    }
+                    let tx = px + (deg as f64 / trace.len() as f64 * pw as f64).round() as i32;
+                    let ty = y_of(val);
+                    if let Some((ax, ay)) = prev {
+                        f.line(ax, ay, tx, ty, col);
+                    } else {
+                        f.put(tx, ty, col);
+                    }
+                    prev = Some((tx, ty));
+                }
+                if let Some((ax, ay)) = prev {
+                    if trace[0].is_finite() {
+                        f.line(ax, ay, px + pw, y_of(trace[0]), col);
+                    }
+                }
+            }
+        } else {
+            text(f, px + 8, py + 10, 2, "NO CAM SAMPLES");
+        }
+
+        for (deg, lbl) in CAM_TICKS {
+            let lw = console_font::width(1, lbl);
+            let lx = (px + deg * pw / 360 - lw / 2).clamp(x + 4, x + w - 4 - lw);
+            text(f, lx, 647, 1, lbl);
+        }
+        let cap = "CAMSHAFT DEG (0 = OVERLAP TDC)";
+        let cap_x = x + (w - console_font::width(1, cap)) / 2;
+        text(f, cap_x, 661, 1, cap);
     }
     pub(crate) fn draw_ivory(&self, target: &mut Framebuffer, r: &Readout, history: &History) {
         let units = self.telemetry.units;
@@ -769,13 +921,18 @@ impl Dashboard {
             INK,
         );
         self.schematic.draw(&mut f);
+        let desktop_primary_w = crate::telemetry::primary_width(self.telemetry.collapsed);
+        let (cam_x, cam_w) = crate::telemetry::cam_card_bounds(self.telemetry.collapsed);
+        let primary_w = if let Some(l) = &layout {
+            l.primary_width
+        } else {
+            desktop_primary_w
+        };
         if !self.telemetry.collapsed || compact {
-            self.draw_primary(
-                &mut f,
-                r,
-                history,
-                layout.as_ref().map_or(926, |l| l.primary_width),
-            );
+            self.draw_primary(&mut f, r, history, primary_w);
+            self.draw_cam_pressure_card(&mut f, r, history, cam_x, cam_w);
+        }
+        if !self.telemetry.collapsed {
             plate(&mut f, 948, 112, 320, 568, "TELEMETRY");
             let mut panel = panel.get_or_insert_with(|| Framebuffer::new(300, 500));
             panel.clear(PAPER);
@@ -786,7 +943,8 @@ impl Dashboard {
                     continue;
                 }
                 text(&mut panel, 2, top + 2, 2, ":");
-                text(&mut panel, 22, top + 2, 2, c.name());
+                let title = console_font::elide(2, c.name(), 248);
+                text(&mut panel, 22, top + 2, 2, &title);
                 if view.numeric {
                     text(
                         &mut panel,
@@ -863,7 +1021,8 @@ impl Dashboard {
             plate(&mut f, 645, 112, 623, 344, "ENGINE CONFIGURATION");
             f.blit(&instruments, 95, 140);
             f.blit(&engine, 728, 140);
-            self.draw_primary(&mut f, r, history, 1256);
+            self.draw_primary(&mut f, r, history, desktop_primary_w);
+            self.draw_cam_pressure_card(&mut f, r, history, cam_x, cam_w);
         }
         f.fill_rect(1228, 116, 38, 29, PAPER);
         f.stroke_rect(1228, 116, 38, 29, GRID);
@@ -1605,5 +1764,151 @@ mod tests {
         scrolled.telemetry.scroll = scrolled.telemetry.max_scroll();
         scrolled.draw(&mut at_bottom, &r, &h);
         assert_ne!(at_top.xorshift(), at_bottom.xorshift());
+    }
+
+    #[test]
+    fn requested_telemetry_channels_and_cam_pressure_card_render_cleanly() {
+        let r = Readout {
+            manifold_pressure: 78.4,
+            exhaust_pressure: 114.2,
+            volumetric_efficiency: 88.5,
+            intake_afr: 14.2,
+            exhaust_temperature: 540.0,
+            intake_flow: 18.4,
+            simulation_frequency: 20_000.0,
+            fps: 60.0,
+            ..Default::default()
+        };
+        let mut h = History::new(8);
+        for i in 1..=4 {
+            let f = i as f64;
+            h.push(&Readout {
+                engine_time: f * 0.1,
+                volumetric_efficiency: 70.0 + f * 4.0,
+                intake_afr: 13.5 + f * 0.3,
+                exhaust_temperature: 420.0 + f * 30.0,
+                intake_flow: 10.0 + f * 2.0,
+                simulation_frequency: 20_000.0,
+                fps: 55.0 + f,
+                ..r
+            });
+        }
+
+        let channels = [
+            crate::telemetry::Channel::VolumetricEfficiency,
+            crate::telemetry::Channel::IntakeAfr,
+            crate::telemetry::Channel::ExhaustTemperature,
+            crate::telemetry::Channel::IntakeFlow,
+            crate::telemetry::Channel::SimFrequency,
+            crate::telemetry::Channel::Fps,
+        ];
+        for ch in &channels {
+            assert!(
+                console_font::width(2, ch.name()) <= 248,
+                "{} exceeds telemetry row title width",
+                ch.name()
+            );
+        }
+
+        let mut hashes = Vec::new();
+        for ch in channels {
+            let mut d = Dashboard::new(1280, 800, Colours::default_palette());
+            let slots = &d.telemetry.slots;
+            let slot = slots.iter().position(|c| *c == ch).unwrap();
+            assert!(d.telemetry.swap(slot));
+            let mut f = Framebuffer::new(1280, 800);
+            d.draw(&mut f, &r, &h);
+            hashes.push(f.xorshift());
+        }
+        hashes.sort_unstable();
+        hashes.dedup();
+        assert_eq!(hashes.len(), 6);
+
+        let d = Dashboard::new(1280, 800, Colours::default_palette());
+        let mut empty_cam = Framebuffer::new(1280, 800);
+        d.draw(&mut empty_cam, &r, &h);
+
+        let mut with_cam = h.clone();
+        for deg in 0..360 {
+            let phase = (deg as f64 / 360.0) * std::f64::consts::TAU;
+            with_cam.set_cam_pressure_bin(
+                deg,
+                85.0 - 20.0 * phase.sin(),
+                110.0 + 25.0 * phase.cos(),
+            );
+        }
+        with_cam.set_cam_angle_deg(135.0);
+
+        let mut populated_cam = Framebuffer::new(1280, 800);
+        d.draw(&mut populated_cam, &r, &with_cam);
+        let cam_region = |f: &Framebuffer| -> Vec<u8> {
+            (524..642)
+                .flat_map(|y| {
+                    let row = y * 1280 * 4;
+                    let slice = &f.pixels()[row + 666 * 4..row + 926 * 4];
+                    slice.iter().copied()
+                })
+                .collect()
+        };
+        assert_ne!(cam_region(&empty_cam), cam_region(&populated_cam));
+
+        // Check exact 2/3 + 1/3 card borders in uncollapsed and collapsed modes.
+        for x in [12, 619, 630, 937] {
+            let at = (466 * 1280 + x) * 4;
+            assert_eq!(&populated_cam.pixels()[at..at + 4], &GRID.channels());
+        }
+        for x in 620..630 {
+            let at = (500 * 1280 + x) * 4;
+            assert_eq!(&populated_cam.pixels()[at..at + 4], &SLATE.channels());
+        }
+
+        // Verify Overlap TDC (bin 180) and TDC tick notch map to horizontal center (x = 796).
+        let tdc_x = 630 + 36 + (308 - 48) / 2;
+        assert_eq!(tdc_x, 796);
+        let notch_at = (524 * 1280 + tdc_x) * 4;
+        let notch_px = &empty_cam.pixels()[notch_at..notch_at + 4];
+        assert_eq!(notch_px, &INK.channels());
+        let mut tdc_pulse = h.clone();
+        for deg in 0..360 {
+            let in_tdc = (179..=181).contains(&deg);
+            let intake = if in_tdc { 140.0 } else { 80.0 };
+            tdc_pulse.set_cam_pressure_bin(deg, intake, 100.0);
+        }
+        tdc_pulse.set_cam_angle_deg(180.0);
+        let mut tdc_frame = Framebuffer::new(1280, 800);
+        d.draw(&mut tdc_frame, &r, &tdc_pulse);
+        let has_intake_upper = |x: usize| -> bool {
+            (530..565).any(|y| {
+                let at = (y * 1280 + x) * 4;
+                tdc_frame.pixels()[at..at + 4] == INTAKE_COL.channels()
+            })
+        };
+        assert!(has_intake_upper(tdc_x));
+        assert!(!has_intake_upper(700));
+
+        let mut collapsed = Dashboard::new(1280, 800, Colours::default_palette());
+        collapsed.telemetry.collapsed = true;
+        let mut col_empty = Framebuffer::new(1280, 800);
+        let mut col_pop = Framebuffer::new(1280, 800);
+        collapsed.draw(&mut col_empty, &r, &h);
+        collapsed.draw(&mut col_pop, &r, &with_cam);
+        assert_ne!(col_empty.xorshift(), col_pop.xorshift());
+        for x in [12, 841, 852, 1267] {
+            let at = (466 * 1280 + x) * 4;
+            assert_eq!(&col_pop.pixels()[at..at + 4], &GRID.channels());
+        }
+        for x in 842..852 {
+            let at = (500 * 1280 + x) * 4;
+            assert_eq!(&col_pop.pixels()[at..at + 4], &SLATE.channels());
+        }
+
+        // Compact 640x480 renders both uncollapsed and collapsed cleanly.
+        for collapsed_flag in [false, true] {
+            let mut compact = Dashboard::new(640, 480, Colours::default_palette());
+            compact.telemetry.collapsed = collapsed_flag;
+            let mut f = Framebuffer::new(640, 480);
+            compact.draw(&mut f, &r, &with_cam);
+            assert_ne!(f.xorshift(), 0);
+        }
     }
 }
