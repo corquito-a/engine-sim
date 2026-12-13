@@ -1670,7 +1670,7 @@ mod lifecycle_tests {
 
         let mut ticks = 0usize;
         let frame = Framebuffer::new(96, 96);
-        let ran = Window::pump_shared(&window, &mut || {
+        let mut tick = || {
             ticks += 1;
             STATE.with(|s| {
                 let mut s = s.borrow_mut();
@@ -1681,7 +1681,8 @@ mod lifecycle_tests {
             let (cw, ch) = win.client_size();
             win.resize(cw, ch).unwrap();
             win.present(&frame);
-        });
+        };
+        let ran = Window::pump_shared(&window, &mut tick);
         assert!(ran);
         assert_eq!(ticks, 1);
         STATE.with(|s| {

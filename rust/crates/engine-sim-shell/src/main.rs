@@ -641,8 +641,8 @@ fn run_session<H: ShellHost>(
             held: &[engine_sim_app::input::Key],
             mut profile_frame: Option<&mut native_profile::FrameProfile>,
         ) -> Result<(bool, usize), String> {
-            let _pi_scope =
-                engine_sim_core::constants::PiScope::enter(self.simulator.corrected_pi());
+            let corrected_pi = self.simulator.corrected_pi();
+            let _pi_scope = engine_sim_core::constants::PiScope::enter(corrected_pi);
             let ignored = engine_sim_shell::controls::apply(
                 &mut self.controls,
                 held,
@@ -710,10 +710,9 @@ fn run_session<H: ShellHost>(
             self.history.push(&readout);
             self.history.update_cam_pressures(&self.simulator);
             self.dashboard.schematic.update_pose(&self.simulator);
-            self.dashboard.telemetry.advance_cover(
-                readout.dyno,
-                self.animation_clock.elapsed().as_secs_f64(),
-            );
+            let elapsed = self.animation_clock.elapsed().as_secs_f64();
+            let telemetry = &mut self.dashboard.telemetry;
+            telemetry.advance_cover(readout.dyno, elapsed);
             self.animation_clock = std::time::Instant::now();
             if let Some(p) = profile_frame.as_deref_mut() {
                 p.mark(4);
@@ -795,8 +794,8 @@ fn run_session<H: ShellHost>(
         if native_profile.as_ref().is_some_and(|p| p.finished()) {
             break;
         }
-        let _pi_scope =
-            engine_sim_core::constants::PiScope::enter(session.simulator.corrected_pi());
+        let corrected_pi = session.simulator.corrected_pi();
+        let _pi_scope = engine_sim_core::constants::PiScope::enter(corrected_pi);
         let started = std::time::Instant::now();
         let mut profile_frame = native_profile.as_ref().map(|p| p.begin(started));
         let samples_before = session.audio_samples;
@@ -884,8 +883,8 @@ fn run_session<H: ShellHost>(
             } else {
                 host.choose_engine()
             };
-            let experiments =
-                experiment_request.unwrap_or(session.dashboard.telemetry.applied_experiments);
+            let applied = session.dashboard.telemetry.applied_experiments;
+            let experiments = experiment_request.unwrap_or(applied);
             match selected {
                 Ok(Some(path)) => match engine_sim_shell::engine_loader::prepare_experiment(
                     &path,
