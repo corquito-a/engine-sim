@@ -250,7 +250,9 @@ mod tests {
     fn cyclic_alias_outputs_are_reported_and_survive_full_frontend_pipeline() {
         for source in [
             "public node a { alias output __out [a]: 1; }\na()\n",
-            "public node a { alias output __out [b]: 1; }\npublic node b { alias output __out [a]: 1; }\na()\n",
+            "public node a { alias output __out [b]: 1; }\n\
+             public node b { alias output __out [a]: 1; }\n\
+             a()\n",
             "public node c { alias output __out [a]: 1; }\n\
              public node a { alias output __out [b]: 1; }\n\
              public node b { alias output __out [a]: 1; }\n\

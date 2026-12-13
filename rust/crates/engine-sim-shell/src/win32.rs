@@ -1568,7 +1568,9 @@ mod lifecycle_tests {
         let mut window = Window::open("pointer", 32, 24).unwrap();
         let lparam = ((12u32 << 16) | 16) as Lparam;
         window.pointer_message(WM_LBUTTONDOWN, MK_LBUTTON, lparam);
-        window.pointer_message(WM_MOUSEWHEEL, (-240i16 as u16 as usize) << 16, ((212u32 << 16) | 116) as Lparam);
+        let wheel = (-240i16 as u16 as usize) << 16;
+        let wheel_pos = ((212u32 << 16) | 116) as Lparam;
+        window.pointer_message(WM_MOUSEWHEEL, wheel, wheel_pos);
         let p = window.pointer();
         assert_eq!((p.x, p.y), (640, 400));
         assert!(p.pressed && p.down);
@@ -1669,8 +1671,7 @@ mod lifecycle_tests {
             s.client_size = Some((64, 64));
             s.full_messages.push_back((hwnd, WM_ENTERSIZEMOVE, 0, 0));
             s.full_messages.push_back((hwnd, WM_PAINT, 0, 0));
-            s.full_messages
-                .push_back((hwnd, WM_TIMER, MODAL_TIMER_ID, 0));
+            s.full_messages.push_back((hwnd, WM_TIMER, MODAL_TIMER_ID, 0));
             s.full_messages.push_back((hwnd, WM_EXITSIZEMOVE, 0, 0));
         });
 

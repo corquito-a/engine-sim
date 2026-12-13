@@ -192,9 +192,7 @@ impl Play {
                 print(&usage("engine-sim-play"));
                 std::process::exit(0);
             }
-            Action::AppState(_) => {
-                Err("--app-state does not configure a playback run".to_string())
-            }
+            Action::AppState(_) => Err("--app-state is not a playback run".to_string()),
             Action::Run(play) => Ok(play),
         }
     }
@@ -247,8 +245,8 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, String> {
     let mut simulator = build(&mut program, &options)?;
 
     let dropped = Arc::new(AtomicUsize::new(0));
-    let mut recorder =
-        Recorder::with_recording(make_sink(play.device, &dropped)?, options.wav.is_some());
+    let sink = make_sink(play.device, &dropped)?;
+    let mut recorder = Recorder::with_recording(sink, options.wav.is_some());
 
     let mut controller: Box<dyn Controller> = if play.keys {
         Box::new(keys::Keyboard::start(&options)?)

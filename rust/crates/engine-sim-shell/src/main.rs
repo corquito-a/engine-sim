@@ -561,8 +561,8 @@ impl ShellHost for Win32Host {
     fn frame_surface(
         &self,
     ) -> Option<std::rc::Rc<std::cell::RefCell<dyn engine_sim_shell::FrameSurface>>> {
-        Some(std::rc::Rc::clone(&self.window)
-            as std::rc::Rc<std::cell::RefCell<dyn engine_sim_shell::FrameSurface>>)
+        let surface = std::rc::Rc::clone(&self.window);
+        Some(surface)
     }
 
     fn keys(&mut self) -> Vec<engine_sim_app::input::Key> {
@@ -895,7 +895,8 @@ fn run_session<H: ShellHost>(
                                 if let Err(error) = prepared.simulator.configure_rolling_road(
                                     engine_sim_core::rolling_road::RollingRoadConfig::default(),
                                 ) {
-                                    session.log(format!("cannot configure rolling road: {error}\n"));
+                                    let msg = format!("cannot configure rolling road: {error}\n");
+                                    session.log(msg);
                                     host.show_load_error(&error);
                                     session.animation_clock = std::time::Instant::now();
                                     session.fps_tracker.last = None;
@@ -924,10 +925,9 @@ fn run_session<H: ShellHost>(
                                     None
                                 }
                             };
-                            let loaded_script = session.options.script.clone();
-                            session.log(format!(
-                                "loaded    {loaded_script} (ignition off, neutral)\n",
-                            ));
+                            let script = session.options.script.clone();
+                            let msg = format!("loaded    {script} (ignition off, neutral)\n");
+                            session.log(msg);
                         }
                         Err(error) => {
                             session.log(format!("engine load failed: {error}\n"));
@@ -1912,7 +1912,7 @@ mod tests {
             }
             fn open_audio(
                 &mut self,
-                _: u32,
+                _sample_rate: u32,
             ) -> Result<Box<dyn engine_sim_cli::AudioSink>, String> {
                 Err("mute".into())
             }
@@ -1937,19 +1937,14 @@ mod tests {
                 }
                 true
             }
-            fn frame_surface(
-                &self,
-            ) -> Option<std::rc::Rc<std::cell::RefCell<dyn FrameSurface>>> {
-                Some(std::rc::Rc::clone(&self.surface)
-                    as std::rc::Rc<std::cell::RefCell<dyn FrameSurface>>)
+            fn frame_surface(&self) -> Option<std::rc::Rc<std::cell::RefCell<dyn FrameSurface>>> {
+                let surface = std::rc::Rc::clone(&self.surface);
+                Some(surface)
             }
             fn keys(&mut self) -> Vec<engine_sim_app::input::Key> {
                 vec![]
             }
-            fn input_dashboard(
-                &mut self,
-                _: &mut Dashboard,
-            ) -> Vec<engine_sim_app::input::Key> {
+            fn input_dashboard(&mut self, _: &mut Dashboard) -> Vec<engine_sim_app::input::Key> {
                 vec![]
             }
             fn block_input_until_release(&mut self) {}
