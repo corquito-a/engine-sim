@@ -182,6 +182,8 @@ impl Synthesizer {
         self.input_samples_read = 0;
 
         self.input_write_offset = 0.0;
+        self.last_input_sample_offset = 0.0;
+        self.latency = 0;
         self.processed = true;
 
         self.audio_buffer.initialize(p.audio_buffer_size);
@@ -251,6 +253,9 @@ impl Synthesizer {
         volume: f32,
         index: usize,
     ) {
+        if index >= self.filters.len() {
+            return;
+        }
         let mut clipped_length = 0usize;
         for (i, &sample) in impulse_response.iter().enumerate() {
             if (sample as i32).abs() > 100 {
@@ -302,20 +307,26 @@ impl Synthesizer {
     /// failure rather than treating rejected input as rendered silence.
     #[must_use = "report rejected audio input rather than silently dropping it"]
     pub fn write_input(&mut self, data: &[f64]) -> bool {
+        if data.len() < self.input_channel_count {
+            return false;
+        }
         let span = self.audio_sample_rate as f64 / self.input_sample_rate as f64;
         if !span.is_finite() || span <= 0.0 || span >= self.input_buffer_size as f64 {
             return false;
         }
-        self.input_write_offset += span;
-        if self.input_write_offset >= self.input_buffer_size as f64 {
-            self.input_write_offset -= self.input_buffer_size as f64;
+        let mut next_write_offset = self.input_write_offset + span;
+        if next_write_offset >= self.input_buffer_size as f64 {
+            next_write_offset -= self.input_buffer_size as f64;
         }
+        let distance = self.input_distance(next_write_offset, self.last_input_sample_offset);
+        if !distance.is_finite() || distance <= 0.0 {
+            return false;
+        }
+        self.input_write_offset = next_write_offset;
 
         for i in 0..self.input_channel_count {
             let last_input_sample = self.input_channels[i].last_input_sample;
             let base_index = self.input_channels[i].data.write_index();
-            let distance =
-                self.input_distance(self.input_write_offset, self.last_input_sample_offset);
 
             let mut s = self.input_distance(base_index as f64, self.last_input_sample_offset);
             while s <= distance {
@@ -400,6 +411,9 @@ impl Synthesizer {
 
     /// How long the next block will be, from the buffers as they stand.
     pub fn pending_block_length(&self) -> usize {
+        if self.input_channels.is_empty() || self.input_buffer_size == 0 {
+            return 0;
+        }
         let available = self.audio_buffer.size();
         let n = (2000i64 - available as i64).max(0) as usize;
         n.min(self.input_channels[0].data.size())
@@ -447,7 +461,14 @@ impl Synthesizer {
         width: usize,
         threads: usize,
     ) -> usize {
-        let n = block_length.unwrap_or_else(|| self.pending_block_length());
+        if self.input_channels.is_empty() || self.input_buffer_size == 0 {
+            self.input_samples_read = 0;
+            self.processed = true;
+            return 0;
+        }
+        let n = block_length
+            .unwrap_or_else(|| self.pending_block_length())
+            .min(self.input_buffer_size);
 
         // `RingBuffer::read` copies without consuming: the pending samples are
         // only removed by the next `endInputBlock`, exactly as in the original.
@@ -1078,6 +1099,28 @@ mod tests {
         }
 
         assert_eq!(&actual[..20], &EXPECTED);
+    }
+
+    #[test]
+    fn zero_channel_or_empty_impulse_synth_does_not_panic() {
+        let mut zero_ch = Synthesizer::new();
+        zero_ch.initialize(&SynthesizerParameters {
+            input_channel_count: 0,
+            ..Default::default()
+        });
+        assert_eq!(zero_ch.pending_block_length(), 0);
+        zero_ch.initialize_impulse_response(&[1000], 1.0, 0);
+        let mut rng = Rng::new(1);
+        assert_eq!(zero_ch.render_block(&mut rng), 0);
+
+        let mut silent_ir = test_synth();
+        assert!(!silent_ir.write_input(&[]));
+        silent_ir.initialize_impulse_response(&[0, 50, -50], 1.0, 0);
+        assert!(!silent_ir.has_impulse_response());
+        assert!(silent_ir.write_input(&[1.0]));
+        silent_ir.end_input_block();
+        let rendered = silent_ir.render_block(&mut rng);
+        assert!(rendered > 0);
     }
 }
 

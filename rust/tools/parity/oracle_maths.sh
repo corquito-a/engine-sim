@@ -5,7 +5,8 @@
 # Left alone it gets the C library of the machine running the gate -- which is
 # glibc here, UCRT on Windows, and a different glibc on a different runner. The
 # port gets `engine-sim-maths`, the pure-Rust musl port at
-# `rust/vendor/libm-0.2.11`. Two libraries, two sets of bits, and 44 508 samples
+# `rust/vendor/libm-0.2.16` (`force-soft-floats`, `default-features = false`).
+# Two libraries, two sets of bits, and 44 508 samples
 # of audio turn one ULP into a different engine (`docs/toolchain-performance.md`
 # §9).
 #

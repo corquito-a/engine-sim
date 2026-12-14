@@ -152,11 +152,12 @@ impl Matrix {
 /// solver uses.
 pub const STRIDE: usize = 3;
 pub const ENTRIES: usize = 2;
+pub const UNSET_BLOCK: u32 = u32::MAX;
 
 #[derive(Clone, Debug)]
 pub struct SparseMatrix {
     data: Vec<f64>,
-    blocks: Vec<u8>,
+    blocks: Vec<u32>,
     width: usize,
     height: usize,
 }
@@ -180,7 +181,7 @@ impl SparseMatrix {
     pub fn initialize(&mut self, width: usize, height: usize) {
         self.resize(width, height);
         self.blocks.clear();
-        self.blocks.resize(height * ENTRIES, 0xFF);
+        self.blocks.resize(height * ENTRIES, UNSET_BLOCK);
     }
 
     pub fn resize(&mut self, width: usize, height: usize) {
@@ -190,13 +191,13 @@ impl SparseMatrix {
         self.data.clear();
         self.data.resize(height * ENTRIES * STRIDE, 0.0);
         self.blocks.clear();
-        self.blocks.resize(height * ENTRIES, 0xFF);
+        self.blocks.resize(height * ENTRIES, UNSET_BLOCK);
         self.width = width;
         self.height = height;
     }
 
     #[inline]
-    pub fn set_block(&mut self, row: usize, entry: usize, index: u8) {
+    pub fn set_block(&mut self, row: usize, entry: usize, index: u32) {
         self.blocks[row * ENTRIES + entry] = index;
     }
 
@@ -228,7 +229,7 @@ impl SparseMatrix {
                 for k in 0..ENTRIES {
                     let offset = k * STRIDE;
                     let block = self.blocks[i * ENTRIES + k];
-                    if block == 0xFF {
+                    if block == UNSET_BLOCK {
                         continue;
                     }
                     let block = block as usize;
@@ -244,7 +245,11 @@ impl SparseMatrix {
 
     /// `target = this * transpose(b_T)`
     pub fn multiply_transpose(&self, b_t: &SparseMatrix, target: &mut Matrix) {
-        self.multiply_transpose_scratch(b_t, target, &mut Vec::new(), &mut Vec::new());
+        let mut counts = Vec::new();
+        let mut starts = Vec::new();
+        let mut rows = Vec::new();
+        let mut acc = Vec::new();
+        self.multiply_transpose_scratch(b_t, target, &mut counts, &mut starts, &mut rows, &mut acc);
     }
 
     // Workspace changes storage lifetime only. Every active element is reset,
@@ -253,10 +258,28 @@ impl SparseMatrix {
         &self,
         b_t: &SparseMatrix,
         target: &mut Matrix,
+        counts: &mut Vec<u32>,
+        starts: &mut Vec<u32>,
         rows: &mut Vec<u32>,
         acc: &mut Vec<f64>,
     ) {
         target.initialize(b_t.height, self.height, 0.0);
+
+        if self.height == 0 || b_t.height == 0 {
+            return;
+        }
+
+        let mut max_block: Option<usize> = None;
+        for &b in &b_t.blocks[..b_t.height * ENTRIES] {
+            if b != UNSET_BLOCK {
+                let idx = b as usize;
+                max_block = Some(max_block.map_or(idx, |m| m.max(idx)));
+            }
+        }
+        let Some(max_block) = max_block else {
+            return;
+        };
+        let body_buckets = max_block + 1;
 
         // `b_t` rows bucketed by the body they hold, so the pairs that share a
         // body are found by walking the bucket instead of comparing all
@@ -265,37 +288,39 @@ impl SparseMatrix {
         // that led nowhere. A row is listed once per distinct body; the `l`
         // loop below still visits both entries in order, so every entry keeps
         // the exact `(k, l, m)` summation order it had before.
-        const BODIES: usize = 256;
-        let mut counts = [0u32; BODIES];
+        counts.clear();
+        counts.resize(body_buckets, 0);
         for j in 0..b_t.height {
             let b0 = b_t.blocks[j * ENTRIES];
             let b1 = b_t.blocks[j * ENTRIES + 1];
-            if b0 != 0xFF {
+            if b0 != UNSET_BLOCK {
                 counts[b0 as usize] += 1;
             }
-            if b1 != 0xFF && b1 != b0 {
+            if b1 != UNSET_BLOCK && b1 != b0 {
                 counts[b1 as usize] += 1;
             }
         }
 
-        let mut starts = [0u32; BODIES + 1];
-        for b in 0..BODIES {
+        starts.clear();
+        starts.resize(body_buckets + 1, 0);
+        for b in 0..body_buckets {
             starts[b + 1] = starts[b] + counts[b];
         }
 
-        let mut cursor = starts;
+        // Reuse `counts` as the insertion cursor.
+        counts.copy_from_slice(&starts[..body_buckets]);
         rows.clear();
-        rows.resize(starts[BODIES] as usize, 0u32);
+        rows.resize(starts[body_buckets] as usize, 0u32);
         for j in 0..b_t.height {
             let b0 = b_t.blocks[j * ENTRIES];
             let b1 = b_t.blocks[j * ENTRIES + 1];
-            if b0 != 0xFF {
-                rows[cursor[b0 as usize] as usize] = j as u32;
-                cursor[b0 as usize] += 1;
+            if b0 != UNSET_BLOCK {
+                rows[counts[b0 as usize] as usize] = j as u32;
+                counts[b0 as usize] += 1;
             }
-            if b1 != 0xFF && b1 != b0 {
-                rows[cursor[b1 as usize] as usize] = j as u32;
-                cursor[b1 as usize] += 1;
+            if b1 != UNSET_BLOCK && b1 != b0 {
+                rows[counts[b1 as usize] as usize] = j as u32;
+                counts[b1 as usize] += 1;
             }
         }
 
@@ -307,7 +332,7 @@ impl SparseMatrix {
 
             for k in 0..ENTRIES {
                 let block0 = self.blocks[i * ENTRIES + k];
-                if block0 == 0xFF {
+                if block0 == UNSET_BLOCK || (block0 as usize) >= body_buckets {
                     continue;
                 }
 
@@ -343,7 +368,7 @@ impl SparseMatrix {
         for i in 0..self.height {
             for j in 0..ENTRIES {
                 let index = self.blocks[i * ENTRIES + j];
-                if index == 0xFF {
+                if index == UNSET_BLOCK {
                     continue;
                 }
 
@@ -368,7 +393,7 @@ impl SparseMatrix {
         for i in 0..self.height {
             for j in 0..ENTRIES {
                 let index = self.blocks[i * ENTRIES + j];
-                if index == 0xFF {
+                if index == UNSET_BLOCK {
                     continue;
                 }
 
@@ -669,6 +694,8 @@ impl Default for GaussSeidelSleSolver {
 struct SolveScratch {
     reg: SparseMatrix,
     matrix: Matrix,
+    counts: Vec<u32>,
+    starts: Vec<u32>,
     rows: Vec<u32>,
     accumulator: Vec<f64>,
 }
@@ -703,6 +730,8 @@ impl GaussSeidelSleSolver {
         scratch.reg.multiply_transpose_scratch(
             j,
             &mut scratch.matrix,
+            &mut scratch.counts,
+            &mut scratch.starts,
             &mut scratch.rows,
             &mut scratch.accumulator,
         );
@@ -748,7 +777,12 @@ impl GaussSeidelSleSolver {
                 s1 += row[j] * k_data[j];
             }
 
-            let k_next_i = (1.0 / row[i]) * (right_data[i * r_stride] - s0 - s1);
+            let diag = row[i];
+            let k_next_i = if diag == 0.0 {
+                0.0
+            } else {
+                (1.0 / diag) * (right_data[i * r_stride] - s0 - s1)
+            };
 
             let limit_min = limits_data[i * l_stride];
             let limit_max = limits_data[i * l_stride + 1];
@@ -1005,6 +1039,17 @@ impl RigidBodySystem {
         for j in 0..m {
             let bodies = self.constraints[j].bodies();
             let n_f = self.constraints[j].constraint_count();
+            assert!(
+                n_f <= MAX_CONSTRAINT_COUNT,
+                "constraint_count {n_f} exceeds MAX_CONSTRAINT_COUNT ({MAX_CONSTRAINT_COUNT})"
+            );
+            for &index in &bodies[..bodies.len().min(MAX_BODY_COUNT)] {
+                let in_range = index >= 0 && (index as usize) < n;
+                assert!(
+                    index == -1 || (in_range && (index as u32) < UNSET_BLOCK),
+                    "constraint body index {index} out of range 0..{n}"
+                );
+            }
 
             // Constraints read both the solver state and body state, exactly as
             // the C++ code does through its body pointers.
@@ -1020,7 +1065,7 @@ impl RigidBodySystem {
                     if index == -1 {
                         continue;
                     }
-                    self.j_sparse.set_block(j_f, i, index as u8);
+                    self.j_sparse.set_block(j_f, i, index as u32);
                 }
 
                 for i in 0..(bodies.len().min(MAX_BODY_COUNT) * 3) {
@@ -1792,21 +1837,98 @@ mod tests {
         let (lx, ly) = sys.bodies[idx0].world_to_local(wx, wy);
         assert!((lx - 1.0).abs() < 1e-12 && ly.abs() < 1e-12);
     }
+
+    #[test]
+    fn system_handles_more_than_256_bodies() {
+        let mut sys = RigidBodySystem::default();
+        for i in 0..300 {
+            let mut body = RigidBody::default();
+            body.m = 1.0;
+            body.i = 1.0;
+            body.p_x = i as f64;
+            sys.add_rigid_body(body);
+        }
+
+        // Body 255 previously collided with the 0xFF unset sentinel; body 256
+        // previously wrapped to body 0. Both must now be tracked independently.
+        let mut pin0 = FixedPositionConstraint::default();
+        pin0.set_body(0);
+        pin0.local_x = 0.0;
+        pin0.local_y = 0.0;
+        pin0.world_x = 0.0;
+        pin0.world_y = 0.0;
+        sys.add_constraint(Box::new(pin0));
+
+        let mut pin255 = FixedPositionConstraint::default();
+        pin255.set_body(255);
+        pin255.local_x = 0.0;
+        pin255.local_y = 0.0;
+        pin255.world_x = 255.0;
+        pin255.world_y = 0.0;
+        sys.add_constraint(Box::new(pin255));
+
+        let mut link = LinkConstraint::default();
+        link.set_body1(256);
+        link.set_body2(299);
+        sys.add_constraint(Box::new(link));
+
+        sys.bodies[256].v_x = 1.5;
+        sys.bodies[0].v_x = 0.0;
+        sys.process(0.001, 4, &mut |_state| {});
+
+        assert!(sys.bodies[0].p_x.abs() < 1e-9);
+        assert!(sys.bodies[255].v_x.abs() < 1e-9);
+        assert!(sys.bodies[256].p_x > 256.0);
+        assert!(sys.bodies[299].p_x.is_finite());
+    }
+
+    #[test]
+    fn solve_iteration_handles_zero_diagonal_without_nan() {
+        let solver = GaussSeidelSleSolver::default();
+        let mut j = SparseMatrix::new();
+        j.initialize(3, 1);
+        let w = Matrix::new(1, 3, 1.0);
+        let right = Matrix::new(1, 1, 1.0);
+        let mut limits = Matrix::new(2, 1, 0.0);
+        limits.set(0, 0, -5.0);
+        limits.set(1, 0, 5.0);
+        let mut result = Matrix::default();
+
+        solver.solve_with_limits(&j, &w, &right, &limits, &mut result);
+        assert!(result.get(0, 0).is_finite());
+        assert_eq!(result.get(0, 0), 0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "out of range")]
+    fn constraint_with_out_of_range_body_panics() {
+        let mut sys = RigidBodySystem::default();
+        let mut body = RigidBody::default();
+        body.m = 1.0;
+        body.i = 1.0;
+        sys.add_rigid_body(body);
+
+        let mut pin = FixedPositionConstraint::default();
+        pin.set_body(5);
+        sys.add_constraint(Box::new(pin));
+
+        sys.process(0.001, 1, &mut |_state| {});
+    }
 }
 
 #[cfg(test)]
 mod scratch_tests {
     use super::*;
-    fn jacobian(height: usize, seed: usize) -> SparseMatrix {
+    fn jacobian(height: usize, seed: usize, body_count: usize) -> SparseMatrix {
         let mut m = SparseMatrix::new();
-        m.initialize(36, height);
+        m.initialize(body_count * STRIDE, height);
         for row in 0..height {
             for entry in 0..ENTRIES {
                 if (row + entry + seed) % 5 == 0 {
                     continue;
                 }
                 let offset = if (row + seed) % 3 == 0 { 0 } else { entry * 3 };
-                m.set_block(row, entry, ((row + offset + seed) % 12) as u8);
+                m.set_block(row, entry, ((row + offset + seed) % body_count) as u32);
                 for axis in 0..STRIDE {
                     m.set(
                         row,
@@ -1822,12 +1944,30 @@ mod scratch_tests {
     #[test]
     fn reusable_sparse_product_matches_original_sum_order_across_shape_changes() {
         let mut target = Matrix::default();
+        let mut counts = vec![u32::MAX; 400];
+        let mut starts = vec![u32::MAX; 400];
         let mut rows = vec![u32::MAX; 200];
         let mut acc = vec![f64::NAN; 200];
-        for (seed, height) in [0, 1, 33, 4, 17, 0, 33].into_iter().enumerate() {
-            let a = jacobian(height, seed);
-            let b = jacobian(height, seed + 2);
-            a.multiply_transpose_scratch(&b, &mut target, &mut rows, &mut acc);
+        let cases = [
+            (0, 12),
+            (1, 12),
+            (33, 12),
+            (4, 300),
+            (17, 12),
+            (0, 12),
+            (33, 300),
+        ];
+        for (seed, (height, bodies)) in cases.into_iter().enumerate() {
+            let a = jacobian(height, seed, bodies);
+            let b = jacobian(height, seed + 2, bodies);
+            a.multiply_transpose_scratch(
+                &b,
+                &mut target,
+                &mut counts,
+                &mut starts,
+                &mut rows,
+                &mut acc,
+            );
             // Independent original dense scan: preserves each cell's (k,l,m)
             // accumulation order and compares bits, not a floating tolerance.
             for i in 0..height {
@@ -1835,7 +1975,7 @@ mod scratch_tests {
                     let mut expected = 0.;
                     for k in 0..ENTRIES {
                         let block = a.blocks[i * ENTRIES + k];
-                        if block == 0xFF {
+                        if block == UNSET_BLOCK {
                             continue;
                         }
                         for l in 0..ENTRIES {
@@ -1856,7 +1996,7 @@ mod scratch_tests {
         let solver = GaussSeidelSleSolver::default();
         let mut scratch = SolveScratch::default();
         for height in [1, 12, 4, 12, 0, 12] {
-            let j = jacobian(height, 3);
+            let j = jacobian(height, 3, 12);
             let w = Matrix::new(1, 36, 1.);
             let right = Matrix::new(1, height, 0.25);
             let mut limits = Matrix::new(2, height, 0.);
@@ -1880,7 +2020,7 @@ mod scratch_tests {
             // Reuse warm-started lambda while coefficients and block IDs
             // change at the same dimensions; stale reg data must remain inert.
             for seed in 0..6 {
-                let next = jacobian(height, seed);
+                let next = jacobian(height, seed, 12);
                 let rhs = Matrix::new(1, height, (seed as f64 - 2.) * 0.125);
                 let a = solver.solve_with_limits(&next, &w, &rhs, &limits, &mut expected);
                 let b =
@@ -1899,20 +2039,22 @@ mod scratch_tests {
                 scratch.reg.data.as_ptr(),
                 scratch.reg.blocks.as_ptr(),
                 scratch.matrix.data.as_ptr(),
+                scratch.counts.as_ptr(),
+                scratch.starts.as_ptr(),
                 scratch.rows.as_ptr(),
                 scratch.accumulator.as_ptr(),
             );
             solver.solve_with_scratch(&j, &w, &right, &limits, &mut actual, &mut scratch);
-            assert_eq!(
-                ptrs,
-                (
-                    scratch.reg.data.as_ptr(),
-                    scratch.reg.blocks.as_ptr(),
-                    scratch.matrix.data.as_ptr(),
-                    scratch.rows.as_ptr(),
-                    scratch.accumulator.as_ptr()
-                )
+            let after = (
+                scratch.reg.data.as_ptr(),
+                scratch.reg.blocks.as_ptr(),
+                scratch.matrix.data.as_ptr(),
+                scratch.counts.as_ptr(),
+                scratch.starts.as_ptr(),
+                scratch.rows.as_ptr(),
+                scratch.accumulator.as_ptr(),
             );
+            assert_eq!(ptrs, after);
         }
     }
 }

@@ -48,7 +48,13 @@ impl Dynamometer {
 
     /// `Dynamometer::getTorque`
     pub fn get_torque(&self, bodies: &[RigidBody]) -> f64 {
-        let v_theta = bodies[self.body as usize].v_theta;
+        if self.body < 0 {
+            return 0.0;
+        }
+        let Some(body) = bodies.get(self.body as usize) else {
+            return 0.0;
+        };
+        let v_theta = body.v_theta;
         if v_theta > 0.0 {
             -self.forces.f_t[0][0]
         } else {
@@ -81,7 +87,11 @@ impl Constraint for Dynamometer {
 
         output.c[0] = 0.0;
 
-        let v_theta = bodies[self.body as usize].v_theta;
+        let v_theta = if self.body < 0 {
+            0.0
+        } else {
+            bodies.get(self.body as usize).map_or(0.0, |b| b.v_theta)
+        };
         if v_theta < 0.0 {
             output.v_bias[0] = self.rotation_speed;
             output.limits[0][0] = if self.hold && self.enabled {
@@ -260,14 +270,24 @@ impl Vehicle {
     }
 
     pub fn get_speed(&self, bodies: &[RigidBody]) -> f64 {
-        let rotating_mass = &bodies[self.rotating_mass.get()];
+        if !self.mass.is_finite() || self.mass <= 0.0 {
+            return 0.0;
+        }
+        let Some(rotating_mass) = bodies.get(self.rotating_mass.get()) else {
+            return 0.0;
+        };
         let e_r = 0.5 * rotating_mass.i * rotating_mass.v_theta * rotating_mass.v_theta;
         (2.0 * e_r / self.mass).sqrt()
     }
 
     /// `Vehicle::linearForceToVirtualTorque`
     pub fn linear_force_to_virtual_torque(&self, force: f64, bodies: &[RigidBody]) -> f64 {
-        let rotating_mass = &bodies[self.rotating_mass.get()];
+        if !self.mass.is_finite() || self.mass <= 0.0 {
+            return 0.0;
+        }
+        let Some(rotating_mass) = bodies.get(self.rotating_mass.get()) else {
+            return 0.0;
+        };
         let rotation_to_kinetic_ratio = (rotating_mass.i / self.mass).sqrt();
         rotation_to_kinetic_ratio * force
     }
@@ -445,7 +465,12 @@ impl Transmission {
         if new_gear < -1 || new_gear >= self.gear_ratios.len() as i32 {
             return;
         } else if new_gear != -1 {
-            let vehicle = self.vehicle.as_ref().expect("vehicle not attached");
+            let Some(vehicle) = self.vehicle.as_ref() else {
+                return;
+            };
+            let Some(rot) = bodies.get(self.rotating_mass) else {
+                return;
+            };
             let m_car = self.rolling_road_mass.unwrap_or(vehicle.mass);
             let gear_ratio = self.gear_ratios[new_gear as usize];
             let diff_ratio = vehicle.diff_ratio;
@@ -453,7 +478,9 @@ impl Transmission {
             let f = tire_radius / (diff_ratio * gear_ratio);
 
             let new_i = m_car * f * f;
-            let rot = &bodies[self.rotating_mass];
+            if !m_car.is_finite() || m_car <= 0.0 || !new_i.is_finite() || new_i <= 0.0 {
+                return;
+            }
             let e_r = 0.5 * rot.i * rot.v_theta * rot.v_theta;
             let new_v_theta = if rot.v_theta < 0.0 {
                 -(e_r * 2.0 / new_i).sqrt()
@@ -838,5 +865,32 @@ mod tests {
         assert_eq!(gov.velocity, 0.0);
         assert_eq!(gov.current_throttle, 1.0);
         assert_eq!(t_stall, 1.0);
+    }
+
+    #[test]
+    fn detached_or_zero_mass_drivetrain_parts_guard_against_panics_and_nans() {
+        let mut dyno = Dynamometer::default();
+        assert_eq!(dyno.get_torque(&[]), 0.0);
+        let mut out = Output::default();
+        Constraint::calculate(&mut dyno, &mut out, &SystemState::default(), &[]);
+        assert_eq!(out.v_bias[0], 0.0);
+
+        let default_vehicle = Vehicle::default();
+        assert_eq!(default_vehicle.get_speed(&[RigidBody::default()]), 0.0);
+        assert_eq!(
+            default_vehicle.linear_force_to_virtual_torque(50.0, &[RigidBody::default()]),
+            0.0
+        );
+
+        let mut detached_tx = Transmission::new(vec![2.0, 0.0], 200.0);
+        let mut bodies = [RigidBody::default()];
+        detached_tx.change_gear(0, &mut bodies);
+        assert_eq!(detached_tx.gear, -1);
+
+        let zero_vehicle = Arc::new(Vehicle::new(0.0, 0.3, 2.0, 3.0, 0.4, 10.0));
+        zero_vehicle.add_to_system(0);
+        detached_tx.add_to_system(0, 0, zero_vehicle);
+        detached_tx.change_gear(0, &mut bodies);
+        assert_eq!(detached_tx.gear, -1);
     }
 }

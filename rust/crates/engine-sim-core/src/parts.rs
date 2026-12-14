@@ -774,7 +774,13 @@ pub struct Intake {
 impl Intake {
     /// `Intake::initialize`
     pub fn new(params: &IntakeParameters) -> Self {
-        let width = params.cross_section_area.sqrt();
+        let area = params.cross_section_area.max(0.0);
+        let width = area.sqrt();
+        let length = if area > 0.0 {
+            params.volume / area
+        } else {
+            0.0
+        };
         let mut system = GasSystem::default();
         system.initialize(
             units::pressure(1.0, units::ATM),
@@ -783,7 +789,7 @@ impl Intake {
             Mix::DEFAULT,
             5,
         );
-        system.set_geometry(width, params.volume / params.cross_section_area, 1.0, 0.0);
+        system.set_geometry(width, length, 1.0, 0.0);
 
         let mut atmosphere = GasSystem::default();
         atmosphere.initialize(
@@ -825,8 +831,11 @@ impl Intake {
     /// `Intake::process`
     pub fn process(&mut self, dt: f64) {
         let ideal_afr = 0.8 * self.molecular_afr * 4.0;
-        let current_afr =
-            (self.system.mix().p_o2 + self.system.mix().p_inert) / self.system.mix().p_fuel;
+        let current_afr = if self.system.mix().p_fuel > 0.0 {
+            (self.system.mix().p_o2 + self.system.mix().p_inert) / self.system.mix().p_fuel
+        } else {
+            0.0
+        };
         let _ = current_afr; // written in the original but only used for diagnostics
 
         let p_air = ideal_afr / (1.0 + ideal_afr);
@@ -931,7 +940,7 @@ pub struct ExhaustSystem {
 impl ExhaustSystem {
     /// `ExhaustSystem::initialize`
     pub fn new(params: &ExhaustSystemParameters) -> Self {
-        let system_width = params.collector_cross_section_area.sqrt();
+        let system_width = params.collector_cross_section_area.max(0.0).sqrt();
         let volume = params.collector_cross_section_area * params.length;
         let system_length = params.length;
 
@@ -1200,5 +1209,17 @@ mod tests {
         assert!((vtec.active_intake_camshaft(false).sample_lobe(0.5) - 0.008).abs() < 1e-12);
         assert!((vtec.active_intake_camshaft(true).sample_lobe(0.5) - 0.012).abs() < 1e-12);
         assert!((vtec.active_exhaust_camshaft(true).sample_lobe(0.5) - 0.011).abs() < 1e-12);
+    }
+
+    #[test]
+    fn default_zero_area_intake_and_exhaust_do_not_produce_nan_geometry() {
+        let intake = Intake::new(&IntakeParameters::default());
+        assert!(intake.system.pressure().is_finite());
+
+        let exhaust = ExhaustSystem::new(&ExhaustSystemParameters {
+            collector_cross_section_area: -1.0,
+            ..Default::default()
+        });
+        assert!(exhaust.system.pressure().is_finite());
     }
 }

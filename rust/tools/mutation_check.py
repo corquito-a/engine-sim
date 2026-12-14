@@ -19,18 +19,21 @@ import subprocess
 import sys
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-TARGET = REPO / "rust/crates/engine-sim-script/src/circular.rs"
+CIRCULAR_TARGET = REPO / "rust/crates/engine-sim-script/src/circular.rs"
+CONTEXT_TARGET = REPO / "rust/crates/engine-sim-script/src/context.rs"
 CRATE = REPO / "rust"
 
 MUTATIONS = [
     (
         "main_context_flag",
+        CIRCULAR_TARGET,
         "contexts.main_child(context, Some(structure))",
         "contexts.child(context, Some(structure))",
         "a main context used where a plain one belongs",
     ),
     (
         "drop_loop_guard",
+        CIRCULAR_TARGET,
         """        // Loop guard for a cycle inside a definition that is not the focus.
         if contexts.find_context(context, structure).is_some() {
             return;
@@ -42,24 +45,28 @@ MUTATIONS = [
     ),
     (
         "no_root_error",
+        CIRCULAR_TARGET,
         "if definition == Some(root) {",
         "if false {",
         "the cycle is never reported",
     ),
     (
         "invert_check_references",
+        CIRCULAR_TARGET,
         "if self.entry(child).check_references {",
         "if !self.entry(child).check_references {",
         "components gated on the wrong flag value",
     ),
     (
         "frames_unsorted",
+        CONTEXT_TARGET,
         "    frames.reverse();\n",
         "",
         "instantiation frames in newest-first order",
     ),
     (
         "no_definition_descend",
+        CIRCULAR_TARGET,
         "if let Some(definition) = definition {",
         "if let Some(definition) = None::<StructureId> {",
         "the walk never follows a node into its definition",
@@ -101,10 +108,16 @@ def main():
     parser.add_argument("--commit", default="HEAD")
     args = parser.parse_args()
 
-    if git("status", "--porcelain", "--", str(TARGET)).stdout.strip():
-        sys.exit(f"{TARGET} is dirty; commit or stash it first")
+    targets = []
+    for _, target, _, _, _ in MUTATIONS:
+        if target not in targets:
+            targets.append(target)
 
-    original = TARGET.read_text()
+    for target in targets:
+        if git("status", "--porcelain", "--", str(target)).stdout.strip():
+            sys.exit(f"{target} is dirty; commit or stash it first")
+
+    originals = {target: target.read_text() for target in targets}
     results = []
 
     try:
@@ -113,22 +126,24 @@ def main():
         if not ok:
             sys.exit("baseline is red; nothing to measure")
 
-        for name, old, new, description in MUTATIONS:
+        for name, target, old, new, description in MUTATIONS:
+            original = originals[target]
             if old not in original:
-                sys.exit(f"mutation {name}: pattern not found in {TARGET.name}")
+                sys.exit(f"mutation {name}: pattern not found in {target.name}")
 
-            TARGET.write_text(original.replace(old, new, 1))
+            target.write_text(original.replace(old, new, 1))
 
             try:
                 ok, failing, compiled = run_tests()
             finally:
-                TARGET.write_text(original)
+                target.write_text(original)
 
             results.append((name, ok, failing, description))
             status = "caught" if not ok else "MISSED"
             print(f"{status:7} {name:24} {description}", flush=True)
     finally:
-        TARGET.write_text(original)
+        for target, original in originals.items():
+            target.write_text(original)
 
     print("\n| mutation | gate | caught by |")
     print("|---|---|---|")

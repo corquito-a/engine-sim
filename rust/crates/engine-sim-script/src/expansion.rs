@@ -649,21 +649,25 @@ impl Arena {
 
     /// `IrNodeDefinition::getChannelType`
     pub fn definition_channel_type(&self, definition: StructureId) -> Option<&'static str> {
-        let Kind::NodeDefinition(data) = self.kind(definition) else {
-            return None;
-        };
+        let mut current = definition;
+        let mut visited = Vec::new();
+        loop {
+            let Kind::NodeDefinition(data) = self.kind(current) else {
+                return None;
+            };
 
-        if data.defines_builtin {
-            if let Some(channel_type) = self.rules().channel_type(&data.builtin_name.data) {
-                return Some(channel_type);
+            if data.defines_builtin {
+                if let Some(channel_type) = self.rules().channel_type(&data.builtin_name.data) {
+                    return Some(channel_type);
+                }
             }
-        }
 
-        let alias = self.alias_type(definition);
-        if alias != definition {
-            self.definition_channel_type(alias)
-        } else {
-            None
+            let alias = self.alias_type(current);
+            if alias == current || alias == definition || visited.contains(&alias) {
+                return None;
+            }
+            visited.push(current);
+            current = alias;
         }
     }
 
@@ -926,5 +930,25 @@ mod float_text_tests {
         assert_eq!(cxx_float_text(f64::from_bits(0x7ff8_0000_0000_0000)), "nan");
         assert_eq!(cxx_float_text(f64::INFINITY), "inf");
         assert_eq!(cxx_float_text(f64::NEG_INFINITY), "-inf");
+    }
+
+    #[test]
+    fn definition_channel_type_terminates_on_cyclic_aliases() {
+        let unit = crate::parser::parse_unit(
+            "t.mr",
+            "public node a { alias output __out [b]: 1; }\n\
+             public node b { alias output __out [a]: 1; }\n",
+        )
+        .expect("parses");
+        let mut arena = crate::lower::Arena::default();
+        let unit_id = arena.lower_unit(&unit);
+        arena.link_imports(&[Vec::new()]);
+        arena.resolve_all_definitions();
+        let defs = match arena.kind(unit_id) {
+            crate::lower::Kind::Unit(data) => data.definitions.clone(),
+            _ => panic!("unit"),
+        };
+        assert_eq!(arena.definition_channel_type(defs[0]), None);
+        assert_eq!(arena.definition_channel_type(defs[1]), None);
     }
 }

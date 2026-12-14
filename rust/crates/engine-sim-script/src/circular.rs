@@ -65,7 +65,8 @@ impl Arena {
         self.check_circular_of(structure, context, root, contexts);
     }
 
-    /// `IrNode::_checkCircularDefinitions` -- the only override.
+    /// `IrNode::_checkCircularDefinitions` -- plus `alias output [type]`
+    /// edges whose type definition is followed by `alias_type()`.
     fn check_circular_of(
         &mut self,
         structure: StructureId,
@@ -73,6 +74,13 @@ impl Arena {
         root: StructureId,
         contexts: &mut ContextArena,
     ) {
+        if let Kind::AttributeDefinition(port) = self.kind(structure) {
+            if port.is_alias && port.direction == crate::ir::Direction::Output {
+                self.check_circular_alias(structure, port.type_definition, context, root, contexts);
+            }
+            return;
+        }
+
         let Kind::Node(data) = self.kind(structure) else {
             return;
         };
@@ -101,6 +109,37 @@ impl Arena {
         if let Some(definition) = definition {
             // The base implementation, not the definition's own override.
             self.check_circular_definitions(definition, new_context, root, contexts);
+        }
+    }
+
+    fn check_circular_alias(
+        &mut self,
+        structure: StructureId,
+        definition: Option<StructureId>,
+        context: usize,
+        root: StructureId,
+        contexts: &mut ContextArena,
+    ) {
+        if definition == Some(root) {
+            let location = self.entry(structure).summary.clone();
+            let frames = instantiation_frames(contexts, Some(context));
+
+            self.errors.push(CompilationError::with_instantiation(
+                location,
+                ErrorCode::CircularDefinition,
+                frames,
+            ));
+            return;
+        }
+
+        if contexts.find_context(context, structure).is_some() {
+            return;
+        }
+
+        let new_context = contexts.main_child(context, Some(structure));
+
+        if let Some(target) = definition {
+            self.check_circular_definitions(target, new_context, root, contexts);
         }
     }
 }
@@ -205,5 +244,39 @@ mod tests {
         // and checking `b` reports it again (once per root definition).
         let arena = run("public node a { input x; b(1) }\npublic node b { input y; a(1) }\n");
         assert_eq!(codes(&arena), vec!["E0020", "E0020"]);
+    }
+
+    #[test]
+    fn cyclic_alias_outputs_are_reported_and_survive_full_frontend_pipeline() {
+        for source in [
+            "public node a { alias output __out [a]: 1; }\na()\n",
+            "public node a { alias output __out [b]: 1; }\n\
+             public node b { alias output __out [a]: 1; }\n\
+             a()\n",
+            "public node c { alias output __out [a]: 1; }\n\
+             public node a { alias output __out [b]: 1; }\n\
+             public node b { alias output __out [a]: 1; }\n\
+             c()\n",
+            "public node outer { alias output __out [inner]: 1; }\n\
+             public node inner { outer() }\n\
+             outer()\n",
+        ] {
+            let unit = parse_unit("t.mr", source).expect("parses");
+            let mut arena = Arena::default();
+            arena.lower_unit(&unit);
+            arena.link_imports(&[Vec::new()]);
+            arena.resolve_all_definitions();
+            arena.check_circular_definitions_all();
+            arena.expand_all();
+            arena.check_references_all();
+            arena.check_types_all();
+            arena.validate_all();
+
+            assert!(
+                codes(&arena).iter().any(|c| c == "E0020"),
+                "expected E0020 in {:?} for:\n{source}",
+                codes(&arena)
+            );
+        }
     }
 }

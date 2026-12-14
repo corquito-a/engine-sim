@@ -11,18 +11,19 @@
 
 use std::cell::UnsafeCell;
 use std::ptr;
-use std::sync::atomic::{compiler_fence, Ordering};
+use std::sync::atomic::{fence, Ordering};
 
 use engine_sim_cli::AudioSink;
 
 use crate::audio_queue::InFlight;
 
+type Handle = isize;
 type Hwaveout = isize;
 type Mmresult = u32;
 
 const WAVE_MAPPER: u32 = 0xFFFF_FFFF;
 const WAVE_FORMAT_PCM: u16 = 1;
-const CALLBACK_NULL: u32 = 0;
+const CALLBACK_EVENT: u32 = 0x0005_0000;
 const WHDR_DONE: u32 = 0x0000_0001;
 const WHDR_INQUEUE: u32 = 0x0000_0010;
 const MMSYSERR_NOERROR: Mmresult = 0;
@@ -70,6 +71,19 @@ extern "system" {
     fn waveOutClose(device: Hwaveout) -> Mmresult;
 }
 
+#[cfg(not(test))]
+#[link(name = "kernel32")]
+extern "system" {
+    fn CreateEventW(
+        attributes: *const std::ffi::c_void,
+        manual_reset: i32,
+        initial_state: i32,
+        name: *const u16,
+    ) -> Handle;
+    fn WaitForSingleObject(handle: Handle, milliseconds: u32) -> u32;
+    fn CloseHandle(handle: Handle) -> i32;
+}
+
 /// The rate the simulator renders at, and the rate the ALSA sink opens at.
 pub const SAMPLE_RATE: u32 = 44_100;
 
@@ -98,6 +112,7 @@ fn header_flags(header: &UnsafeCell<WaveHdr>) -> u32 {
 /// Mono 16-bit PCM into the default output device.
 pub struct WaveOutSink {
     device: Hwaveout,
+    event: Handle,
     /// The sample memory. Boxed and never resized: the headers point into these,
     /// so a reallocation would leave `winmm` writing into freed memory.
     buffers: Vec<Vec<i16>>,
@@ -130,14 +145,32 @@ impl WaveOutSink {
             cb_size: 0,
         };
 
+        let event = unsafe { CreateEventW(ptr::null(), 0, 0, ptr::null()) };
+        if event == 0 {
+            return Err("CreateEventW failed".to_string());
+        }
+
         let mut device: Hwaveout = 0;
-        let code = unsafe { waveOutOpen(&mut device, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL) };
+        let code = unsafe {
+            waveOutOpen(
+                &mut device,
+                WAVE_MAPPER,
+                &format,
+                event as usize,
+                0,
+                CALLBACK_EVENT,
+            )
+        };
         if code != MMSYSERR_NOERROR {
+            unsafe {
+                CloseHandle(event);
+            }
             return Err(format!("waveOutOpen failed with {code} (no audio device?)"));
         }
 
         let mut sink = Self {
             device,
+            event,
             buffers: Vec::with_capacity(BUFFERS),
             headers: Vec::with_capacity(BUFFERS),
             next: 0,
@@ -160,7 +193,8 @@ impl WaveOutSink {
                 waveOutPrepareHeader(device, header.get(), std::mem::size_of::<WaveHdr>() as u32)
             };
             if code != MMSYSERR_NOERROR {
-                // Drop releases every header already prepared on this handle.
+                // Drop releases every header already prepared on this handle
+                // along with the device handle and completion event.
                 return Err(format!("waveOutPrepareHeader failed with {code}"));
             }
 
@@ -180,38 +214,47 @@ impl WaveOutSink {
             let flags = header_flags(h);
             flags & WHDR_INQUEUE != 0 && flags & WHDR_DONE == 0
         }) {
-            if std::time::Instant::now() >= deadline {
+            let now = std::time::Instant::now();
+            if now >= deadline {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_micros(100));
+            let remaining_ms = (deadline - now).as_millis();
+            let wait_ms = remaining_ms.clamp(1, u32::MAX as u128 - 1) as u32;
+            unsafe {
+                WaitForSingleObject(self.event, wait_ms);
+            }
         }
         // Reset returns outstanding buffers after a stalled-device timeout.
-        // If reset/unprepare fails, never free memory a driver may still own.
+        // Unprepare every idle or reset header, leak only buffers/headers the
+        // driver may still own, and always attempt to close the device handle.
         let device = std::mem::replace(&mut self.device, 0);
-        let mut released = unsafe { waveOutReset(device) } == MMSYSERR_NOERROR;
-        if released {
-            for header in &mut self.headers {
-                if unsafe {
-                    waveOutUnprepareHeader(
-                        device,
-                        header.get(),
-                        std::mem::size_of::<WaveHdr>() as u32,
-                    )
-                } != MMSYSERR_NOERROR
-                {
-                    released = false;
-                }
+        let reset_ok = unsafe { waveOutReset(device) } == MMSYSERR_NOERROR;
+        fence(Ordering::Acquire);
+        let headers = std::mem::take(&mut self.headers);
+        let buffers = std::mem::take(&mut self.buffers);
+        let hdr_size = std::mem::size_of::<WaveHdr>() as u32;
+        for (header, buffer) in headers.into_iter().zip(buffers.into_iter()) {
+            let flags = header_flags(&header);
+            let still_queued = !reset_ok && (flags & WHDR_INQUEUE != 0 && flags & WHDR_DONE == 0);
+            let unprepared = if still_queued {
+                false
+            } else {
+                let status = unsafe { waveOutUnprepareHeader(device, header.get(), hdr_size) };
+                status == MMSYSERR_NOERROR
+            };
+            if !unprepared {
+                // Keep driver-visible allocations alive rather than leaving the
+                // device writing into freed memory.
+                std::mem::forget(header);
+                std::mem::forget(buffer);
             }
         }
-        if released {
+        let event = std::mem::replace(&mut self.event, 0);
+        let close_ok = unsafe { waveOutClose(device) } == MMSYSERR_NOERROR;
+        if event != 0 && close_ok {
             unsafe {
-                waveOutClose(device);
+                CloseHandle(event);
             }
-        } else {
-            // There is no fallible-close channel in AudioSink. Leak on this
-            // exceptional path rather than leave the driver with dangling data.
-            std::mem::forget(std::mem::take(&mut self.headers));
-            std::mem::forget(std::mem::take(&mut self.buffers));
         }
         self.in_flight = InFlight::new(BUFFERS);
     }
@@ -265,12 +308,12 @@ impl WaveOutSink {
         written
     }
 
-    /// Waits until at least one buffer has finished playing.
+    /// Waits until the next ring buffer has finished playing.
     ///
-    /// This is the sink's pacing: a render loop faster than real time blocks here
-    /// exactly as the ALSA sink blocks in the driver. A tenth of a millisecond per
-    /// poll is nothing against a 93 ms buffer. The caller's deadline turns a
-    /// stalled queue into a short write without releasing the occupied slot.
+    /// WinMM signals the `CALLBACK_EVENT` handle whenever a buffer finishes,
+    /// avoiding polling sleeps while still pacing a faster-than-real-time
+    /// render loop. The caller's deadline turns a stalled queue into a short
+    /// write without releasing the occupied slot.
     fn wait_for_a_free_buffer(&mut self, deadline: std::time::Instant) -> bool {
         loop {
             let index = self.next;
@@ -278,14 +321,19 @@ impl WaveOutSink {
             if flags & WHDR_INQUEUE == 0 || flags & WHDR_DONE != 0 {
                 // The device has finished reading this buffer: everything it wrote
                 // happened before this point, and the copy below overwrites it.
-                compiler_fence(Ordering::Acquire);
+                fence(Ordering::Acquire);
                 self.in_flight.release(index);
                 return true;
             }
-            if std::time::Instant::now() >= deadline {
+            let now = std::time::Instant::now();
+            if now >= deadline {
                 return false;
             }
-            std::thread::sleep(std::time::Duration::from_micros(100));
+            let remaining_ms = (deadline - now).as_millis();
+            let wait_ms = remaining_ms.clamp(1, u32::MAX as u128 - 1) as u32;
+            unsafe {
+                WaitForSingleObject(self.event, wait_ms);
+            }
         }
     }
 }
@@ -379,6 +427,7 @@ mod fake {
     #[derive(Default)]
     pub struct State {
         pub calls: Vec<&'static str>,
+        pub fail_event: bool,
         pub fail_open: bool,
         pub fail_prepare: usize,
         pub prepares: usize,
@@ -386,10 +435,17 @@ mod fake {
         pub writes: usize,
         pub reset_error: bool,
         pub unprepare_error: bool,
+        pub fail_unprepare_at: usize,
+        pub unprepares: usize,
         pub outstanding: usize,
         pub polls: usize,
         pub poll_limit: Option<usize>,
         pub stall: bool,
+        pub complete_on_wait: bool,
+        pub waits: usize,
+        pub events_open: usize,
+        pub open_flags: u32,
+        pub open_callback: usize,
         pub reset_discarded: usize,
         pub completed: std::collections::HashSet<usize>,
         pub queued: std::collections::HashSet<usize>,
@@ -420,20 +476,66 @@ mod fake {
             }
         })
     }
+    pub unsafe fn CreateEventW(
+        _: *const std::ffi::c_void,
+        _: i32,
+        _: i32,
+        _: *const u16,
+    ) -> Handle {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.fail_event {
+                return 0;
+            }
+            s.events_open += 1;
+            99
+        })
+    }
+    pub unsafe fn WaitForSingleObject(handle: Handle, _: u32) -> u32 {
+        assert_eq!(handle, 99, "waited on invalid event handle");
+        let stalled = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.waits += 1;
+            if s.complete_on_wait {
+                s.stall = false;
+                s.complete_on_wait = false;
+            }
+            s.stall
+        });
+        if stalled {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            0x0000_0102 // WAIT_TIMEOUT
+        } else {
+            0 // WAIT_OBJECT_0
+        }
+    }
+    pub unsafe fn CloseHandle(handle: Handle) -> i32 {
+        assert_eq!(handle, 99, "closed invalid event handle");
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.events_open = s.events_open.checked_sub(1).expect("double CloseHandle");
+        });
+        1
+    }
     pub unsafe fn waveOutOpen(
         device: *mut Hwaveout,
         _: u32,
         _: *const WaveFormatEx,
+        callback: usize,
         _: usize,
-        _: usize,
-        _: u32,
+        flags: u32,
     ) -> Mmresult {
         call("open");
-        if STATE.with(|s| s.borrow().fail_open) {
-            return 1;
-        }
-        *device = 7;
-        0
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.open_callback = callback;
+            s.open_flags = flags;
+            if s.fail_open {
+                return 1;
+            }
+            *device = 7;
+            0
+        })
     }
     pub unsafe fn waveOutPrepareHeader(_: Hwaveout, header: *mut WaveHdr, _: u32) -> Mmresult {
         call("prepare");
@@ -452,7 +554,8 @@ mod fake {
         call("unprepare");
         STATE.with(|s| {
             let mut s = s.borrow_mut();
-            if s.unprepare_error {
+            s.unprepares += 1;
+            if s.unprepare_error || s.unprepares == s.fail_unprepare_at {
                 return 1;
             }
             s.prepared_lengths.remove(&(header as usize));
@@ -699,7 +802,44 @@ mod lifecycle_tests {
         reset();
         STATE.with(|s| s.borrow_mut().fail_open = true);
         assert!(WaveOutSink::open(SAMPLE_RATE).is_err());
-        STATE.with(|s| assert_eq!(s.borrow().calls, ["open"]));
+        STATE.with(|s| {
+            let s = s.borrow();
+            assert_eq!(s.calls, ["open"]);
+            assert_eq!(s.events_open, 0);
+        });
+    }
+    #[test]
+    fn event_creation_failure_is_reported_before_opening_device() {
+        reset();
+        STATE.with(|s| s.borrow_mut().fail_event = true);
+        assert!(WaveOutSink::open(SAMPLE_RATE).is_err());
+        STATE.with(|s| {
+            let s = s.borrow();
+            assert!(s.calls.is_empty());
+            assert_eq!(s.events_open, 0);
+        });
+    }
+    #[test]
+    fn callback_event_waits_for_driver_completion_without_polling_sleep() {
+        reset();
+        let mut sink = WaveOutSink::open(SAMPLE_RATE).unwrap();
+        STATE.with(|s| {
+            let s = s.borrow();
+            assert_eq!(s.open_flags, CALLBACK_EVENT);
+            assert_eq!(s.open_callback, 99);
+            assert_eq!(s.events_open, 1);
+        });
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.stall = true;
+            s.complete_on_wait = true;
+        });
+        let samples = vec![7i16; BUFFER_SAMPLES * BUFFERS + 10];
+        let timeout = std::time::Duration::from_millis(50);
+        assert_eq!(sink.write_with_timeout(&samples, timeout), samples.len());
+        STATE.with(|s| assert_eq!(s.borrow().waits, 1));
+        sink.close();
+        STATE.with(|s| assert_eq!(s.borrow().events_open, 0));
     }
     #[test]
     fn stalled_drain_resets_after_deadline_instead_of_waiting_forever() {
@@ -712,26 +852,55 @@ mod lifecycle_tests {
             let s = s.borrow();
             assert_eq!(s.reset_discarded, 1);
             assert_eq!(s.calls.last(), Some(&"close"));
+            assert_eq!(s.events_open, 0);
         });
     }
     #[test]
-    fn failed_reset_or_unprepare_retains_driver_visible_allocations() {
-        for reset_error in [false, true] {
-            reset();
-            STATE.with(|s| {
-                let mut s = s.borrow_mut();
-                s.reset_error = reset_error;
-                s.unprepare_error = !reset_error;
-            });
-            let mut sink = WaveOutSink::open(SAMPLE_RATE).unwrap();
-            sink.close_with_timeout(std::time::Duration::ZERO);
-            assert_eq!(sink.device, 0);
-            assert!(sink.headers.is_empty());
-            assert!(sink.buffers.is_empty());
-            assert_eq!(sink.write(&[1]), 0);
-            drop(sink);
-            STATE.with(|s| assert!(!s.borrow().calls.contains(&"close")));
-        }
+    fn failed_reset_or_unprepare_retains_only_driver_visible_allocations_and_attempts_close() {
+        // 1. reset fails while 1 buffer is stalled in-queue: the 3 idle headers
+        // unprepare cleanly, only the 1 queued header is retained, and close is tried.
+        reset();
+        STATE.with(|s| s.borrow_mut().stall = true);
+        let mut sink = WaveOutSink::open(SAMPLE_RATE).unwrap();
+        assert_eq!(sink.write(&[1, 2, 3]), 3);
+        STATE.with(|s| s.borrow_mut().reset_error = true);
+        sink.close_with_timeout(std::time::Duration::ZERO);
+        assert_eq!(sink.device, 0);
+        assert!(sink.headers.is_empty());
+        assert!(sink.buffers.is_empty());
+        assert_eq!(sink.write(&[1]), 0);
+        drop(sink);
+        STATE.with(|s| {
+            let s = s.borrow();
+            assert_eq!(s.prepared_lengths.len(), 1);
+            assert_eq!(s.unprepares, BUFFERS - 1);
+            assert_eq!(s.calls.iter().filter(|&&c| c == "close").count(), 1);
+            assert_eq!(s.events_open, 1);
+        });
+
+        // 2. Partial unprepare failure keeps only the header that refused unprepare.
+        reset();
+        STATE.with(|s| s.borrow_mut().fail_unprepare_at = 2);
+        let mut sink = WaveOutSink::open(SAMPLE_RATE).unwrap();
+        sink.close_with_timeout(std::time::Duration::ZERO);
+        drop(sink);
+        STATE.with(|s| {
+            let s = s.borrow();
+            assert_eq!(s.prepared_lengths.len(), 1);
+            assert_eq!(s.calls.iter().filter(|&&c| c == "close").count(), 1);
+        });
+
+        // 3. Full unprepare error retains all 4 headers and still attempts close once.
+        reset();
+        STATE.with(|s| s.borrow_mut().unprepare_error = true);
+        let mut sink = WaveOutSink::open(SAMPLE_RATE).unwrap();
+        sink.close_with_timeout(std::time::Duration::ZERO);
+        drop(sink);
+        STATE.with(|s| {
+            let s = s.borrow();
+            assert_eq!(s.prepared_lengths.len(), BUFFERS);
+            assert_eq!(s.calls.iter().filter(|&&c| c == "close").count(), 1);
+        });
     }
     #[test]
     fn invalid_sample_rates_are_rejected_before_opening_device() {
