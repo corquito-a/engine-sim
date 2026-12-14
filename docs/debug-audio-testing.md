@@ -74,7 +74,10 @@ Current local results:
   Debug; no dashboard displacement or click-coordinate translation remains.
 - **130 script library tests pass.**
 - Windows-only application code passes the repository's Linux-hosted Windows
-  typecheck. Physical Windows x64 window/audio testing is still pending.
+  typecheck, hosted Windows CI (`tests (windows-latest)`), and the `v0.3.0`
+  Windows x64 `Shell release` runner checks (`49104051996`). Physical audio
+  hardware (`waveOutOpen`) and desktop listening remain outside headless CI
+  runners, which have no sound device.
 - Native captures produced at 640×480, 1280×800 and 3840×2160 for all four
   combinations, panel open and closed. 640/1280 open captures inspected.
 - Legacy 20,000-step TRX trace remains byte-identical to the saved pre-experiment
@@ -97,8 +100,10 @@ relaxed to accommodate C. The known C++-pinned ram-effect golden remains a
 baseline-only test; its earlier C-mode discrepancy still needs classification
 before any permanent migration.
 
-No unsafe code was added, no release/version bump, commit or push was performed.
-There is no sound-quality/realism claim from the changed PCM.
+In the initial prototype pass before PR `#157`, no unsafe code was added and
+no version bump or push had been performed yet; `v0.3.0` (`96ffa94`) and PR
+`#158` (`757b2dc`) subsequently landed on `master` (see below). There is no
+sound-quality/realism claim from the changed PCM.
 
 ## Reproduce (repository root, provisioned POSIX environment)
 
@@ -118,11 +123,12 @@ rust/tools/check-windows-code.sh
 
 The capture example runs fixed five-second profiles, writes only into ignored
 `build/debug-delay/`, and additionally checks async PCM for the C profiles.
-Files are named `legacy`, `corrected` (B), `C`, and `BC`. The transient browser
-review page selects native renderer captures and prerecorded audio; it is not
-the native simulator running in the browser. The live checkboxes and engine
-restart must still be exercised on physical Windows before native validation
-can be declared complete.
+Files are named `legacy`, `corrected` (B), `C`, and `BC`. For interactive
+Linux-hosted review, the live Rust bridge (`rust/tools/live-debug-preview/README.md`)
+drives the real Debug panel and live simulator directly. Hosted Windows
+release/CI checks verify compilation, offscreen/GDI window creation, and
+controls, while physical sound-card playback and interactive desktop listening
+remain user-hardware checks.
 
 ## Investigation items still open
 
@@ -147,19 +153,30 @@ second over half-second windows, not the configured 60-Hz target or engine Hz.
 The counter starts at -- until sufficient time has elapsed. A deterministic
 clock test checks 60 and 30 FPS against known frame completion times.
 
-The test build increments the shell feature version to 0.3.0, without tagging
-or publishing a release. The existing Windows artifact workflow builds the
-executable, runs targeted numerical/UI tests, renderer/window/audio smoke
-checks, and its three startup/throttle control scenarios, then packages assets,
-script library, diagnostics, PDBs and usage instructions. Physical Windows
-playback/graphics validation is still required even if hosted checks pass.
+The release build bumps the shell feature version to `0.3.0` and was tagged
+and published as `engine-sim-shell v0.3.0` (`2026-12-13T11:33:13Z`) from merged
+PR `#157` (`96ffa94b810f75c45a119d2e1db4eae6390cc191`). `Shell release` run
+`49104051996` (`windows-latest`, `success`) built `engine-sim-shell.exe`
+(`0.3.0 (windows-x86_64)`), passed `exhaust_delay` and `engine-sim-shell --lib`,
+passed the tag/version check, packaged assets/script library/PDBs/README, and
+recorded the following runner checks:
+
+- `--selftest`: `renderer ok` (`1280x800` frame, checksum `0x65795e487a13b9a3`),
+  `window ok` (opened, one frame drawn, client area `1028x749`), and
+  `sound FAILED` (`waveOutOpen failed with 2 (no audio device?)` — expected on
+  the audio-device-free GitHub Actions `windows-latest` runner).
+- `--controls`: `849 rpm` (cranked, then idle), `6438 rpm` (cranked, then
+  `0.25` throttle), and `6835 rpm` (cranked, then wide open).
+
+Because hosted `windows-latest` runners have no physical speaker or display,
+audible playback and desktop graphics remain physical-machine observations.
 
 A recovered rustfmt 1.11.0 (from the separately pinned toolchain-cache commit
 1aa885df2a1bea85380cff4a37520b22b21e6aa2, Rust 1.100.1 payload) formatted the
 changed files locally. The compilation toolchain remains the repository's
 1.100.0 pin; its hosted formatting gate remains authoritative.
 
-## Windows feedback follow-up (not yet repackaged)
+## Windows feedback follow-up (included in v0.3.0)
 
 - Shell Q/W/E/R targets are now 5/25/50/100 percent; the historical app
   binding table remains unchanged for reference/parity callers.
@@ -169,13 +186,14 @@ changed files locally. The compilation toolchain remains the repository's
   remain untouched. The live preview now forwards Q and E as well as W/R.
 - Space retains the last throttle target when no throttle preset is held and
   slows clutch engagement. It does not change throttle smoothing or act as a brake.
-- User reported no noticeable sound difference: audible improvement remains
-  unestablished. No sound elements were removed or changed in this follow-up.
-- Dyno report remains unresolved. A bounded 960-frame EJ25 rolling-road probe
-  completed through sixth gear with nonzero crank and wheel power; that does
-  not reproduce or dismiss the physical Windows failure. Need switch/load/graph
-  symptom and selected gear before claiming a fix. Neutral and an open clutch
-  disconnect the engine from roller load/capture.
+- User reported no noticeable sound difference on the prior test build: audible
+  improvement remains unestablished. No sound elements were removed or changed in
+  this follow-up.
+- Earlier dyno report remains unresolved from logs alone. A bounded 960-frame
+  EJ25 rolling-road probe completed through sixth gear with nonzero crank and
+  wheel power; that does not reproduce or dismiss a physical desktop failure.
+  Need switch/load/graph symptom and selected gear if reproduced on `v0.3.0+`.
+  Neutral and an open clutch disconnect the engine from roller load/capture.
 
 ### Additional display/capture feedback
 
@@ -191,8 +209,8 @@ changed files locally. The compilation toolchain remains the repository's
   respecting metric/imperial units. Full-run peaks survive bounded curve-point
   eviction and are independent of which run is currently being captured.
 - Shell all-target tests pass, including limiter latching/rearming, retained
-  peaks and tiny-number presentation. These changes are local and have not
-  been physically Windows-tested or included in a refreshed Windows artifact.
+  peaks and tiny-number presentation. These changes landed in PR `#157`
+  (`96ffa94`) and shipped in the published `v0.3.0` Windows artifact (`49104051996`).
 
 ### Light dyno run-sheet smoothing
 
@@ -201,5 +219,21 @@ three-point 25/50/25 display-only pass. RPM coordinates and endpoints stay exact
 repeated RPM and reversal boundaries are not blended, and hold scatter is not
 smoothed. Each run is processed independently. Captured points, raw peak values
 and their associated RPM, physics and audio remain unchanged. Shell library
-suite passes (140 tests), including smoothing/boundary preservation. Not yet in
-a refreshed Windows artifact.
+suite passes (`140` tests), including smoothing/boundary preservation; landed in
+PR `#157` (`96ffa94`) and shipped in `v0.3.0` (`49104051996`).
+
+## Post-v0.3.0 status (PR #158 / master `757b2dc`)
+
+- PR `#158` (`9915945` -> merged into `master` at `757b2dc` on
+  `2026-12-14T05:59:43Z`) updated `win32.rs` (`pump_shared` / `WM_TIMER` modal
+  move/resize handling and fake-boundary lifecycle tests), `engine-sim-play` CLI/recorder
+  edge cases, script/core checks, and vendored `libm 0.2.16`.
+- All CI checks passed on PR `#158` (`49179285400`, `2026-12-13T23:55:52Z`) and
+  post-merge `master` (`49223562177`, `2026-12-14T06:03:49Z`): `tests
+  (windows-latest)` (including PowerShell 5.1/7 and Python validation harness
+  regression tests plus full Rust Windows tests), `tests (ubuntu-latest)`, and
+  `parity gates (ubuntu)`.
+- `757b2dc` has not yet been re-tagged into a `Shell release` zip newer than
+  `v0.3.0` (`96ffa94`); any future numerical migration still includes
+  `docs/angular-numerics-validation-plan.md` P6 desktop verification before
+  adoption.
