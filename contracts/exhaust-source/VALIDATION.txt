@@ -1,0 +1,33 @@
+CORRECTED UNPUBLISHED PROPOSAL1 VALIDATION SCOPE
+
+Tested on Linux:
+-25 stdlib Python tests, including existing identity and wire-size arithmetic tests;
+ corrected timing progress/tolerance, aggregate overflow, solver-derived phases,
+ early entry/file/total-byte rejection before contents, portable names/collisions,
+ metadata synthetic corpus and lexical/Unicode/depth rules.
+-Strict Draft2020-12 schema compiled using Ajv8.17.1 outside the bundle, no scripts/
+ native Rust dependency. Valid minimal metadata passes. Generic schema intentionally
+ cannot enforce reference identity or JSON integer lexical distinction; proposal-
+ specific Python checker rejects those cases. No arbitrary schema support claimed.
+-Source inspection: simulator.rs advances mechanics before ignition/fluids; ignition
+ stores booleans; engine.rs RPM getters return magnitudes; parts.rs cycle angle
+ negates mechanical angle; constants.rs PI=3.14159265359, exacthex documented.
+-Calculated EJ25 configured20000Hz,4 cylinders/1 exhaust,8 default fluid substeps:
+ standard18.24MB/s, detailed157.76MB/s nominal, not a measured transport benchmark.
+-Verifier-only execution does not rewrite expected identity. Packaged ZIP extracted,
+ verified and tested independently.
+
+Untested: actual Rust decoder/producer, source capture, physical Windows, IPC,
+concurrent hostile filesystem mutation, throughput benchmarks, measured acoustics.
+No normative binary fixture yet. Fixture assembly/checksum choices are concrete
+proposals requiring cross-project acceptance, not evidence of an approved protocol.
+No engine/audio code changed; no unsafe use introduced/authorised. Existing code
+was read, not changed to fit the export. Corrected draft supersedes earlier hash.
+
+Architecture revision evidence
+RUNTIME.md and PORT.md added and related proposal wording revised. These are
+specification changes only: no runtime API, capture implementation or two-way
+solver was implemented. Earlier implementation/schema claims above describe the
+prior proposal checks, not new live integration evidence. Revised-bundle manifest verification and all 25 stdlib tests passed locally.
+These checks cover proposal tooling, not the new runtime specification itself. Cross-project approval,
+live performance, physical Windows behaviour and acoustic validation remain open.

@@ -1,0 +1,208 @@
+WIRE ENCODING v0.1.0 — PROPOSAL 1, PENDING REVIEW
+
+A file contains exactly one session header, metadata, then framed records. Proposed
+live local streaming reuses these bytes but reconnect starts a new session; no live
+IPC protocol is implemented here. No compression, native structs, padding, pointers,
+JSON sample streams, implicit extensions or executable payloads.
+All integers unsigned little-endian. All floats IEEE754 binary64 little-endian.
+ASCII markers exact; JSON UTF-8 without BOM. Lengths in BYTES, not characters.
+Unknown version/hash/type/flags and nonzero reserved fields: reject, no guessing.
+Before allocation check each count, checked products/sums and complete frame bounds.
+
+1. Fixed session header (72 bytes)
+ offset size type     meaning
+ 0      8    bytes    ASCII EXHSRC followed by CR LF (hex 45 58 48 53 52 43 0d 0a)
+ 8      2    u16      major = 0
+ 10     2    u16      minor = 1
+ 12     2    u16      patch = 0
+ 14     2    u16      flags = 0
+ 16     32   bytes    exact approved bundle SHA256 digest (not 64 ASCII hex bytes)
+ 48     4    u32      metadata byte length, 1..1048576
+ 52     4    u32      reserved = 0
+ 56     16   bytes    session_id, opaque nonzero 128-bit ID; no UUID endian assumptions
+Immediately followed by metadata bytes, then first record (no alignment padding).
+Producer/consumer agree exact bundle identity out of band. Proposal hash is NOT
+approval. Header mismatch is a hard error before samples are consumed.
+
+2. Metadata
+One JSON object conforming to metadata.schema.json. Reject duplicate object keys,
+unknown keys, NaN/Infinity, invalid UTF-8, excessive nesting (>16 containers), and
+numbers outside declared domains. Decoded strings must contain Unicode scalar
+values only (no unpaired surrogate escapes), and no U+0000. IDs integer u32, JSON integer literals only.
+Array order is wire order; nodes/boundaries/cylinders have unique IDs, each in its
+own namespace. All references must resolve. Topology constraints in schema comments
+and CONTRACT.txt require semantic checks beyond a generic JSON-schema validator.
+See metadata.schema.json for units, geometry/plane records and supported fields.
+No filenames/URLs in metadata are instructions to open resources. No path loading.
+Maximum nodes 256, boundaries 384, cylinders 64. Each array nonempty.
+Initial wire profile omits optional volume/source-temperature diagnostics; capability
+list must be empty. Adding fields/capabilities requires a reviewed wire revision.
+This deliberately leaves optional diagnostics unimplemented rather than ambiguous.
+
+3. Record framing (16-byte prefix, followed by payload)
+ offset size type     meaning
+ 0      4    u32      payload_bytes, 0..8388608 (prefix excluded)
+ 4      1    u8       type: 1 sample_block, 2 gap, 3 end
+ 5      1    u8       flags = 0
+ 6      2    u16      reserved = 0
+ 8      8    u64      record_sequence, starts 0, increases by 1 for EVERY record
+Proposed decision: no per-frame checksum in v1. Whole recordings require an
+external SHA-256 when transferred. This does not detect in-flight valid-looking
+bit flips in live streams; v1 is not a corruption-resilient live transport. Structural
+validation and cryptographic file identity serve different purposes. Cross-project
+review must explicitly accept this limitation or revise framing before approval. Do not output samples from a malformed frame; bound/validate whole frame first.
+
+4. sample_block payload
+ u32 sample_count (1..128)
+ u32 reserved (0)
+ followed by sample_count EngineSample structures, tightly concatenated.
+Parent samples contiguous in index/time within a block; no per-sample byte padding.
+Whole payload consumed exactly. Each sample is:
+ u64 sample_index
+ f64 time_s
+ f64 dt_s
+ f64 rpm
+ f64 crank_angle_rad
+ f64 cycle_phase_rad
+ u32 ignition_event_count (0..256)
+ u32 substep_count (standard=0; detailed=1..64)
+ NodeState[node_count]
+ Transfer[boundary_count]
+ IgnitionEvent[ignition_event_count]
+ FluidSubstep[substep_count]
+Fixed portion 56 bytes before arrays. Count products must fit remaining payload.
+
+NodeState (64 bytes)
+ f64 pressure_pa; f64 temperature_k; f64 volume_m3; f64 moles;
+ f64 mix_fuel; f64 mix_inert; f64 mix_oxygen;
+ u32 validity_flags; u32 reserved=0
+Valid states: pressure>=0, temperature>=0, volume>0, moles>=0; fractions in [0,1]
+and sum within 1e-9 of 1. All finite. Degenerate empty/cold states are observations,
+not permission to divide by zero; consumers must validate before derived quantities.
+
+Transfer (24 bytes)
+ f64 forward_moles; f64 reverse_moles; u32 validity_flags; u32 reserved=0
+Valid quantities finite and >=0. No independent net field. Signed zero accepted;
+producers should emit +0 for an empty accumulator.
+
+Validity flags (same NodeState/Transfer meaning at both levels)
+ bit0 VALID, bit1 MISSING, bit2 NONFINITE_VALUE, bit3 OUT_OF_DOMAIN,
+ bit4 INCOMPLETE_AGGREGATE. Other bits zero.
+ VALID alone (=1): all values usable and obey field domains.
+ Otherwise VALID must be clear and at least one reason bit set. All numeric values
+ in that invalid structure MUST be canonical +0.0 placeholders; they are NOT valid
+ zeros. Reasons may combine. INCOMPLETE_AGGREGATE is permitted only on parent Transfer.
+Missing substep transfer is represented by an entry flagged MISSING (never omitted).
+With invalid contributors, parent reason bits are the OR of their reason bits plus
+INCOMPLETE_AGGREGATE. Aggregate chronological addition must also be finite: if all
+contributors are valid but either directional sum overflows, parent flags are
+NONFINITE_VALUE (=4), with both numeric fields +0.0. No clamping, partial sum or
+infinity. With all contributors valid and finite sums parent MUST be VALID. In
+standard-only mode apply the same rules while accumulating actual substeps.
+Its invalid placeholders remain +0. Do not sum invalid placeholders as actual measurements.
+No NaN/Inf transmitted: mark original failure with flags. This preserves validity
+meaning without requiring cross-language NaN payload semantics.
+
+IgnitionEvent (16 bytes)
+ u32 cylinder_id; u32 reserved=0; f64 offset_s
+Owning sample_index comes from parent. Offset finite >=0 and <parent dt. Events
+ordered by offset then cylinder ID; duplicate same-cylinder/same-offset triggers
+rejected. Event absolute time derived as parent time + offset, not independently
+encoded. Exactly-at-end event moves to next parent with offset 0.
+
+FluidSubstep
+ f64 offset_s; f64 dt_s;
+ NodeState[node_count]
+ Transfer[boundary_count]
+Substeps ordered, positive durations, first offset 0; subsequent offset equals sum
+of previous durations within clock tolerance below. Last ends at parent end within
+tolerance. States sampled after THAT substep's fluid operations, not pre-transfer.
+They are not source-at-transfer conditions. Final substep states and parent states
+must have byte-identical NodeState encodings. Parent valid transfers equal chronological sums
+of valid substep direction totals. Parent cannot be valid if any contributor invalid.
+
+5. gap payload (32 bytes)
+ u64 first_missing_sample_index; u64 missing_sample_count (>0)
+ f64 time_s (missing range start); f64 duration_s (>0)
+Index/time must begin exactly where next sample expected; next sample follows missing
+range. Consecutive gaps allowed. Gaps include lost steps, never reset index to hide
+loss. No gap inside sample_block; split blocks. Bounds/overflow checked for u64 sums.
+
+6. end payload (24 bytes)
+ u64 next_sample_index; f64 time_s (next interval start);
+ u32 reason (0 complete, 1 recording_stopped, 2 producer_error); u32 reserved=0
+Exactly one end, no trailing bytes/records. Reason2 marks an explicitly failed
+capture, not successful completion even though framing ends cleanly. End index/time follow last sample or gap;
+empty capture may end at index=0/time=0. Missing end/truncation => INCOMPLETE capture,
+not successful recording. Earlier validated blocks may be recovered only through an
+explicit partial/recovery mode, never silently presented as a complete file.
+
+7. Cross-record clock checks
+Time/dt/offset/duration finite; sample dt>0. First sample/gap starts index0/time0.
+Contiguous index progression unless explicit gap; record sequence always contiguous.
+Require time>=0, interval end finite and >start, and every subsequent sample/gap
+start strictly > the preceding start. Contiguity checks compare expected previous
+end a to observed next start b with:
+  tolerance = min(max(1e-12, 8*2^-52*max(abs(a),abs(b))), h/1024)
+where h is the smaller duration of the two adjacent intervals. Within detailed
+coverage use the smaller of parent duration and adjacent substep durations; first
+offset must be exactly +0.0. Compare last substep end to parent dt using the smaller
+of parent dt and final substep dt. All substeps advance offsets representably and
+lie within parent interval subject only to this capped coverage tolerance.
+Do NOT use tolerance for event ownership or permit an event offset>=dt. Parent
+index+offset is authoritative. Reject overflow, nonfinite arithmetic and u64 wrap.
+No hidden resampling. Explicit end time equals previous computed end within capped
+tolerance using previous duration as h; empty capture end exactly index0/time0.
+Consumer must not derive temporal/acoustic bandwidth from the audio playback rate.
+
+8. Metadata semantic checks beyond schema
+IDs unique within node/cylinder/boundary/export-plane namespaces. bank_id and
+exhaust_system_id are grouping labels declared by cylinders, not external handles;
+no engine object addresses or private file paths are exported. Geometry component
+IDs unique strings, descriptive included_upstream_components refer to those component
+IDs. A plane with upstream_geometry_status=unavailable has an empty included list;
+provided means the producer supplied the configured component list for that plane.
+Empty geometry requires every plane unavailable. Unavailable does not mean no
+upstream physical components. This machine-readable status replaces a prose test. Each reference resolves, cylinder kind= cylinder, runner kind=
+runner, boundary endpoint kinds match its kind. Each cylinder has a cylinder->runner
+boundary matching its node references. A producer publishes all three boundary types.
+Export planes group alternative connection boundaries; selecting a coherent network
+cut is a consumer operation, not permission to inject multiple stages of one flow.
+Unknown geometry dimensions null rather than fabricated zero. Geometry source is
+configured/model metadata, not measured acoustic calibration. No arbitrary nested
+extension objects. Strings bounded by schema; reject embedded U+0000. Metadata key
+order has no wire meaning; schema enum/field names and sample array order do.
+
+9. Exact engine-sim producer mapping (proposal, requires review)
+Let theta be crankshafts[0].get_angle(bodies) at the end of mechanical integration
+(rigid-body theta minus configured TDC offset), and omega its signed v_theta.
+  cycle_phase_rad = wrap(-theta, 4*pi)
+  crank_angle_rad = wrap(-theta, 2*pi)
+  rpm = -omega * (60 / (2*pi))
+For THIS engine-sim mapping, pi denotes the solver's historical fixed binary64
+constant 3.14159265359 = 0x1.921fb54442eeap+1. It differs from mathematical pi by
+about2.06946e-13. Preserve that exact mapping, not a platform math-library pi; never
+change engine physics to make the exporter match a different constant. All angle
+bounds in this proposal use that P constant. This preserves solver cycle wrapping.
+wrap uses floating remainder, adds period if negative, maps result>=period to +0.0
+(rounding at the boundary), and canonicalises zero to +0.0. Both phase fields thus
+share origin/orientation; crank is cycle modulo one turn. Negative omega has positive
+rpm and increasing phases. Engine::get_rpm/get_speed return magnitudes and are NOT
+sources for signed export. Nonfinite engine scalars are a producer error: stop
+capture/end reason2 or explicitly gap affected steps, never fabricate valid zeros.
+
+Logical sample i covers [t_i,t_i+dt_i). Existing operator split advances mechanics,
+updates ignition/combustion trigger, then runs fluid substeps. An ignition boolean
+returned by that update is recorded in sample i with offset +0.0, representing
+application at the START OF THE FLUID STAGE of that logical interval. It is not a
+physical spark crossing timestamp inferred from the newly advanced crank angle.
+Capture before reset; do not delay its observed gas effect into sample i+1.
+End angles/rpm reflect that interval's mechanical state; gas states reflect end
+fluid state. The post-mechanical state is held during fluid substeps. Generic event
+wire offsets allow other approved producers, but this engine-sim mapping uses zero.
+Reload/reset starts a new session; arbitrary attachment midway through a physics
+step is disallowed. Recording may attach at a step boundary with local clock/index
+zero and actual current engine states, not a claim the engine itself just started.
+Atmosphere nodes are reset reservoirs, not closed-system storage. Conservation tests
+must account for resets, combustion/fuel changes and other modeled source terms;
+never assert all node storage change equals only the three observed exhaust flows.

@@ -1,0 +1,45 @@
+{
+  "provenance": "Synthetic metadata review cases, not engine recordings or approved binary fixtures.",
+  "cases": [
+    {
+      "file": "valid-minimal.json",
+      "valid": true
+    },
+    {
+      "file": "invalid-duplicate-node.json",
+      "valid": false
+    },
+    {
+      "file": "invalid-unresolved-node.json",
+      "valid": false
+    },
+    {
+      "file": "invalid-endpoint-kind.json",
+      "valid": false
+    },
+    {
+      "file": "invalid-float-id.json",
+      "valid": false
+    },
+    {
+      "file": "invalid-unknown-property.json",
+      "valid": false
+    },
+    {
+      "file": "invalid-nul.json",
+      "valid": false
+    },
+    {
+      "file": "invalid-surrogate.json",
+      "valid": false
+    },
+    {
+      "file": "invalid-molar-mass.json",
+      "valid": false
+    },
+    {
+      "file": "invalid-upstream-component.json",
+      "valid": false
+    }
+  ]
+}

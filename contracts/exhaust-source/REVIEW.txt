@@ -1,0 +1,59 @@
+CROSS-PROJECT REVIEW REQUEST — EXHAUST-SOURCE v0.1.0 PROPOSAL 1
+
+Architecture direction agreed by the owner; revised runtime/port details and
+wire choices require explicit cross-project review. No detailed freeze is claimed.
+Please return accepted/changes-needed against exact bundle SHA-256 and file/section.
+Do not recreate the files from chat. Import exact bytes into a review location.
+
+Decisions to review
+1. Fixed 72-byte header; bounded UTF-8 JSON topology; binary sample frames, LE f64.
+2. 8 MiB frame, 128 samples/block and topology/substep/event bounds. Large topologies
+   may require smaller blocks; these are safety ceilings, not mandatory batch sizes.
+3. Explicit validity reason flags with zero placeholders instead of transporting NaN.
+4. Detailed mode repeats parent end states/totals for direct paired validation.
+5. Exact mechanical-to-phase/signed-RPM mapping and split-step ignition offset0
+   convention in WIRE.txt9. These are numerical observations, not spark interpolation.
+6. Omit optional source-volume/source-temperature diagnostics in initial wire profile.
+   They remain optional logical data, not permission to add unknown bytes.
+7. Proposed decision: external full-file SHA256, no per-frame CRC in v1. Accept
+   explicitly that valid-looking live corruption is not detected, or revise now.
+8. Geometry is descriptive metadata, not a replacement exhaust network model. Are
+   export plane IDs and included-component descriptions enough for initial selection?
+9. JSON schema needs semantic reference/topology and finite-number validation beyond
+   structural JSON Schema. Decoder must bound allocation before building large trees.
+
+Fixture identity proposed decision: hash metadata/record payloads and assembly rules;
+assemble self-identifying full recording headers OUTSIDE bundle after hashing. See
+FIXTURES.txt. No circular fixed point, no authoritative binary fixture yet.
+
+Additional corrected-draft review items
+- Capped clock tolerance AND strict forward progress; aggregate overflow flags.
+- Unicode scalar/NUL and integer-literal rules tested by metadata_check.py.
+- Machine-readable provided/unavailable upstream-geometry status.
+- CAPACITY.txt: EJ25 detailed nominal157.76MB/s; short opt-in/offline capture first.
+
+Next steps after review
+- Resolve concrete encoding ambiguities without expanding unrelated physical scope.
+- Add synthetic conformance payloads/expected values and negative cases, provenance
+  explicitly synthetic. Review new final hash. Approval applies to exact final bytes.
+- Independent safe-Rust producer/consumer implementations; no unsafe is authorised.
+- Paired deterministic real capture and non-interference validation.
+- Separate measured simple-pipe acoustic test.
+
+Review/adoption evidence (not filled in here)
+ Engine-sim review commit/hash:
+ Exhaust-sim review commit/hash:
+ Director/cross-project approval of final bundle:
+ Consumer fixture checks:
+ Producer fixture/non-interference checks:
+
+Single-product architecture review
+- Confirm independent-library compatibility and the coordinator-owned clock.
+- Review RUNTIME.md lifecycle, fault policy, simulation/audio scheduling and
+  candidate routing. Assign quantitative budgets before live acceptance.
+- Review PORT.md eventual ownership, especially exhaust valve restriction and
+  the distinction between retained legacy source network and final coupled model.
+- Agree first harness topology and live one-way source conversion; an outlet pilot
+  is not validation of replacement headers. No source-plane choice inferred.
+- Confirm recording/replay as an adapter and leave exact in-memory types open.
+- Two-way equations/algorithm require later independent review and evidence.

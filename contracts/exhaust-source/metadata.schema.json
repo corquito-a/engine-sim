@@ -1,0 +1,373 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:exhaust-source:0.1.0:proposal-1:metadata",
+  "$comment": "Draft wire proposal. Semantic checks: IDs unique per namespace; references resolve. Boundary node kinds match boundary kind; export plane exists. Cylinder node kinds match. Geometry node refs resolve. JSON integer literals only. Strings/data are not executable resource references. No NaN/Infinity; finite binary64-representable numbers only. Unicode strings must contain only Unicode scalar values, no NUL. Lexical integer and bounded parse checks are mandatory. See tools/metadata_check.py for this proposal-specific checker.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "0.1.0"
+    },
+    "producer": {
+      "type": "object",
+      "properties": {
+        "application": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "source_revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "application",
+        "version",
+        "source_revision"
+      ],
+      "additionalProperties": false
+    },
+    "profile": {
+      "enum": [
+        "standard",
+        "detailed"
+      ]
+    },
+    "coupling": {
+      "const": "one_way_prescribed_flow"
+    },
+    "state_sampling": {
+      "const": "interval_end"
+    },
+    "units": {
+      "const": "SI_absolute_pressure_kelvin_radians_moles"
+    },
+    "capabilities": {
+      "type": "array",
+      "maxItems": 0
+    },
+    "gas_model": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "molar_mass_kg_per_mol": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "molar_mass_basis": {
+          "const": "solver_fixed_approximation"
+        },
+        "mixture_basis": {
+          "const": "fuel_inert_oxygen_molar_fractions"
+        }
+      },
+      "required": [
+        "description",
+        "molar_mass_kg_per_mol",
+        "molar_mass_basis",
+        "mixture_basis"
+      ],
+      "additionalProperties": false
+    },
+    "angles": {
+      "type": "object",
+      "properties": {
+        "origin_description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "positive_rotation_description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "convention": {
+          "const": "engine_sim_negative_mechanical_angle_v1"
+        }
+      },
+      "required": [
+        "origin_description",
+        "positive_rotation_description",
+        "convention"
+      ],
+      "additionalProperties": false
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "kind": {
+            "enum": [
+              "cylinder",
+              "runner",
+              "collector",
+              "atmosphere"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 256
+    },
+    "cylinders": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "bank_id": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "cylinder_node_id": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "runner_node_id": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "exhaust_system_id": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          }
+        },
+        "required": [
+          "id",
+          "bank_id",
+          "cylinder_node_id",
+          "runner_node_id",
+          "exhaust_system_id"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 64
+    },
+    "boundaries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "kind": {
+            "enum": [
+              "cylinder_to_runner",
+              "runner_to_collector",
+              "collector_to_atmosphere"
+            ]
+          },
+          "upstream_node_id": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "downstream_node_id": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "export_plane_id": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "upstream_node_id",
+          "downstream_node_id",
+          "export_plane_id"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 384
+    },
+    "export_planes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "included_upstream_components": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "minItems": 0,
+            "maxItems": 256
+          },
+          "source_termination": {
+            "const": "approximate_not_identified"
+          },
+          "upstream_geometry_status": {
+            "enum": [
+              "provided",
+              "unavailable"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "description",
+          "included_upstream_components",
+          "source_termination",
+          "upstream_geometry_status"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 384
+    },
+    "geometry": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "component_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "minItems": 1,
+            "maxItems": 256
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "length_m": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cross_section_area_m2": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "volume_m3": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "representation": {
+            "enum": [
+              "configured_lumped",
+              "configured_dimension",
+              "unknown"
+            ]
+          }
+        },
+        "required": [
+          "component_id",
+          "node_ids",
+          "description",
+          "length_m",
+          "cross_section_area_m2",
+          "volume_m3",
+          "representation"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 512
+    }
+  },
+  "required": [
+    "schema_version",
+    "producer",
+    "profile",
+    "coupling",
+    "state_sampling",
+    "units",
+    "capabilities",
+    "gas_model",
+    "angles",
+    "nodes",
+    "cylinders",
+    "boundaries",
+    "export_planes",
+    "geometry"
+  ],
+  "additionalProperties": false
+}
