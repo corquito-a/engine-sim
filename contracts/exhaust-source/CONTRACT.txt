@@ -1,0 +1,104 @@
+NORMATIVE LOGICAL CONTRACT v0.1.0 — WIRE PROPOSAL 1
+
+MUST/MUST NOT define requirements. Proposal status does not grant implementation
+or unsafe approval. No unsafe use is authorised; every use requires fresh explicit
+bounded Director (human) approval, with no exceptions/inference/carried-over consent.
+
+Architecture context
+RUNTIME.md and PORT.md describe the proposed single-product library architecture.
+This file specifies the one-way observation/excitation stage only. The recording
+wire is an adapter, not the runtime API. Future two-way coupling needs separately
+reviewed equations/ownership and is not enabled by these records.
+
+1. Scope and physical meaning
+One-way prescribed-flow excitation. Renderer reflections do not affect engine-sim.
+Source termination/engine-port impedance is approximate, not identified by lumped
+pressure/flow observations. Do not impose observed pressure and flow as independent
+simultaneous hard boundary conditions. Interface conformance is not acoustic accuracy.
+
+Three observed boundary types: cylinder_to_runner, runner_to_collector,
+collector_to_atmosphere. Boundary IDs/nominal directions are static within session.
+"Upstream" means fixed nominal exhaust direction, not current high-pressure side.
+Positive is downstream even at the outlet (producer normalises its native sign).
+These boundaries are alternative connection planes, NOT additive sources. Renderer
+must explicitly choose a plane/boundary set; never inject all stages as new sources.
+Metadata identifies exact planes and included upstream components. Downstream design
+cannot remove upstream component influence already present in engine excitation.
+
+2. Transfers
+At each actual fluid transfer operation normalise the signed solver molar transfer.
+forward_moles += max(signed_transfer,0); reverse_moles += max(-signed_transfer,0).
+Both are nonnegative quantities DURING the interval, not instantaneous rates.
+net_moles is derived forward_moles - reverse_moles, never independently accumulated.
+All fluid substeps contribute to the standard physics-step total. State storage
+changes mean different boundaries need not have equal instantaneous/interval flow.
+Standard directional totals and detailed substep sums use chronological addition
+starting from +0.0, so producer can emit the identical accumulated values in both.
+
+3. Clock and events
+New session_id on reload/clock reset/topology or profile change. Initial index=0,
+time_s=0, then indices increment by one for each physics step, including lost steps.
+time_s is interval START on session simulation clock, dt_s actual positive duration.
+State observations/rpm/angles are interval END; transfers cover [time_s,time_s+dt_s).
+Substep offset_s is relative to parent start. Durations are actual, not hard-coded.
+Ignition owns parent sample_index plus offset_s on same clock; offset is >=0 and <dt.
+Exactly-at-end events belong to next sample (or are not yet emitted if capture ends).
+Do not assign event ownership using floating-point timestamp comparisons. Events
+mean simulated ignition triggers, not combustion onset or pulse arrival. Producer
+must not invent substep precision for a physics-step-triggered event.
+Default 10kHz physics/eight fluid substeps is not a contract rate or acoustic bandwidth.
+
+4. State/angles/model
+Units: seconds, radians, Pa ABSOLUTE, K, m3, mol, kg; all names use explicit units.
+Node state: pressure_pa, temperature_k, volume_m3, moles, mix_fuel, mix_inert,
+mix_oxygen. These are lumped observations, not spatial wave fields. Mix categories
+are molar fractions of the model, not resolved exhaust chemistry.
+Declared fixed molecular mass is the solver approximation. Do not derive a more
+accurate molar mass from the undifferentiated inert category. Mass estimates must
+be labelled approximate. No mass/volume diagnostics are required in proposal wire
+profile 1. They remain optional future capabilities, not fields receivers guess.
+Cycle phase [0,4*pi), crank phase [0,2*pi), signed rpm: exact mapping in WIRE.txt
+section 9. Both phases increase for negative mechanical angular velocity. Metadata
+names that fixed convention; descriptive strings cannot override its equations.
+Do not copy Engine::get_rpm(), which deliberately returns an absolute magnitude.
+
+5. Profiles and topology
+Standard: one logical sample per physics step. Detailed: same parent records and
+ordered fluid substep records, each with transfers and end-of-substep node states.
+Topology and array order in metadata; cylinders identify their cylinder/runner nodes.
+Detailed final substep node states equal standard end states; parent directional
+totals aggregate corresponding substeps, not independent measurements.
+Profile change requires a new session. No mixing profile layouts within a file.
+
+6. Validity
+Same meanings at both resolutions, independently for node state and boundary transfer.
+Valid zero, invalid, and missing are distinct. An invalid state does not automatically
+invalidate a valid transfer. Missing/invalid contributing substep transfer makes the
+parent boundary total invalid; no partial sum may be presented as complete.
+Parent end-state validity follows final substep state; earlier bad states remain in
+substeps. Wire flags/placeholder representation are specified in WIRE.txt. Explicit
+gaps identify dropped samples. Never splice data across a gap as uninterrupted flow.
+
+7. Safety/performance
+Producer taps read-only values without changing gas operations, RNG consumption,
+physics order or existing audio. Enabled/disabled body/PCM comparison is required.
+Buffers/counts/work bounded before allocation. Batch logical samples; no per-step
+filesystem/socket writes on simulation or real-time audio threads. No network
+listener by default; local per-user IPC later. Transport errors preserve engine/audio.
+Lossless recording must report/stop on failure or explicitly use offline pacing;
+live loss must produce gaps. Offline Cargo and this schema are not security sandboxes.
+
+8. Acceptance
+Shared synthetic fixtures test signs, timing, event ownership, invalid data/gaps,
+profile parsing and boundary selection. Producer/consumer implementation independent.
+Paired deterministic real recording must match standard totals to detailed sums,
+respect sample timing and preserve physics/PCM. Measured simple-pipe comparison is
+separate acoustic validation, followed by progressively more complex components.
+
+Producer time mapping and diagnostics
+Engine-sim ignition is a split-step trigger, exported offset=0 in the same logical
+physics interval whose fluid stage receives that trigger. Mechanical state has
+already advanced. This is an explicitly numerical observation, NOT a reconstructed
+spark crossing time. See WIRE.txt section 9; no one-step deferral of the gas effect.
+Detailed capture is opt-in, bounded development/offline work; see CAPACITY.txt for
+calculated rates. No claim that the maximal wire bounds are cheap real-time settings.

@@ -1,0 +1,35 @@
+CAPTURE CAPACITY — CALCULATED, NOT A THROUGHPUT BENCHMARK
+
+N=node_count, B=boundary_count, F=fluid substeps, I=ignition events.
+A=64*N+24*B
+standard sample = 56+A+16*I bytes
+ detailed sample = 56+A+16*I+F*(16+A) bytes
+sample_block payload = 8 + sum(sample sizes); framed size adds 16.
+Fixed header72 + metadata bytes once per session. All figures raw, no compression.
+
+Example                         N   B   F   Hz       standard MB/s detailed MB/s
+One cylinder / one exhaust      4   3   8   10000          3.84          31.36
+Configured standard EJ25        10  9   8   20000         18.24         157.76
+Eight cylinders / two exhausts  20  18  8   10000         17.68         155.92
+No events/framing in rate table. EJ25 source assets/engines/atg-video-2/
+01_subaru_ej25_eh.mr configures 20000Hz and one exhaust; four cylinder/runner pairs
+plus collector and atmosphere give ten nodes. This is nominal simulation-time data,
+not a measured wall-time/export benchmark; pacing may run faster/slower than real time.
+
+EJ25 0.5s pair: standard9.12MB + detailed78.88MB =88MB before events/framing.
+10s detailed:1577.6MB. Do not assume a Drive connector's100MiB limit can be bypassed
+by hopeful compression. Use shorter captures or explicit split files with separate
+hashes/provenance; each file remains a complete session, no hidden splice.
+
+Maximum topology N256 B384 F64 I256: detailed sample1669176 bytes. An8MiB payload
+holds only5 such samples (8-byte count prefix included), not128. Block sample count
+is a ceiling; select by byte budget FIRST. Never allocate128 maximal samples upfront.
+EJ25 128-sample detailed block:1009688 bytes including prefix,6.4ms nominal duration.
+A50ms raw detailed queue at20000Hz is7.888MB before allocation/object overhead.
+
+Initial policy proposal: detailed mode opt-in, bounded short development/offline
+recordings. No default live detailed streaming/performance guarantee. Producers
+must choose explicit duration/byte/queue budgets and stop/report or emit gaps on
+limits; consumers must impose their own bounds. Maxima protect decoding; they are
+not claims of practical real-time capacity. No compression or decimation hidden
+under the detailed profile. Benchmark actual encoding/transport before expanding.

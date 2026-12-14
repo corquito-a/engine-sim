@@ -1,0 +1,4 @@
+* text eol=lf
+*.bin -text
+*.wav -text
+*.zip -text

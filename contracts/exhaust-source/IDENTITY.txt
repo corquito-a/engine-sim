@@ -1,0 +1,41 @@
+BUNDLE IDENTITY AND ADOPTION — PROPOSAL 1
+
+The bundle root contains manifest.json and the files named in its files array.
+No symlinks, generated caches, self-identifying full recordings or unlisted files. UTF-8 text LF;
+binary files, once approved, must be marked -text in local .gitattributes.
+
+manifest.json format:
+ {"bundle":"exhaust-source","contract_version":"0.1.0",
+  "proposal":1,"status":"pending_cross_project_review",
+  "files":[{"path":"...","sha256":"64 lowercase hex","size":123},...]}
+Actual canonical encoding is ASCII JSON, sorted object keys at every level, compact
+separators ',' ':', no extra spaces, no BOM, terminal single LF. files sorted by
+case-sensitive relative POSIX path. Path bytes restricted to ASCII letters/digits,
+'-', '_', '.', '/' with no empty, dot, dotdot or absolute components. No backslashes,
+colons, case-insensitive .git components or self-entry for manifest.json. Reject
+Windows reserved device stems (CON/PRN/AUX/NUL/COM1..9/LPT1..9), trailing dots,
+and case-insensitive file OR directory collisions. Every file's raw bytes hashed
+with SHA-256. Bundle identity is SHA-256 of canonical manifest bytes. Self-exclusion
+avoids circular hashes. Synthetic record payloads exclude the self-identifying header; tests assemble
+full recordings outside the bundle using its verified identity (FIXTURES.txt).
+
+Verify complete inventory, sizes, per-file hashes and expected manifest hash. Reject
+unknown manifest shape/status/version/proposal, duplicate keys/paths and unsafe paths.
+The verifier supports proposal 1 only. This intentionally fails closed until changed
+through review. Every modification changes identity; no auto-repair during checks.
+
+Version means agreement; hash means exact bytes; each repository Git commit records
+local adoption. Neither hash nor filename establishes approval/authorship on its own.
+Share the trusted hash alongside transfer. Git is authoritative; Drive transport and
+Linear coordination do not silently supersede it. Do not share credentials.
+
+No approval/adoption commit is fabricated by these files. Candidate fixtures added
+after wire review yield a NEW bundle identity; both projects must review/adopt that
+final identity. No production recording should target this proposal as approved.
+
+Verifier resource ceilings:200 files,400 total directory entries including manifest,
+8MiB per file,32MiB total file bytes excluding manifest,1MiB manifest. Discovery
+checks names/types/counts/declared sizes BEFORE hashing content. Hashing reads at
+most observed size+1 per file and rejects size changes. No concurrent writers are
+permitted; this is not an atomic snapshot or a sandbox against hostile filesystem
+races. Expected manifest entries obey the same size/name/identity limits.

@@ -1,0 +1,21 @@
+FIXTURE IDENTITY POLICY — PROPOSED DECISION, PENDING CROSS-PROJECT REVIEW
+
+The shared bundle will contain synthetic metadata, framed-record payloads and
+expected decoded observations, NOT a full recording whose header embeds its own
+bundle hash. Thus no cryptographic fixed point is required.
+After verifying the bundle identity H, a test assembles the72-byte header using H,
+metadata length, documented deterministic synthetic session ID, then appends the
+versioned metadata bytes and framed-record bytes. Lengths/CRC fields (if later
+approved) depend on payload bytes, not a recursive contract hash.
+
+The template/payload files and assembly rules are hashed in the bundle; assembled
+full streams are generated OUTSIDE the bundle root, never added back to its manifest.
+A corrected fixture changes bundle identity and needs review; after publication
+also a new contract version. Same logical contract draft may be corrected in place
+only before approved publication, with new content hash explicitly communicated.
+
+Current cases/ are synthetic metadata conformance examples only. No authoritative
+binary payload or engine recording exists yet. This policy resolves the proposed
+identity mechanism without pretending those future fixture tests already passed.
+Real paired captures are external artifacts, carry final approved H in their headers,
+and have separate file SHA256/provenance. A capture hash never changes the contract.
