@@ -207,10 +207,12 @@ FPS in the upper right reports completed display frames per wall-clock second,
 not engine simulation frequency. It starts as -- until a sample is available.
 
 DEBUG is underneath ENGINE SIM at the upper left. It drops over the dashboard
-without moving or resizing it. Independent checkboxes select B (delay uses
-simulation frequency) and C (nearest core PI, PI-only; legacy RPM/script angle
-conventions retained). Select all / none stage choices. Apply & restart rebuilds
-the engine in neutral with ignition off: enable ignition and crank again.
+without moving or resizing it. A checkbox selects B (delay uses simulation
+frequency); Option C coherent angular numerics (`constants::PI = std::f64::consts::PI`,
+`(2 * PI) / 60` RPM) are permanently active across core, scripts, and C++ headers.
+Select all / none stage choices. Apply & restart rebuilds the engine in neutral
+with ignition off: enable ignition and crank again.
 
-Experimental numerical modes are opt-in. Neither selected is the legacy default.
-Windows runner smoke/control checks do not replace physical sound/graphics tests.
+Experimental exhaust-delay mode is opt-in (unselected is the default 10 kHz
+delay timing). Windows runner smoke/control checks do not replace physical
+sound/graphics tests.

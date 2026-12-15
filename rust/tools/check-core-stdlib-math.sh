@@ -12,6 +12,8 @@ set -euo pipefail
 
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 CORE_SRC="$HERE/../crates/engine-sim-core/src"
+CORE_FIXTURES="$HERE/../crates/engine-sim-core/fixtures"
+SCRIPT_SRC="$HERE/../crates/engine-sim-script/src"
 
 check_tree() {
     local target_dir="$1"
@@ -254,6 +256,8 @@ case "${1:-}" in
         ;;
     "")
         check_tree "$CORE_SRC"
+        check_tree "$CORE_FIXTURES"
+        check_tree "$SCRIPT_SRC"
         ;;
     *)
         echo "usage: $0 [--self-test]" >&2

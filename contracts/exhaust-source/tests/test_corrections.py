@@ -73,6 +73,8 @@ class CorrectionTests(unittest.TestCase):
         self.assertEqual(rules.aggregate([(1e308,0.,1),(1e308,0.,1)]),(0.,0.,4))
         self.assertEqual(rules.aggregate([(0.,0.,2),(3.,4.,1)]),(0.,0.,18))
     def test_phase_mapping(self):
+        self.assertEqual(rules.PI, math.pi)
+        self.assertEqual(rules.PI.hex(), "0x1.921fb54442d18p+1")
         crank,cycle,rpm=rules.phases(-rules.PI/2,-2*rules.PI)
         self.assertAlmostEqual(crank,rules.PI/2);self.assertAlmostEqual(cycle,rules.PI/2)
         self.assertAlmostEqual(rpm,60.)

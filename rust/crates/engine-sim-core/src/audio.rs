@@ -30,7 +30,6 @@ use crate::synth::Synthesizer;
 /// One block, on its way to the worker.
 pub struct RenderJob {
     pub synthesizer: Synthesizer,
-    corrected_pi: bool,
     pub noise: Vec<f32>,
     pub block_length: usize,
     pub width: usize,
@@ -61,7 +60,6 @@ impl AudioPipeline {
 
         let worker = std::thread::spawn(move || {
             while let Ok(mut job) = job_rx.recv() {
-                let _pi_scope = crate::constants::PiScope::enter(job.corrected_pi);
                 job.synthesizer.render_block_prepared(
                     &job.noise,
                     job.block_length,
@@ -117,7 +115,6 @@ impl AudioPipeline {
 
         let spare = self.spare.take().expect("idle");
         let job = RenderJob {
-            corrected_pi: crate::constants::corrected_pi_active(),
             synthesizer: std::mem::replace(synthesizer, spare),
             noise,
             block_length,

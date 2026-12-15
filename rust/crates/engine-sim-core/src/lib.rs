@@ -53,6 +53,7 @@ pub mod utilities;
 
 pub use chamber::CombustionChamber;
 pub use engine::Engine;
+pub use engine_sim_maths::Maths;
 pub use fuel::Fuel;
 pub use function::Function;
 pub use gas::{FlowParameters, GasSystem, Mix};

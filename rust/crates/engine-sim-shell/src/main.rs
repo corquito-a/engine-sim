@@ -68,20 +68,79 @@ is how its output is tested; see the crate documentation.
 Options shared with engine-sim-cli:
 ";
 
+enum PreflightAction {
+    Version,
+    Help,
+}
+
+fn shell_flag_takes_value(flag: &str) -> bool {
+    matches!(
+        flag,
+        "--width" | "--height" | "--still" | "--hold" | "--frames" | "--out"
+    )
+}
+
+fn is_ascii_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn preflight_action(arguments: &[String]) -> Option<PreflightAction> {
+    let mut iter = arguments.iter().peekable();
+    while let Some(argument) = iter.next() {
+        let (flag, inline) = match argument.split_once('=') {
+            Some((flag, value)) => (flag, Some(value)),
+            None => (argument.as_str(), None),
+        };
+        if inline.is_none() {
+            if flag == "--text" {
+                if iter.peek().is_some_and(|next| is_ascii_digits(next)) {
+                    iter.next();
+                }
+                continue;
+            }
+            if shell_flag_takes_value(flag) || engine_sim_cli::flag_takes_value(flag) {
+                iter.next();
+                continue;
+            }
+        }
+        match argument.as_str() {
+            "--version" | "-V" => return Some(PreflightAction::Version),
+            "--help" | "-h" => return Some(PreflightAction::Help),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn cli_has_flag(arguments: &[String], target: &str) -> bool {
+    let mut iter = arguments.iter();
+    while let Some(argument) = iter.next() {
+        if argument == target {
+            return true;
+        }
+        if !argument.contains('=') && engine_sim_cli::flag_takes_value(argument) {
+            iter.next();
+        }
+    }
+    false
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
 
     // Before anything else, and before `--help`: "which build is this?" is the
     // first question a pasted bug report has to answer, and the answer is cheap.
-    if arguments.iter().any(|a| a == "--version" || a == "-V") {
-        print(&format!("{}\n", version_line()));
-        return ExitCode::SUCCESS;
-    }
-
-    if arguments.iter().any(|a| a == "--help" || a == "-h") {
-        print(&SHELL_USAGE.to_string());
-        print(&engine_sim_cli::usage("engine-sim-cli"));
-        return ExitCode::SUCCESS;
+    match preflight_action(&arguments) {
+        Some(PreflightAction::Version) => {
+            print(&format!("{}\n", version_line()));
+            return ExitCode::SUCCESS;
+        }
+        Some(PreflightAction::Help) => {
+            print(&SHELL_USAGE.to_string());
+            print(&engine_sim_cli::usage("engine-sim-cli"));
+            return ExitCode::SUCCESS;
+        }
+        None => {}
     }
 
     // No arguments at all is a double-click in Explorer, which is how the zip is
@@ -135,63 +194,98 @@ struct ShellOptions {
 
 impl ShellOptions {
     fn parse(arguments: &[String]) -> Result<(Self, Vec<String>), String> {
-        // Preserve existing file-render defaults and golden outputs. Only the
-        // interactive launch changes to the F1 canvas's readable native size.
-        let native = !arguments
-            .iter()
-            .any(|arg| arg == "--headless" || arg == "--still");
-        let mut shell = Self {
-            width: if native { 1280 } else { 960 },
-            height: if native { 800 } else { 540 },
-            ..Self::default()
-        };
+        let mut width: Option<usize> = None;
+        let mut height: Option<usize> = None;
+        let mut shell = Self::default();
         let mut rest = Vec::new();
-        let mut arguments = arguments.iter();
+        let mut iter = arguments.iter().peekable();
 
-        while let Some(argument) = arguments.next() {
+        while let Some(argument) = iter.next() {
+            let (flag, inline) = match argument.split_once('=') {
+                Some((flag, value)) => (flag, Some(value)),
+                None => (argument.as_str(), None),
+            };
             let mut value = |name: &str| -> Result<String, String> {
-                arguments
-                    .next()
-                    .cloned()
-                    .ok_or_else(|| format!("{name} needs a value"))
+                match inline {
+                    Some(value) => Ok(value.to_string()),
+                    None => iter
+                        .next()
+                        .cloned()
+                        .ok_or_else(|| format!("{name} needs a value")),
+                }
             };
 
-            match argument.as_str() {
+            match flag {
                 "--width" => {
-                    shell.width = value("--width")?
-                        .parse()
-                        .map_err(|e| format!("--width: {e}"))?
+                    width = Some(
+                        value("--width")?
+                            .parse()
+                            .map_err(|e| format!("--width: {e}"))?,
+                    );
                 }
                 "--height" => {
-                    shell.height = value("--height")?
-                        .parse()
-                        .map_err(|e| format!("--height: {e}"))?
+                    height = Some(
+                        value("--height")?
+                            .parse()
+                            .map_err(|e| format!("--height: {e}"))?,
+                    );
                 }
                 "--still" => shell.still = Some(value("--still")?),
                 "--text" => {
                     // The columns are optional: `--text` alone means 120.
-                    let columns = arguments
-                        .clone()
-                        .next()
-                        .and_then(|next| next.parse::<usize>().ok());
-                    if columns.is_some() {
-                        arguments.next();
-                    }
+                    let columns = match inline {
+                        Some(raw) => {
+                            Some(raw.parse::<usize>().map_err(|e| format!("--text: {e}"))?)
+                        }
+                        None if iter.peek().is_some_and(|next| is_ascii_digits(next)) => {
+                            let raw = iter.next().expect("peeked");
+                            Some(raw.parse::<usize>().map_err(|e| format!("--text: {e}"))?)
+                        }
+                        None => None,
+                    };
                     shell.text = Some(columns.unwrap_or(120));
                 }
-                "--headless" => shell.headless = true,
-                "--selftest" => shell.selftest = true,
+                "--headless" => {
+                    if inline.is_some() {
+                        return Err("--headless does not take a value".to_string());
+                    }
+                    shell.headless = true;
+                }
+                "--selftest" => {
+                    if inline.is_some() {
+                        return Err("--selftest does not take a value".to_string());
+                    }
+                    shell.selftest = true;
+                }
                 "--hold" => shell.hold = Some(parse_hold(&value("--hold")?)?),
                 "--frames" => {
                     shell.frames = value("--frames")?
                         .parse()
-                        .map_err(|e| format!("--frames: {e}"))?
+                        .map_err(|e| format!("--frames: {e}"))?;
                 }
                 "--out" => shell.out = Some(value("--out")?),
-                "--every" => shell.every = true,
-                other => rest.push(other.to_string()),
+                "--every" => {
+                    if inline.is_some() {
+                        return Err("--every does not take a value".to_string());
+                    }
+                    shell.every = true;
+                }
+                _ => {
+                    rest.push(argument.to_string());
+                    if inline.is_none() && engine_sim_cli::flag_takes_value(flag) {
+                        if let Some(next) = iter.next() {
+                            rest.push(next.to_string());
+                        }
+                    }
+                }
             }
         }
+
+        // Preserve existing file-render defaults and golden outputs. Only the
+        // interactive launch changes to the F1 canvas's readable native size.
+        let file_render = shell.headless || shell.still.is_some();
+        shell.width = width.unwrap_or(if file_render { 960 } else { 1280 });
+        shell.height = height.unwrap_or(if file_render { 540 } else { 800 });
 
         if shell.width < 64 || shell.height < 64 {
             return Err("a frame smaller than 64x64 cannot hold the dashboard".to_string());
@@ -277,7 +371,7 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     // prints, before the question of whether this binary has a window. Without
     // this the shell either opened one on Windows or answered "the window is
     // Windows x64 only" on Linux, to a command that never asked for a window.
-    if rest.iter().any(|argument| argument == "--app-state") {
+    if cli_has_flag(&rest, "--app-state") {
         let options = Options::parse(rest)?;
         print(&engine_sim_cli::app_state(&options)?);
         return Ok(());
@@ -641,8 +735,6 @@ fn run_session<H: ShellHost>(
             held: &[engine_sim_app::input::Key],
             mut profile_frame: Option<&mut native_profile::FrameProfile>,
         ) -> Result<(bool, usize), String> {
-            let corrected_pi = self.simulator.corrected_pi();
-            let _pi_scope = engine_sim_core::constants::PiScope::enter(corrected_pi);
             let ignored = engine_sim_shell::controls::apply(
                 &mut self.controls,
                 held,
@@ -794,19 +886,19 @@ fn run_session<H: ShellHost>(
         if native_profile.as_ref().is_some_and(|p| p.finished()) {
             break;
         }
-        let corrected_pi = session.simulator.corrected_pi();
-        let _pi_scope = engine_sim_core::constants::PiScope::enter(corrected_pi);
-        let started = std::time::Instant::now();
+        let mut started = std::time::Instant::now();
         let mut profile_frame = native_profile.as_ref().map(|p| p.begin(started));
-        let samples_before = session.audio_samples;
-        let queued_before = session.audio_queued;
+        let mut samples_before = session.audio_samples;
+        let mut queued_before = session.audio_queued;
 
+        let mut modal_ticks = 0usize;
         let mut modal_error: Option<String> = None;
         let running = {
             let mut on_modal_tick = || {
                 if modal_error.is_some() {
                     return;
                 }
+                modal_ticks += 1;
                 if let Some(surface) = &surface {
                     let (client_width, client_height) = surface.borrow().client_size();
                     let cur_size = (session.frame.width(), session.frame.height());
@@ -843,6 +935,7 @@ fn run_session<H: ShellHost>(
             break;
         }
 
+        let mut resized_after_modal = false;
         if host.supports_resize() {
             let (client_width, client_height) = host.client_size();
             let cur_size = (session.frame.width(), session.frame.height());
@@ -853,7 +946,17 @@ fn run_session<H: ShellHost>(
                 host.resize(client_width, client_height)?;
                 session.frame = Framebuffer::new(client_width, client_height);
                 session.dashboard.resize(client_width, client_height);
+                resized_after_modal = true;
             }
+        }
+        if modal_ticks > 0 {
+            if !resized_after_modal {
+                continue;
+            }
+            started = std::time::Instant::now();
+            profile_frame = native_profile.as_ref().map(|p| p.begin(started));
+            samples_before = session.audio_samples;
+            queued_before = session.audio_queued;
         }
         session.frames += 1;
 
@@ -889,7 +992,6 @@ fn run_session<H: ShellHost>(
                 Ok(Some(path)) => match engine_sim_shell::engine_loader::prepare_experiment(
                     &path,
                     &session.options,
-                    experiments.corrected_pi,
                     experiments.corrected_delay,
                 ) {
                     Ok(mut prepared) => {
@@ -1962,10 +2064,92 @@ mod tests {
             frames_left: 2,
             modal_ticks_on_first_pump: 2,
         };
-        let _ = run_session(&mut host, opts, fixture::simulator(), 960, 540, false).unwrap();
+        let notes = run_session(&mut host, opts, fixture::simulator(), 960, 540, false).unwrap();
         let s = surface.borrow();
         assert_eq!(s.resizes, vec![(1280, 800)]);
-        let expected = vec![(1280, 800); 4];
+        let expected = vec![(1280, 800); 3];
         assert_eq!(s.presented, expected);
+        assert!(notes.iter().any(|n| n.contains("window    3 frames")));
+    }
+
+    #[test]
+    fn shell_option_parsing_respects_cli_value_flags_inline_values_and_text_columns() {
+        assert!(preflight_action(&[
+            "--still".into(),
+            "--version".into(),
+            "--out".into(),
+            "--help".into(),
+        ])
+        .is_none());
+        assert!(preflight_action(&[
+            "assets/main.mr".into(),
+            "--wav".into(),
+            "--version".into(),
+            "--search".into(),
+            "--help".into(),
+        ])
+        .is_none());
+        assert!(matches!(
+            preflight_action(&["--width".into(), "640".into(), "-h".into()]),
+            Some(PreflightAction::Help)
+        ));
+        assert!(matches!(
+            preflight_action(&["--text".into(), "80".into(), "-V".into()]),
+            Some(PreflightAction::Version)
+        ));
+
+        let (inline, rest) = ShellOptions::parse(&[
+            "assets/main.mr".into(),
+            "--width=1280".into(),
+            "--height=800".into(),
+            "--headless".into(),
+            "--frames=4".into(),
+            "--out=out.ppm".into(),
+            "--hold=S".into(),
+            "--every".into(),
+        ])
+        .unwrap();
+        assert_eq!((inline.width, inline.height, inline.frames), (1280, 800, 4));
+        assert!(inline.headless && inline.every);
+        assert_eq!(inline.out.as_deref(), Some("out.ppm"));
+        assert_eq!(inline.hold.as_ref().map(|h| h.len()), Some(1));
+        assert_eq!(rest, vec!["assets/main.mr"]);
+
+        let (cli_val, rest) = ShellOptions::parse(&[
+            "assets/main.mr".into(),
+            "--out".into(),
+            "--still".into(),
+            "--wav".into(),
+            "--app-state".into(),
+            "--search".into(),
+            "--headless".into(),
+        ])
+        .unwrap();
+        assert_eq!((cli_val.width, cli_val.height), (1280, 800));
+        assert!(!cli_val.headless && cli_val.still.is_none());
+        assert!(!cli_has_flag(&rest, "--app-state"));
+        assert!(cli_has_flag(
+            &["assets/main.mr".into(), "--app-state".into()],
+            "--app-state"
+        ));
+
+        let (still_inline, rest) =
+            ShellOptions::parse(&["--still=out.ppm".into(), "--text=72".into()]).unwrap();
+        assert_eq!(still_inline.still.as_deref(), Some("out.ppm"));
+        assert_eq!(still_inline.text, Some(72));
+        assert_eq!((still_inline.width, still_inline.height), (960, 540));
+        assert!(rest.is_empty());
+
+        let (plus_text, rest) = ShellOptions::parse(&[
+            "--still".into(),
+            "out.ppm".into(),
+            "--text".into(),
+            "+80".into(),
+        ])
+        .unwrap();
+        assert_eq!(plus_text.text, Some(120));
+        assert_eq!(rest, vec!["+80"]);
+        assert!(ShellOptions::parse(&["--headless=1".into(), "--frames=1".into()]).is_err());
+        assert!(ShellOptions::parse(&["--still=x.ppm".into(), "--text=nope".into()]).is_err());
     }
 }

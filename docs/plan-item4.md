@@ -1814,3 +1814,21 @@ Those debug/UI updates were packaged and released in `engine-sim-shell v0.3.0`
 (`96ffa94`, `Shell release` run `49104051996`), and post-`v0.3.0` PR `#158`
 (`757b2dc`) passed Windows/Linux CI and parity gates (run `49223562177`).
 The existing solver/DSP operation order and golden tolerances are not retuned.
+
+### Option C angular numerics adoption and temporary toggle removal (2026-11-23)
+
+Following P0–P5 validation in `docs/angular-numerics-validation-plan.md`, Option C
+(nearest binary64 `PI = 3.141592653589793`, coherent `RPM_COEFF = (2.0 * PI) / 60.0`,
+and derived `DEG`) is adopted across C++ (`include/{constants,units}.h`), script
+(`es/constants/{constants,units}.mr`), and Rust (`engine-sim-core/src/{constants,units}.rs`):
+
+- The temporary `PiScope` / `corrected_pi` experiment toggle (C) is removed from
+  `simulator.rs`, `audio.rs`, and the shell/preview surfaces, while keeping Experiment B
+  (`corrected_exhaust_delay`) intact. No convolution/gas-solver ordering, fluid substep
+  count, or filter tap count changed.
+- Re-recorded `rust/tools/parity/audio_baseline.txt` (`--record --reason "Adopt Variant C exact double-precision PI and coherent RPM_COEFF across C++ and Rust (P1-P6)"`):
+  all `51` renders / `142` runs / `5,640,098` audio samples match the updated C++ oracle
+  row-for-row with zero gaps, and `core`, `drivetrain`, `dsp`, and all 16 `script`
+  parity gates pass.
+- Historical step 1–6 evidence SHAs and timing claims in the table above remain unchanged;
+  native Windows x64 runtime execution and physical speaker listening remain open (P6).

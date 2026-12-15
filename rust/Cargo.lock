@@ -47,6 +47,7 @@ version = "0.1.0"
 dependencies = [
  "engine-sim-app",
  "engine-sim-core",
+ "engine-sim-maths",
 ]
 
 [[package]]

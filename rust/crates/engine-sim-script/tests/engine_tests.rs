@@ -56,7 +56,8 @@ fn the_engine_main_mr_configures_matches_the_recorded_header() {
 
     // 2 457 cc, as an IEEE-754 bit pattern: 99.5 mm bore, 79 mm stroke, four
     // cylinders, which is what the sweep in `calculateDisplacement` has to find.
-    assert!(lines.contains(&"E,displacement,3f6420ea68d6a5a5"));
+    // (Legacy rounded-PI fixture prior to Option C: `3f6420ea68d6a5a5`.)
+    assert!(lines.contains(&"E,displacement,3f6420ea68d6a431"));
 
     // Pistons, unlike the engine, have not been stepped yet, so theirs is still
     // zero -- and asking for the header without the application's call gives the
@@ -70,7 +71,7 @@ fn the_engine_main_mr_configures_matches_the_recorded_header() {
     assert_eq!(
         normalise(&before_the_call),
         normalise(&expected.replace(
-            "E,displacement,3f6420ea68d6a5a5",
+            "E,displacement,3f6420ea68d6a431",
             "E,displacement,0000000000000000"
         )),
         "only the displacement line should depend on calculateDisplacement"
@@ -152,12 +153,16 @@ fn every_engine_input_reaches_the_field_it_names() {
         "E,exhaust_system_count,0",
         "E,intake_count,0",
         "E,displacement,0000000000000000",
-        "E,redline,40905c5f0ee4496b",
+        // Angular velocities under Option C coherent `rpm = (2 * pi) / 60`
+        // (legacy rounded `0.104719755` bits: redline `40905c5f0ee4496b`,
+        // starter_speed `400c7bd89227e044`, dyno_min_speed `4060272c76a62497`,
+        // dyno_max_speed `408294ca4758034c`, dyno_hold_step `40273f6ee0b35e92`).
+        "E,redline,40905c5f0f3494c1",
         "E,starter_torque,403045123bca641a",
-        "E,starter_speed,400c7bd89227e044",
-        "E,dyno_min_speed,4060272c76a62497",
-        "E,dyno_max_speed,408294ca4758034c",
-        "E,dyno_hold_step,40273f6ee0b35e92",
+        "E,starter_speed,400c7bd892b3aa92",
+        "E,dyno_min_speed,4060272c76f56ad9",
+        "E,dyno_max_speed,408294ca47b33445",
+        "E,dyno_hold_step,40273f6ee1257683",
         "E,simulation_frequency,40b0e10000000000",
         "E,initial_noise,3fe0000000000000",
         "E,initial_jitter,3fc0000000000000",

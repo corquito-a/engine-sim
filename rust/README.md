@@ -27,16 +27,16 @@ Motivation and estimates: [`docs/rust-port-assessment.md`](../docs/rust-port-ass
 | `atg_scs` subset (rigid bodies, constraints, NSV solver, Gauss-Seidel) | `submodules/simple-2d-constraint-solver` | ✅ done | bit-exact (whole-core) |
 | `dsp` (low pass, Butterworth f32/f64, derivative, delay, convolution, leveling, jitter, `<random>` compat) | `src/*_filter.cpp`, `delta-studio`'s `convolve.h` | ✅ done | bit-exact (filter harness) |
 | `synth` (input resampling, impulse response, render/mix, int16 out) | `src/synthesizer.cpp` | ✅ done | bit-exact (filter harness + whole-core incl. audio) |
-| `script` front end (`.mr` scanner, parser, IR) | `piranha/flex-bison/*`, `include/ir_*.h` | ✅ done | IR round trip through the original piranha objects, 80 scripts |
+| `script` front end (`.mr` scanner, parser, IR) | `piranha/flex-bison/*`, `include/ir_*.h` | ✅ done | IR round trip through the original piranha objects, 85 scripts |
 | `script` IR substrate (`lower` arena, `channel_type`, `error`) | `include/ir_*.h`, `channel_type`, `compilation_error` | ✅ done | every unit lowers and raises back field-for-field |
 | `script` resolution (definitions, types, attributes) | `piranha/src/ir_*.cpp` | ✅ done | 660/660 + 701/701 rows identical to the reference |
 | `script` circularity checks | `piranha/src/ir_*.cpp` | ✅ done | E0020 gated by fixtures |
-| `script` validation (reported errors) | `piranha/src/ir_*.cpp` | ✅ done | 15 negative fixtures reproduce the reference's exact code multiset |
+| `script` validation (reported errors) | `piranha/src/ir_*.cpp` | ✅ done | 20 negative fixtures reproduce the reference's exact code multiset |
 | `script` references / expansion / type checks / node graph | `piranha/src/ir_*.cpp`, `node_graph.cpp` | ✅ done | `GRAPH`, `VALUES`, `EXECUTE`, `OPTIMIZE` gates |
 | `scripting/` bindings (`EngineContext` → `Engine`, vehicle, transmission) | `scripting/` | ✅ done | `RUN`, `DRIVEN`, `DRIVE` gates, 16 265 + 3 × ~800 000 checkpoints |
-| `engine-sim-cli` (a script run without the application) | `EngineSimApplication`'s frame loop | ✅ done | the same drive as `DRIVEN`, 12 tests |
-| breadth and performance (every engine driven; real time) | `EngineSimApplication` | ◐ done for the headless half | `RUNNING` (20 engines, half a second of engine time each), `measure_performance.sh` (1.30x real time) |
-| app shell (window/render/UI/audio out) | `delta-studio` | ◐ done as `engine-sim-shell`: Windows x64 window, dashboard, `winmm` audio; compiles and links on the Windows CI runner, seen by no one yet | `engine-sim-shell --selftest`, 44 tests |
+| `engine-sim-cli` (a script run without the application) | `EngineSimApplication`'s frame loop | ✅ done | the same drive as `DRIVEN`, 51 tests |
+| breadth and performance (every engine driven; real time) | `EngineSimApplication` | ◐ done for the headless half | `RUNNING` (20 engines, half a second of engine time each); Item 4 complete at 2.14x vs 1.14x original across 21 assets (`docs/plan-item4.md`) |
+| app shell (window/render/UI/audio out) | `delta-studio` | ◐ done as `engine-sim-shell`: Windows x64 window, dashboard, `winmm` audio; compiles and links on the Windows CI runner, seen by no one yet | `engine-sim-shell --selftest`, 202 tests |
 
 **Verification result: the whole simulation core and the audio path are
 bit-exact.** Running the same single-cylinder engine (the `01_honda_trx520.mr`
@@ -142,12 +142,10 @@ two `es_script` classes whose value is a `GasSystem` calculation.
 
 ```bash
 cd rust
-cargo build --all-targets     # the libraries and binaries are warning-free; the vendored
-                              # `libm` has deprecation warnings and a few benchmark/test
-                              # files still have unused-variable ones
-cargo test                    # 348 tests (core unit + gas + end-to-end + script + CLI + shell
-                              # + parity gates; --lib --bins --tests) and one doctest, `font`'s
-                              # glyph table
+cargo build --all-targets     # all workspace crates build with 0 warnings; vendored
+                              # `libm` (`lib test`) emits `unstable_name_collisions` warnings
+cargo test                    # 697 workspace-crate tests (+ 115 in vendored `libm`, 812 total
+                              # across --all-targets) and 7 doctests (`cargo test --doc --workspace`)
 cargo test --release
 ./tools/parity/run_core_parity.sh 200000   # 8 964 002 bit-identical checkpoints
 ```
@@ -459,18 +457,17 @@ nine-cylinder radial a 4 s script-to-engine build is twice the run it measures.
 
 | | port | original |
 |---|---|---|
-| all 21 scripts, 2 s each | **1.30x real time** | 1.13x |
-| slowest (the nine-cylinder radial) | 1.02x | 0.89x |
+| initial baseline (`docs/mr-interpreter-plan.md` §8.7), all 21 scripts | **1.30x real time** | 1.13x |
+| slowest in initial baseline (the nine-cylinder radial) | 1.02x | 0.89x |
+| Item 4 completed (`docs/plan-item4.md` at `3004472`), all 21 scripts | **2.14x real time** | 1.14x |
 
 Rendering is 44 100 samples a second through a 10 000-tap direct convolution per
 channel — the original's algorithm, and its order of summation is what makes it
 bit-exact, so an FFT or a partitioned convolution is not available. What *is*
-available is overlap: `ConvolutionFilter::f_pair` runs the two channels' chains in
-one pass (bit-identical by construction, 1.6x the multiply-adds per second and
-19-22% off the loop on the two-exhaust engines), and `write_to_synthesizer` no
-longer clones a cylinder head per cylinder per step. `docs/mr-interpreter-plan.md`
-§8.7 has the measurements, and the wrong instrument that first reported the port
-as slower than it is.
+available is overlap and lane/thread parallelism without changing summation order:
+`ConvolutionFilter::f_pair` / `f_multi8` (AVX2 across eight output samples),
+worker-overlapped block rendering, and inert-valve / gas-path cleanups; Item 4's
+six steps and §6.11 are documented in `docs/plan-item4.md`.
 
 ## Playing it
 
@@ -500,6 +497,51 @@ Everything `engine-sim-cli` documents -- `--seconds`, `--fps`, `--throttle`,
 `--wav` -- works the same way here, because it is the same parser and the same
 loop. `engine-sim-play --help` prints the player's own flags above the shared
 list.
+
+Three sinks, and only one of them needs a device:
+
+* **`--null-device`** -- discards the samples as fast as the loop will go. This
+  is the CI path, and with `--wav` it is byte-identical to the CLI's file: the
+  `PLAY` gate (`tools/parity/run_play_parity.sh`) renders three scripts through
+  both front ends and requires `cmp` to agree, so the gate tests the runner
+  twice rather than two implementations once.
+* **`--pacing`** -- the same sink on a sleep-until-deadline clock, so a run takes
+  as long as the audio it renders, and reports `pacing,frames,wall,engine
+  seconds,real-time factor,late blocks,blocks,queue` on stderr. Reported, never
+  asserted: a real-time factor on a shared runner describes the runner. A late
+  block is counted and not slept on, and no sample is lost -- the paced run's wave
+  file is byte-identical to the unpaced one, and the gate checks that too. The
+  last field is the deepest the sink's queue got, in samples; a null sink holds
+  nothing, so `--pacing` always prints `0` there, and it is `--device` that has a
+  queue to report -- that run prints a `queue` line in its summary instead.
+* **`--device`** -- the sound card, `--features alsa`, hand-declared `extern "C"`
+  because this tree cannot fetch `cpal`. **It has been compiled and never run**:
+  no CI machine has an audio device, so `cargo check --features alsa` is the
+  whole of its testing. Treat the first listening test as its verification.
+  `ENGINE_SIM_ALSA_DEVICE` picks the device name (default `default`), which is
+  what PipeWire or a second card needs.
+
+The keyboard (`--keys`) implements the part of the application's input that a
+terminal can express: `a` toggles the ignition, `s` the starter, and `q`, `w`,
+`e`, `r` set the throttle to 0.01, 0.1, 0.2 and 1.0 -- the original application's
+letters. `stty -icanon -echo` gives bytes, and bytes have no key-up, so the
+application's *held* keys are latched here and `--throttle`, `--starter`,
+`--gear` and `--shift` remain the exact, scriptable way to set the same things.
+The terminal's settings are saved with `stty -g` and restored on the way out,
+including on an error and on Ctrl-C: `stty -isig` is off, so the interrupt arrives
+as byte 0x03 and the reader requests a cooperative stop. The runner finishes
+its current frame, collects any pending render, drains queued output and closes
+the sink; the main thread restores terminal settings and returns exit 130.
+Interrupted runs skip WAV/CSV export, leaving existing destinations untouched.
+Cancellation cannot interrupt a blocking device write or drain. The price of that choice is that Ctrl-Z and Ctrl-\ no longer suspend or quit from
+that terminal. `tools/parity/run_keys_pty.sh` checks it under a pty — `r` partway
+through a paced run has to end well above the idle run's rpm, and the settings
+have to read back on after an ordinary run *and* after Ctrl-C — so `--keys` is
+the one interactive path in the tree that a gate actually presses.
+
+In `engine-sim-play`: no Windows or macOS ALSA-equivalent sink (the Windows
+`winmm` audio path and interactive dashboard live in `engine-sim-shell`), and no
+separate recording -- the wave file is the recording.
 
 ## The window
 
@@ -567,63 +609,18 @@ consuming the published engine; finite equal bounds remain valid.
 
 `--hold` is how the input path is tested rather than argued about: the release
 job runs the binary in the zip three times — cranked and left to idle, cranked
-and then a tenth of throttle, cranked and then wide open — reads the rpm each run
-reports, and fails if the three do not come out in that order. The numbers go
+and then a quarter of throttle, cranked and then wide open — reads the rpm each
+run reports, and fails if the three do not come out in that order. The numbers go
 into the release notes, so the claim "the keys reach the engine" arrives with
 measurements from the same executable that was uploaded.
-
-Three sinks, and only one of them needs a device:
-
-* **`--null-device`** -- discards the samples as fast as the loop will go. This
-  is the CI path, and with `--wav` it is byte-identical to the CLI's file: the
-  `PLAY` gate (`tools/parity/run_play_parity.sh`) renders three scripts through
-  both front ends and requires `cmp` to agree, so the gate tests the runner
-  twice rather than two implementations once.
-* **`--pacing`** -- the same sink on a sleep-until-deadline clock, so a run takes
-  as long as the audio it renders, and reports `pacing,frames,wall,engine
-  seconds,real-time factor,late blocks,blocks,queue` on stderr. Reported, never
-  asserted: a real-time factor on a shared runner describes the runner. A late
-  block is counted and not slept on, and no sample is lost -- the paced run's wave
-  file is byte-identical to the unpaced one, and the gate checks that too. The
-  last field is the deepest the sink's queue got, in samples; a null sink holds
-  nothing, so `--pacing` always prints `0` there, and it is `--device` that has a
-  queue to report -- that run prints a `queue` line in its summary instead.
-* **`--device`** -- the sound card, `--features alsa`, hand-declared `extern "C"`
-  because this tree cannot fetch `cpal`. **It has been compiled and never run**:
-  no CI machine has an audio device, so `cargo check --features alsa` is the
-  whole of its testing. Treat the first listening test as its verification.
-  `ENGINE_SIM_ALSA_DEVICE` picks the device name (default `default`), which is
-  what PipeWire or a second card needs.
-
-The keyboard (`--keys`) implements the part of the application's input that a
-terminal can express: `a` toggles the ignition, `s` the starter, and `q`, `w`,
-`e`, `r` set the throttle to 0.01, 0.1, 0.2 and 1.0 -- the application's own
-letters. `stty -icanon -echo` gives bytes, and bytes have no key-up, so the
-application's *held* keys are latched here and `--throttle`, `--starter`,
-`--gear` and `--shift` remain the exact, scriptable way to set the same things.
-The terminal's settings are saved with `stty -g` and restored on the way out,
-including on an error and on Ctrl-C: `stty -isig` is off, so the interrupt arrives
-as byte 0x03 and the reader requests a cooperative stop. The runner finishes
-its current frame, collects any pending render, drains queued output and closes
-the sink; the main thread restores terminal settings and returns exit 130.
-Interrupted runs skip WAV/CSV export, leaving existing destinations untouched.
-Cancellation cannot interrupt a blocking device write or drain. The price of that choice is that Ctrl-Z and Ctrl-\ no longer suspend or quit from
-that terminal. `tools/parity/run_keys_pty.sh` checks it under a pty — `r` partway
-through a paced run has to end well above the idle run's rpm, and the settings
-have to read back on after an ordinary run *and* after Ctrl-C — so `--keys` is
-the one interactive path in the tree that a gate actually presses.
-
-What is absent, exactly: no Windows or macOS sink (the `extern "C"` adapter is
-ALSA's; a WASAPI or CoreAudio one is the same shape and has not been written), no
-window and no gauges (that is the application shell, `docs/implementation-plan.md`
-Phases 5-6), and no recording -- the wave file is the recording.
 
 ## Where the port stands
 
 The `.mr` pipeline is complete — front end, resolution, validation, node graph and
 execution, the `scripting/` bindings (engine, vehicle and transmission), the wave
-impulse responses, and a command line that runs a script without the application.
-What is left is the app shell.
+impulse responses, the command line (`engine-sim-cli`), the player
+(`engine-sim-play`), and the native dashboard/Windows shell (`engine-sim-shell`,
+pending physical Windows display/sound verification).
 
 * **M2 — resolution and validation.** Types, default values, visibility,
   aliasing, `inline`, `=>` shadowing — gated by
@@ -664,10 +661,9 @@ What is left is the app shell.
   end on one implementation rather than a second implementation.
 * **The device, not the window** — `crates/engine-sim-play`: the same runner into
   a null sink (as fast as possible, or paced to real time) or into ALSA, plus a
-  terminal keyboard. The sinks are above; the audio *output* is the only part of
-  the shell that exists so far, and on Linux only.
-* **App shell** (window, render, UI) last; it is where the port can finally
-  diverge from the C++ without losing fidelity.
+  terminal keyboard.
+* **The window** — `crates/engine-sim-shell`: software framebuffer, F1 ivory/slate
+  dashboard, and Win32/`winmm` window and audio output behind `cfg(windows)`.
 
 ## The `.mr` IR substrate
 
@@ -684,9 +680,8 @@ nodes/attributes/ports respectively.
 from the original: one `P,` row per node-definition port (unit, definition, port,
 direction, alias, the definition the declared type resolved to, and the channel
 type `getImmediateChannelType()` produced) and one `A,` row per unit-level
-attribute (the port it resolved to). 660 and 701 rows. Nothing compares against
-them yet — that is M2c — but they record what `resolveDefinitions` +
-`checkTypes` actually decided, which is otherwise invisible.
+attribute (the port it resolved to). 660 and 701 rows, recording what
+`resolveDefinitions` + `checkTypes` decided.
 `examples/resolved_dump.rs` emits the same rows from the lowered IR, and
 `tests/resolved_tests.rs` requires them to be **identical** to the fixture:
 660/660 for `es/engine_sim.mr`, 701/701 for `assets/main.mr`. That is the M2
@@ -697,7 +692,7 @@ the builtin channel-type table. `RESOLVED_GAP=1` still prints the scored diff fo
 debugging.
 
 Validation has its own gate, and it needs scripts that are *wrong*:
-`tools/parity/negative/*.mr` are twelve broken scripts whose exact error-code
+`tools/parity/negative/*.mr` are twenty broken scripts whose exact error-code
 multiset was recorded from `script_reference --errors` (V0030 duplicate symbols,
 V0060 duplicate definitions, V0010/V0011 input given twice — the positional form
 reports the `...Positional` code — V0040 input not connected, V0050 output with
@@ -733,7 +728,7 @@ Three things made that possible:
 The gate (`run_script_parity.sh`) currently reports:
 
 ```
--- 80 files round-tripped and validated, 0 mismatches
+-- 85 files round-tripped and validated, 0 mismatches
 PASS: 16265 engine/trace checkpoints match the recorded fixture
 PASS: 808301 checkpoints of a running engine are identical
 PASS: 764159 checkpoints, .../engines_atg-video-1_01_honda_trx520.mr

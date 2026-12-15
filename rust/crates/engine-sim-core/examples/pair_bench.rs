@@ -21,12 +21,11 @@ fn fill(v: &mut [f32]) {
 
 /// K samples of one filter in one pass: one `v` load and K response loads per
 /// tap, K independent accumulator chains.
-fn multi<const K: usize>(h: &[f32], r: &[f32], x: f32) -> [f32; K] {
+fn multi<const K: usize>(h: &[f32], r: &[f32], _x: f32) -> [f32; K] {
     let n = h.len();
     let mut acc = [0.0f32; K];
-    let mut v = x;
-    for i in 0..n - K {
-        v = r[i];
+    for i in 0..n.saturating_sub(K) {
+        let v = r[i];
         for j in 0..K {
             acc[j] += h[i + j] * v;
         }
@@ -41,16 +40,14 @@ fn multi2<const K: usize>(
     ra: &[f32],
     hb: &[f32],
     rb: &[f32],
-    x: f32,
+    _x: f32,
 ) -> ([f32; K], [f32; K]) {
     let n = ha.len();
     let mut acc = [0.0f32; K];
     let mut acc_b = [0.0f32; K];
-    let mut va = x;
-    let mut vb = x;
-    for i in 0..n - K {
-        va = ra[i];
-        vb = rb[i];
+    for i in 0..n.saturating_sub(K) {
+        let va = ra[i];
+        let vb = rb[i];
         for j in 0..K {
             acc[j] += ha[i + j] * va;
             acc_b[j] += hb[i + j] * vb;

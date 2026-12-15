@@ -33,6 +33,11 @@ on:
     paths:
       - "rust/**"
       - "dependencies/submodules/piranha/**"
+      - "es/**"
+      - "assets/**"
+      - "include/**"
+      - "src/**"
+      - "scripting/**"
       - ".github/workflows/rust.yml"
       - "docs/plan-item4.md"
       - "rust/tools/plan/**"
@@ -42,6 +47,11 @@ on:
     paths:
       - "rust/**"
       - "dependencies/submodules/piranha/**"
+      - "es/**"
+      - "assets/**"
+      - "include/**"
+      - "src/**"
+      - "scripting/**"
       - ".github/workflows/rust.yml"
       - "docs/plan-item4.md"
       - "rust/tools/plan/**"

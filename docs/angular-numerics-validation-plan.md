@@ -1,11 +1,13 @@
 # Angular numerics migration — validation plan
 
-Status: planning. Pause exhaust integration/final contract approval until go/no-go.
-Owner requested accurate-pi investigation before exhaust integration. Matched C++
-reference highly desirable, NOT independently a blocker. Required gates below
-remain required. No unsafe use is authorised: every use requires fresh explicit
-bounded Director approval; no exceptions/inference/carried-over approval.
-No v1.0 or release without explicit owner authority. Work only on assigned branch.
+Status: Option C implemented and validated on Linux (P0–P5); P6 physical Windows
+execution and human listening remain `Untested` in sandbox. Exhaust contract
+proposal (`contracts/exhaust-source/`) updated to Option C `PI` and re-verified,
+with cross-project review/approval still pending before integration. Matched C++
+reference bit-exact parity re-established on Linux after Option C. Required gates
+remain enforced. No unsafe use is authorised: every use requires fresh explicit
+bounded Director approval; no exceptions/inference/carried-over approval. No
+v1.0 or release without explicit owner authority. Work only on assigned branch.
 
 ## 1. What the RPM literal does (verified source)
 core units::rpm(x) multiplies by0.104719755 to turn revolutions/minute into rad/s.
@@ -166,5 +168,20 @@ No mandatory new dependency, unsafe code, or huge committed datasets.
   Exporter/decoder integration remains paused until decision and contract agreement.
 - No release automatically follows validation or contract review. Owner decides.
 
-Immediate next action: P0 audit/scope, followed by P1 tests. This document does not
-claim P0..P6 are complete and does not weaken Director unsafe/release restrictions.
+Immediate next action: Windows CI (`tests (windows-latest)`) and owner/Director
+review of Option C desktop Windows execution and audio audition (P6), followed
+by cross-project review of the updated `contracts/exhaust-source/` bundle.
+
+## 5. Option C validation record (P0–P6)
+
+| Phase | Outcome & Evidence | Status |
+|---|---|---|
+| **P0** | Audited `rust/crates/engine-sim-core`, `es/constants/`, `include/`, `contracts/exhaust-source/`, and `tools/audit-numerical-constants.py`. Scoped Variant C to `PI = 3.141592653589793` (`0x4009_21fb_5444_2d18`) and coherent `RPM_COEFF = (2.0 * PI) / 60.0` (`0x3fba_cee9_f37b_ebd5`) + derived `DEG`, `deg()`, `rpm()`, `to_rpm()`. Legacy `LEGACY_PI` (`3.14159265359`) and `LEGACY_RPM_COEFF` (`0.104719755`) retained as constants. | **Inspected** |
+| **P1** | Independent binary64 + decimal reference tests added in `rust/crates/engine-sim-core/tests/angular_numerics_p1.rs` and `rust/crates/engine-sim-script/tests/angular_numerics_p1.rs` covering `PI`, `RPM_COEFF`, `DEG`, zero/signed-zero, negative rotation, extreme finite inputs, `nextafter` boundaries around `0`, `2*PI`, `4*PI`, multi-turn wrap, ignition/cam crossings, and `NaN`/`Inf` rejection. All P1 tests pass. | **Tested** |
+| **P2** | Temporary `PiScope` / `corrected_pi` toggle C cleanly removed after A/B/C comparison. Updated C++ (`include/{constants,units}.h`), script (`es/constants/{constants,units}.mr`), and Rust (`engine-sim-core/src/{constants,units}.rs`) together; re-staged `/tmp/refcore` and `/tmp/refscript`; re-recorded `drivetrain.txt`, `main.engine`, `main_engine.trace`, `publication/*.engine`, `harmonic_curves/steps_*.objects`, and `audio_baseline.txt` (`51` renders / `142` runs / `5,640,098` samples). Retained historical legacy figures in comments/docs (`gas_system.rs`, `engine_tests.rs`). Full C++ parity (`core`, `drivetrain`, `dsp`, `script`, `audio`) and all workspace `--all-targets` pass bit-for-bit against updated C++. | **Tested** |
+| **P3** | Multi-engine matrix (`228` rows across TRX520, Hayabusa, EJ25, odd-fire V6, GM LS, radial 9, plus rolling-road gears 4/5/6, coast/dyno/limiter): `0` violations, `max_ig_rel_err = 6.184e-16`, `max_rr_bal_err_w = 8.927e-7 W`, idles within `1.03 RPM`, stepped dyno `\|C-A\| <= 0.415 Nm`, rolling-road demand within `<= 0.09 kW`. | **Measured** |
+| **P4** | Timestep & fluid-substep convergence (`49` engine rows at 10k/20k/40kHz & fluid 4/8/16 + `6` isolated-gas rows): `0` violations; isolated gas confirmed `O(dt_fluid)` convergence (`2.07x -> 2.14x`); `audio_on_delaycorr` keeps solver trajectory bit-identical (`dTq = 0.0`). | **Measured** |
+| **P5** | Controlled DSP benchmark `0 LSB` across A/B/C; full `run_audio_parity.sh` (`142` runs / `5,640,098` samples) matches updated C++ row-for-row with `0` gaps (`51/51` renders intentionally shifted from legacy `A` baseline). `measure_performance.sh` verified comparable Option C throughput vs updated C++. **Human audition/listening remains unperformed in sandbox.** | **Measured** (`WAV`), **Untested** (human listening) |
+| **P6** | Linux-hosted `rust/tools/check-windows-code.sh --tests --locked --offline` passes. **Physical Windows x64 runtime execution, `waveOutOpen` audio device output, and interactive desktop audition are unavailable in the Linux sandbox and remain open for Windows CI + owner verification.** | **Typechecked** (Linux host), **Untested** (native runtime) |
+
+Note on `cargo fmt --all -- --check`: provisioned PyPI toolchain (`rustc 1.100.0`) omits `rustfmt`, so `rustfmt` execution is **Untested** locally and verified by hosted `.github/workflows/rust-code-format.yml`. `contracts/exhaust-source/` (`WIRE.txt` §9, `tools/wire_rules.py`, `tests/test_corrections.py`, `VALIDATION.txt`, `manifest.json`) has been refreshed to Option C `0x1.921fb54442d18p+1` and passes `verify.py` + `unittest` (`25/25`).

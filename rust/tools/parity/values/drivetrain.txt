@@ -1,4 +1,4 @@
-# Drivetrain parity fixture: 2026-12-12T12:25:34Z at 85f7c3b
+# Drivetrain parity fixture: 2026-12-14T14:08:15Z at db8feef
 # <group>,<case>,<field>,<16 hex digits of the f64 bit pattern>
 # recorded by tools/parity/run_drivetrain_parity.sh --record from the
 # original's classes; replayed by crates/engine-sim-core/tests/drivetrain_parity.rs
@@ -2302,10 +2302,10 @@ dyno_torque,0012,value,0000000000000000
 dyno_torque,0013,value,4024000000000000
 dyno_torque,0014,value,c034000000000000
 dyno_torque,0015,value,c034000000000000
-starter,0000,v_bias,4034f1a6c5d206c8
+starter,0000,v_bias,4034f1a6c638d03e
 starter,0000,limit0,0000000000000000
 starter,0000,limit1,0000000000000000
-starter,0001,v_bias,4034f1a6c5d206c8
+starter,0001,v_bias,4034f1a6c638d03e
 starter,0001,limit0,c05b1dc90e515182
 starter,0001,limit1,0000000000000000
 starter,0002,v_bias,c059000000000000
@@ -2320,10 +2320,10 @@ starter,0004,limit1,0000000000000000
 starter,0005,v_bias,4059000000000000
 starter,0005,limit0,c05b1dc90e515182
 starter,0005,limit1,0000000000000000
-starter,0006,v_bias,4034f1a6c5d206c8
+starter,0006,v_bias,4034f1a6c638d03e
 starter,0006,limit0,0000000000000000
 starter,0006,limit1,0000000000000000
-starter,0007,v_bias,4034f1a6c5d206c8
+starter,0007,v_bias,4034f1a6c638d03e
 starter,0007,limit0,c05b1dc90e515182
 starter,0007,limit1,0000000000000000
 starter,0008,v_bias,c059000000000000
@@ -2338,10 +2338,10 @@ starter,0010,limit1,0000000000000000
 starter,0011,v_bias,4059000000000000
 starter,0011,limit0,c05b1dc90e515182
 starter,0011,limit1,0000000000000000
-starter,0012,v_bias,4034f1a6c5d206c8
+starter,0012,v_bias,4034f1a6c638d03e
 starter,0012,limit0,0000000000000000
 starter,0012,limit1,0000000000000000
-starter,0013,v_bias,4034f1a6c5d206c8
+starter,0013,v_bias,4034f1a6c638d03e
 starter,0013,limit0,c05b1dc90e515182
 starter,0013,limit1,0000000000000000
 starter,0014,v_bias,c059000000000000
@@ -2356,10 +2356,10 @@ starter,0016,limit1,0000000000000000
 starter,0017,v_bias,4059000000000000
 starter,0017,limit0,c05b1dc90e515182
 starter,0017,limit1,0000000000000000
-starter,0018,v_bias,4034f1a6c5d206c8
+starter,0018,v_bias,4034f1a6c638d03e
 starter,0018,limit0,0000000000000000
 starter,0018,limit1,0000000000000000
-starter,0019,v_bias,4034f1a6c5d206c8
+starter,0019,v_bias,4034f1a6c638d03e
 starter,0019,limit0,c05b1dc90e515182
 starter,0019,limit1,0000000000000000
 starter,0020,v_bias,c059000000000000
@@ -2374,10 +2374,10 @@ starter,0022,limit1,0000000000000000
 starter,0023,v_bias,4059000000000000
 starter,0023,limit0,c05b1dc90e515182
 starter,0023,limit1,0000000000000000
-starter,0024,v_bias,4034f1a6c5d206c8
+starter,0024,v_bias,4034f1a6c638d03e
 starter,0024,limit0,0000000000000000
 starter,0024,limit1,0000000000000000
-starter,0025,v_bias,4034f1a6c5d206c8
+starter,0025,v_bias,4034f1a6c638d03e
 starter,0025,limit0,c05b1dc90e515182
 starter,0025,limit1,0000000000000000
 starter,0026,v_bias,c059000000000000
@@ -2392,10 +2392,10 @@ starter,0028,limit1,0000000000000000
 starter,0029,v_bias,4059000000000000
 starter,0029,limit0,c05b1dc90e515182
 starter,0029,limit1,0000000000000000
-starter,0030,v_bias,4034f1a6c5d206c8
+starter,0030,v_bias,4034f1a6c638d03e
 starter,0030,limit0,0000000000000000
 starter,0030,limit1,0000000000000000
-starter,0031,v_bias,4034f1a6c5d206c8
+starter,0031,v_bias,4034f1a6c638d03e
 starter,0031,limit0,c05b1dc90e515182
 starter,0031,limit1,0000000000000000
 drag,0000,limit0,bfde96479b6a5ff0

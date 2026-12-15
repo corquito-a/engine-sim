@@ -21,12 +21,13 @@ use engine_sim_core::gas::GasSystem;
 use engine_sim_core::ignition::IgnitionModule;
 use engine_sim_core::parts::{
     Camshaft, CamshaftParameters, ConnectingRod, ConnectingRodParameters, Crankshaft,
-    CrankshaftParameters, CylinderBank, CylinderBankParameters, CylinderHead, DirectThrottleLinkage,
-    ExhaustSystem, ExhaustSystemParameters, HeadCylinder, Intake, IntakeParameters, Piston,
-    PistonParameters, Valvetrain,
+    CrankshaftParameters, CylinderBank, CylinderBankParameters, CylinderHead,
+    DirectThrottleLinkage, ExhaustSystem, ExhaustSystemParameters, HeadCylinder, Intake,
+    IntakeParameters, Piston, PistonParameters, Valvetrain,
 };
 use engine_sim_core::simulator::Simulator;
 use engine_sim_core::units;
+use engine_sim_core::Maths;
 
 #[allow(dead_code)]
 fn thou() -> f64 {
@@ -38,8 +39,8 @@ fn thou() -> f64 {
 #[allow(dead_code)]
 fn harmonic_cam_lobe(duration_at_50_thou: f64, gamma: f64, lift: f64, steps: usize) -> Function {
     let angle = duration_at_50_thou / 4.0;
-    let s = (2.0 * units::distance(50.0, thou()) / lift).powf(1.0 / gamma) - 1.0;
-    let k = s.acos() / angle;
+    let s = Maths::powf(2.0 * units::distance(50.0, thou()) / lift, 1.0 / gamma) - 1.0;
+    let k = Maths::acos(s) / angle;
     let extents = constants::PI / k;
 
     let step = extents / (steps as f64 - 5.0);
@@ -53,7 +54,7 @@ fn harmonic_cam_lobe(duration_at_50_thou: f64, gamma: f64, lift: f64, steps: usi
             let y = if x >= extents {
                 0.0
             } else {
-                lift * (0.5 + 0.5 * (k * x).cos()).powf(gamma)
+                lift * Maths::powf(0.5 + 0.5 * Maths::cos(k * x), gamma)
             };
             function.add_sample(x, y);
             function.add_sample(-x, y);
@@ -69,7 +70,10 @@ fn harmonic_cam_lobe(duration_at_50_thou: f64, gamma: f64, lift: f64, steps: usi
 fn port_flow_function(samples: &[(f64, f64)], attenuation: f64) -> Function {
     let mut f = Function::new(samples.len(), units::distance(50.0, thou()));
     for &(lift_thou, flow) in samples {
-        f.add_sample(lift_thou * thou(), GasSystem::k_28in_h2o(flow * attenuation));
+        f.add_sample(
+            lift_thou * thou(),
+            GasSystem::k_28in_h2o(flow * attenuation),
+        );
     }
     f
 }
@@ -169,7 +173,8 @@ fn build_simulator() -> Simulator {
     });
 
     // --------------------------------------------------------- exhaust system
-    let exhaust_area = constants::PI * units::distance(2.0, units::INCH).powi(2);
+    let exhaust_radius = units::distance(2.0, units::INCH);
+    let exhaust_area = constants::PI * (exhaust_radius * exhaust_radius);
     let exhaust = ExhaustSystem::new(&ExhaustSystemParameters {
         length: units::volume(5.0, units::L) / exhaust_area,
         collector_cross_section_area: exhaust_area,
@@ -300,12 +305,7 @@ fn build_simulator() -> Simulator {
     });
 
     // ---------------------------------------------------------------- ignition
-    let mut ignition = IgnitionModule::new(
-        1,
-        timing_curve(),
-        units::rpm(6000.0),
-        0.5 * units::SEC,
-    );
+    let mut ignition = IgnitionModule::new(1, timing_curve(), units::rpm(6000.0), 0.5 * units::SEC);
     ignition.set_firing_order(0, units::angle(0.0, deg));
     ignition.enabled = true;
 
@@ -348,4 +348,3 @@ fn build_simulator() -> Simulator {
 
     Simulator::new(engine, vehicle, transmission)
 }
-

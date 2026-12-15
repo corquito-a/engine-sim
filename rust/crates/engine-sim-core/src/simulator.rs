@@ -97,7 +97,6 @@ pub struct Simulator {
     /// exhaust pulse by the header-primary + pipe length.
     pub delay_filters: Vec<DelayFilter>,
     corrected_exhaust_delay: bool,
-    corrected_pi: bool,
     exhaust_delay_sample_rate: f64,
 
     // constraint handles (indices into `solver.constraints`)
@@ -154,7 +153,6 @@ impl Simulator {
             synthesizer: Synthesizer::new(),
             delay_filters: Vec::new(),
             corrected_exhaust_delay: false,
-            corrected_pi: constants::corrected_pi_active(),
             exhaust_delay_sample_rate: 10000.0,
             crank_constraints: Vec::new(),
             cylinder_wall_constraints: Vec::new(),
@@ -194,7 +192,6 @@ impl Simulator {
     /// histories; engine state, convolution and other sound elements are kept.
     /// A brief transition transient is possible. Legacy timing is the default.
     pub fn set_corrected_exhaust_delay(&mut self, enabled: bool) {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         if self.corrected_exhaust_delay == enabled {
             return;
         }
@@ -203,7 +200,6 @@ impl Simulator {
     }
 
     pub fn corrected_exhaust_delay(&self) -> bool {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         self.corrected_exhaust_delay
     }
 
@@ -238,10 +234,6 @@ impl Simulator {
         }
 
         self.exhaust_delay_sample_rate = sample_rate;
-    }
-
-    pub fn corrected_pi(&self) -> bool {
-        self.corrected_pi
     }
 
     // ------------------------------------------------------------- assembly
@@ -479,7 +471,6 @@ impl Simulator {
 
     /// `Simulator::initializeSynthesizer`
     pub fn initialize_synthesizer(&mut self) {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         let params = SynthesizerParameters {
             input_channel_count: self.engine.get_exhaust_system_count(),
             input_buffer_size: 44100,
@@ -556,12 +547,10 @@ impl Simulator {
     // ----------------------------------------------------------- simulation
 
     pub fn get_timestep(&self) -> f64 {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         1.0 / self.simulation_frequency
     }
 
     pub fn simulation_steps(&self) -> usize {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         self.steps
     }
 
@@ -570,7 +559,6 @@ impl Simulator {
     /// is installed on rejection; callers must not report a successful frame.
     #[must_use = "a rejected frame must not be reported as successful"]
     pub fn start_frame(&mut self, dt: f64) -> bool {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         self.simulation_start = Instant::now();
         self.current_iteration = 0;
         self.steps = 0;
@@ -618,7 +606,6 @@ impl Simulator {
     /// Runs exactly `steps` simulation steps of the current timestep. This is
     /// the headless equivalent of `startFrame` + `simulateStep` × n + `endFrame`.
     pub fn step(&mut self, steps: usize) {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         if self.road_config.is_some() {
             self.road_meter = Default::default();
         }
@@ -636,7 +623,6 @@ impl Simulator {
 
     /// `Simulator::simulateStep`
     pub fn simulate_step(&mut self) -> bool {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         if self.current_iteration >= self.steps {
             let last_frame = self.simulation_start.elapsed().as_micros() as f64;
             self.physics_processing_time = self.physics_processing_time * 0.98 + 0.02 * last_frame;
@@ -830,7 +816,6 @@ impl Simulator {
     /// `PistonEngineSimulator::writeToSynthesizer` — collects the per-exhaust
     /// flow signal that the (not yet ported) synthesizer consumes.
     pub fn write_to_synthesizer(&mut self) {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         self.sync_exhaust_delay_rate();
         for value in self.exhaust_flow_staging_buffer.iter_mut() {
             *value = 0.0;
@@ -916,7 +901,6 @@ impl Simulator {
     /// dedicated audio thread; here the caller drives it, which is what makes
     /// the output reproducible.
     pub fn render_audio_block(&mut self) -> usize {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         // Nothing to render until the application installs the impulse response
         // recording (the reference reads an uninitialised buffer here).
         if !self.synthesizer.has_impulse_response() {
@@ -969,7 +953,6 @@ impl Simulator {
     /// Called before `end_frame`: that is where the input block the render read
     /// is consumed, so the synthesizer has to be back by then.
     pub fn collect_audio_block(&mut self) {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         if let Some(pipeline) = self.audio_pipeline.as_mut() {
             pipeline.collect(&mut self.synthesizer);
         }
@@ -998,20 +981,17 @@ impl Simulator {
     /// Sticky failure: an input clock requested an unsupported interpolation
     /// span. No further run should be exported as complete from this simulator.
     pub fn audio_input_failed(&self) -> bool {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         self.audio_input_failed
     }
 
     /// How many audio samples have been handed to the renderer.
     pub fn rendered_samples(&self) -> usize {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         self.rendered_samples
     }
 
     /// `Simulator::readAudioOutput`: read FIFO output, zero-filling the unused
     /// tail. Samples preserved by renderer mode changes precede newer output.
     pub fn read_audio_output(&mut self, buffer: &mut [i16]) -> usize {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         let preserved = buffer.len().min(self.pending_output.len());
         for sample in &mut buffer[..preserved] {
             *sample = self
@@ -1030,7 +1010,6 @@ impl Simulator {
 
     /// `Simulator::getSynthesizerInputLatency`
     pub fn synthesizer_latency(&self) -> f64 {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         self.get_synthesizer_latency()
     }
 
@@ -1048,7 +1027,6 @@ impl Simulator {
     /// audio gate is what says they do. Mode changes preserve unread output;
     /// disabling collects an in-flight block and waits for its finite render.
     pub fn set_async_audio(&mut self, enabled: bool) {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         if enabled == self.async_audio() {
             return;
         }
@@ -1073,19 +1051,16 @@ impl Simulator {
     }
 
     pub fn async_audio(&self) -> bool {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         self.audio_pipeline.is_some()
     }
 
     /// `Simulator::getSynthesizerInputLatencyTarget`
     pub fn target_synthesizer_latency(&self) -> f64 {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         self.target_synthesizer_latency
     }
 
     /// `Simulator::endFrame`
     pub fn end_frame(&mut self) {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         if self.engine.get_crankshaft_count() == 0 {
             return;
         }
@@ -1107,7 +1082,6 @@ impl Simulator {
 
     /// `Dynamometer::getTorque` for the attached dynamometer.
     pub fn dyno_torque(&self) -> f64 {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         self.solver
             .constraints
             .get(self.dyno_constraint)
@@ -1116,7 +1090,6 @@ impl Simulator {
 
     /// `Simulator::getFilteredDynoTorque`
     pub fn get_filtered_dyno_torque(&self) -> f64 {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         let mut average_torque = 0.0;
         for i in 0..DYNO_TORQUE_SAMPLES {
             average_torque += self.dyno_torque_samples[i];
@@ -1127,13 +1100,11 @@ impl Simulator {
 
     /// `Simulator::getDynoPower`
     pub fn get_dyno_power(&self) -> f64 {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         self.get_filtered_dyno_torque() * self.engine.get_speed(&self.solver.bodies)
     }
 
     /// `PistonEngineSimulator::getTotalExhaustFlow`
     pub fn get_total_exhaust_flow(&self) -> f64 {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         let mut total_flow = 0.0;
         for chamber in self.engine.chambers.iter() {
             total_flow += chamber.last_timestep_exhaust_flow();
@@ -1144,7 +1115,6 @@ impl Simulator {
 
     /// `PistonEngineSimulator::getAverageOutputSignal`
     pub fn get_average_output_signal(&self) -> f64 {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         if self.engine.exhausts.is_empty() {
             return f64::NAN;
         }
@@ -1157,14 +1127,12 @@ impl Simulator {
     }
 
     pub fn get_fluid_simulation_frequency(&self) -> f64 {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         self.fluid_simulation_steps as f64 * self.simulation_frequency
     }
 
     // ------------------------------------------------------------ dyno setup
 
     pub fn set_dyno_enabled(&mut self, enabled: bool) {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         if self.road_config.is_some() {
             self.road_error = self.set_rolling_road_enabled(enabled).err();
             return;
@@ -1180,7 +1148,6 @@ impl Simulator {
     }
 
     pub fn set_dyno_hold(&mut self, hold: bool) {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         if self.road_config.is_some() {
             self.set_rolling_road_hold(hold);
             return;
@@ -1200,12 +1167,10 @@ impl Simulator {
     /// zero -- the application ramps it to one within a millisecond unless the
     /// clutch key is held.
     pub fn set_clutch_pressure(&mut self, pressure: f64) {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         self.transmission.lock().unwrap().clutch_pressure = pressure;
     }
 
     pub fn set_dyno_rotation_speed(&mut self, speed: f64) {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         if self.road_config.is_some() {
             return;
         }
@@ -1220,7 +1185,6 @@ impl Simulator {
     }
 
     pub fn set_starter_enabled(&mut self, enabled: bool) {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         if let Some(starter) = self
             .solver
             .constraints
@@ -1232,7 +1196,6 @@ impl Simulator {
     }
 
     pub fn change_gear(&mut self, gear: i32) {
-        let _pi_scope = constants::PiScope::enter(self.corrected_pi);
         self.transmission
             .lock()
             .unwrap()

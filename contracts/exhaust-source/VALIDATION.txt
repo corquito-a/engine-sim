@@ -11,7 +11,9 @@ Tested on Linux:
  specific Python checker rejects those cases. No arbitrary schema support claimed.
 -Source inspection: simulator.rs advances mechanics before ignition/fluids; ignition
  stores booleans; engine.rs RPM getters return magnitudes; parts.rs cycle angle
- negates mechanical angle; constants.rs PI=3.14159265359, exacthex documented.
+ negates mechanical angle; constants.rs uses Option C nearest-binary64
+ PI=3.141592653589793 (0x1.921fb54442d18p+1) and RPM_COEFF=(2*PI)/60, while
+ documenting legacy 3.14159265359 (0x1.921fb54442eeap+1) and 0.104719755.
 -Calculated EJ25 configured20000Hz,4 cylinders/1 exhaust,8 default fluid substeps:
  standard18.24MB/s, detailed157.76MB/s nominal, not a measured transport benchmark.
 -Verifier-only execution does not rewrite expected identity. Packaged ZIP extracted,
@@ -29,5 +31,9 @@ RUNTIME.md and PORT.md added and related proposal wording revised. These are
 specification changes only: no runtime API, capture implementation or two-way
 solver was implemented. Earlier implementation/schema claims above describe the
 prior proposal checks, not new live integration evidence. Revised-bundle manifest verification and all 25 stdlib tests passed locally.
-These checks cover proposal tooling, not the new runtime specification itself. Cross-project approval,
-live performance, physical Windows behaviour and acoustic validation remain open.
+These checks cover proposal tooling, not the new runtime specification itself.
+Following Option C angular numerics adoption (nearest IEEE-754 binary64 PI
+0x1.921fb54442d18p+1 and coherent RPM_COEFF=(2*PI)/60), Section 9 of WIRE.txt,
+wire_rules.py, test_corrections.py, and manifest.json were refreshed and
+re-verified locally. Cross-project approval, live performance, physical
+Windows behaviour and acoustic validation remain open.

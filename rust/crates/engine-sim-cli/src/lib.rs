@@ -127,6 +127,26 @@ impl Default for Options {
     }
 }
 
+/// Returns whether an `engine-sim-cli` flag consumes the following argument when
+/// not written in `--flag=value` form.
+pub fn flag_takes_value(flag: &str) -> bool {
+    matches!(
+        flag,
+        "--seconds"
+            | "--fps"
+            | "--wav"
+            | "--csv"
+            | "--throttle"
+            | "--dyno"
+            | "--gear"
+            | "--clutch"
+            | "--shift"
+            | "--lift"
+            | "--starter"
+            | "--search"
+    )
+}
+
 impl Options {
     /// Parse the command line into options, or say what is wrong with it.
     ///

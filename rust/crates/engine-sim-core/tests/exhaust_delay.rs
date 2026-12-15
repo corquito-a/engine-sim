@@ -96,24 +96,3 @@ fn audio_toggle_does_not_change_physics_state() {
         );
     }
 }
-
-#[test]
-fn interleaved_simulators_restore_the_calling_threads_pi_convention() {
-    use engine_sim_core::constants::{self, PiScope};
-    let mut legacy = fixture::simulator();
-    let mut corrected = {
-        let _scope = PiScope::enter(true);
-        fixture::simulator()
-    };
-    assert!(!legacy.corrected_pi());
-    assert!(corrected.corrected_pi());
-    for _ in 0..8 {
-        corrected.step(1);
-        assert_eq!(constants::pi().to_bits(), constants::PI.to_bits());
-        legacy.step(1);
-        assert_eq!(constants::pi().to_bits(), constants::PI.to_bits());
-    }
-    let _scope = PiScope::enter(true);
-    legacy.step(1);
-    assert_eq!(constants::pi().to_bits(), std::f64::consts::PI.to_bits());
-}

@@ -89,24 +89,6 @@ struct Play {
     options: Options,
 }
 
-fn cli_flag_takes_value(arg: &str) -> bool {
-    matches!(
-        arg,
-        "--seconds"
-            | "--fps"
-            | "--wav"
-            | "--csv"
-            | "--throttle"
-            | "--dyno"
-            | "--gear"
-            | "--clutch"
-            | "--shift"
-            | "--lift"
-            | "--starter"
-            | "--search"
-    )
-}
-
 impl Play {
     fn parse_action(arguments: Vec<String>) -> Result<Action, String> {
         let mut rest = Vec::new();
@@ -130,7 +112,7 @@ impl Play {
                 "--keys" => keys = true,
                 "--help" | "-h" => help = true,
                 _ => {
-                    if !argument.contains('=') && cli_flag_takes_value(&argument) {
+                    if !argument.contains('=') && engine_sim_cli::flag_takes_value(&argument) {
                         expect_cli_value = true;
                     }
                     rest.push(argument);

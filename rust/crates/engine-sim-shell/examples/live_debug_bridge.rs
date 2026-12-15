@@ -1,5 +1,5 @@
 //! Live browser transport for the native Rust simulator/renderer. No recordings.
-//! Driven by rust/tools/live_debug_preview.py; stdout is a framed binary protocol.
+//! Driven by rust/tools/live-debug-preview/server.py; stdout emits JSON + RGBA + PCM.
 #![forbid(unsafe_code)]
 use engine_sim_app::input::Key;
 use engine_sim_cli::{Collector, Options};
@@ -33,6 +33,8 @@ fn main() -> Result<(), String> {
     let mut controls = engine_sim_shell::Controls::default();
     let mut time = 0.0;
     let mut generation = 0_u64;
+    let mut last_presented: Option<std::time::Instant> = None;
+    let mut fps_ema: Option<f64> = None;
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut output = stdout.lock();
@@ -100,7 +102,6 @@ fn main() -> Result<(), String> {
                 let candidate = engine_sim_shell::engine_loader::prepare_experiment(
                     &script,
                     &options,
-                    experiments.corrected_pi,
                     experiments.corrected_delay,
                 )?;
                 sim = candidate.simulator;
@@ -112,6 +113,8 @@ fn main() -> Result<(), String> {
                 history = History::for_dashboard(60.0);
                 time = 0.0;
                 generation += 1;
+                last_presented = None;
+                fps_ema = None;
                 dashboard.telemetry.applied_experiments = experiments;
                 dashboard = dashboard.with_engine(&sim).with_engine_name(&script);
                 keys.clear();
@@ -144,17 +147,45 @@ fn main() -> Result<(), String> {
                 return Err("audio resampling limit".into());
             }
             time += steps as f64 * sim.get_timestep();
-            let r = Readout::from_simulator(&sim, time).driven(Driven::from(&controls));
+            let fps = fps_ema.unwrap_or(f64::NAN);
+            let r = Readout::from_simulator(&sim, time)
+                .driven(Driven::from(&controls))
+                .with_fps(fps);
             history.push(&r);
+            history.update_cam_pressures(&sim);
             dashboard
                 .telemetry
                 .advance_cover(controls.dyno_enabled, 1.0 / 60.0);
         }
+        let now = std::time::Instant::now();
+        if let Some(prev) = last_presented.replace(now) {
+            let dt = now.duration_since(prev).as_secs_f64();
+            if dt.is_finite() && dt > 0.0 {
+                let inst = 1.0 / dt;
+                fps_ema = Some(match fps_ema {
+                    Some(prev_ema) => prev_ema * 0.9 + inst * 0.1,
+                    None => inst,
+                });
+            }
+        }
         dashboard.schematic.update_pose(&sim);
-        let r = Readout::from_simulator(&sim, time).driven(Driven::from(&controls));
+        let r = Readout::from_simulator(&sim, time)
+            .driven(Driven::from(&controls))
+            .with_fps(fps_ema.unwrap_or(f64::NAN));
         dashboard.draw(&mut frame, &r, &history);
         let applied = dashboard.telemetry.applied_experiments;
-        writeln!(output,"{{\"width\":{width},\"height\":{height},\"image_bytes\":{},\"samples\":{},\"time\":{time},\"rpm\":{},\"ignition\":{},\"starter\":{},\"throttle\":{},\"B\":{},\"C\":{},\"generation\":{generation}}}",frame.pixels().len(),collector.samples.len(),r.rpm,r.ignition,controls.starter_enabled,controls.control,applied.corrected_delay,applied.corrected_pi).map_err(|e|e.to_string())?;
+        writeln!(
+            output,
+            "{{\"width\":{width},\"height\":{height},\"image_bytes\":{},\"samples\":{},\"time\":{time},\"rpm\":{},\"ignition\":{},\"starter\":{},\"throttle\":{},\"B\":{},\"generation\":{generation}}}",
+            frame.pixels().len(),
+            collector.samples.len(),
+            r.rpm,
+            r.ignition,
+            controls.starter_enabled,
+            controls.control,
+            applied.corrected_delay,
+        )
+        .map_err(|e| e.to_string())?;
         output
             .write_all(frame.pixels())
             .map_err(|e| e.to_string())?;

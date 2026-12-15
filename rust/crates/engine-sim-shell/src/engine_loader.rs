@@ -11,18 +11,15 @@ pub struct PreparedEngine {
 /// Imported modules resolve beside the selected file as well as through the
 /// existing search paths. Failure leaves all caller-owned state untouched.
 pub fn prepare(script: &str, current: &Options) -> Result<PreparedEngine, String> {
-    prepare_experiment(script, current, false, false)
+    prepare_experiment(script, current, false)
 }
 
-/// Rebuild all initialized core geometry/DSP for an isolated PI-only experiment.
-/// Script literals and the separate RPM coefficient remain legacy conventions.
+/// Rebuild initialized engine/DSP state for an isolated exhaust-delay experiment.
 pub fn prepare_experiment(
     script: &str,
     current: &Options,
-    corrected_pi: bool,
     corrected_delay: bool,
 ) -> Result<PreparedEngine, String> {
-    let _pi_scope = engine_sim_core::constants::PiScope::enter(corrected_pi);
     let mut search = current.search.clone();
     if let Some(parent) = std::path::Path::new(script)
         .parent()
@@ -62,8 +59,9 @@ pub fn prepare_experiment(
 mod experiment_tests {
     use super::*;
     use engine_sim_core::constants;
+
     #[test]
-    fn all_combinations_rebuild_independently_and_restore_callers_convention() {
+    fn delay_configurations_rebuild_independently_under_coherent_constants() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let opts = Options {
             async_audio: false,
@@ -74,22 +72,11 @@ mod experiment_tests {
             ..Default::default()
         };
         let script = root.join("assets/main.mr");
-        let mut legacy_area = None;
-        for (pi, delay) in [(false, false), (false, true), (true, false), (true, true)] {
-            let mut prepared =
-                prepare_experiment(script.to_str().unwrap(), &opts, pi, delay).unwrap();
+        for delay in [false, true] {
+            let mut prepared = prepare_experiment(script.to_str().unwrap(), &opts, delay).unwrap();
             let sim = &mut prepared.simulator;
-            assert_eq!(sim.corrected_pi(), pi);
             assert_eq!(sim.corrected_exhaust_delay(), delay);
-            assert_eq!(constants::pi().to_bits(), constants::PI.to_bits());
-            // Cylinder geometry is initialized under the selected convention.
-            let _scope = constants::PiScope::enter(pi);
-            let area = sim.engine.banks[0].bore_surface_area();
-            if !pi {
-                legacy_area = Some(area);
-            } else {
-                assert_ne!(Some(area), legacy_area);
-            }
+            assert_eq!(constants::pi().to_bits(), std::f64::consts::PI.to_bits());
             assert!(!sim.engine.ignition.enabled);
             assert!(sim.start_frame(sim.get_timestep() * 0.1));
             while sim.simulate_step() {}

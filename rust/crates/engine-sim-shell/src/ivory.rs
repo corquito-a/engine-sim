@@ -1197,7 +1197,6 @@ impl Dashboard {
             *previous = None;
             if let Some(tile) = layout.modal(
                 self.telemetry.settings.is_some(),
-                false,
                 self.telemetry
                     .recent_open
                     .then_some(self.telemetry.recent.len()),

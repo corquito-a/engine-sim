@@ -94,7 +94,7 @@ public node units {
     output deg: rad * (constants.pi / 180.0);
 
     // RPM
-    output rpm: 0.104719755;
+    output rpm: (2.0 * constants.pi) / 60.0;
 
     // Speed
     output mph: mile / hour;
