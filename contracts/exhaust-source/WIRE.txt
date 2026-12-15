@@ -1,8 +1,10 @@
-WIRE ENCODING v0.1.0 — PROPOSAL 1, PENDING REVIEW
+Normative revision: REVIEW-RESOLUTIONS.md defines the revised node layout,
+metadata semantics and exact clock arithmetic. Conflicts block approval.
 
-A file contains exactly one session header, metadata, then framed records. Proposed
-live local streaming reuses these bytes but reconnect starts a new session; no live
-IPC protocol is implemented here. No compression, native structs, padding, pointers,
+WIRE ENCODING v0.1.0 — PROPOSAL 2, PENDING REVIEW
+
+A file contains exactly one session header, metadata, then framed records. Normal live exchange is in-process typed buffers, not these recording bytes.
+Future IPC needs separately reviewed integrity/session handling. No compression, native structs, padding, pointers,
 JSON sample streams, implicit extensions or executable payloads.
 All integers unsigned little-endian. All floats IEEE754 binary64 little-endian.
 ASCII markers exact; JSON UTF-8 without BOM. Lengths in BYTES, not characters.
@@ -16,7 +18,7 @@ Before allocation check each count, checked products/sums and complete frame bou
  10     2    u16      minor = 1
  12     2    u16      patch = 0
  14     2    u16      flags = 0
- 16     32   bytes    exact approved bundle SHA256 digest (not 64 ASCII hex bytes)
+ 16     32   bytes    exact expected bundle SHA256 digest (not 64 ASCII hex bytes)
  48     4    u32      metadata byte length, 1..1048576
  52     4    u32      reserved = 0
  56     16   bytes    session_id, opaque nonzero 128-bit ID; no UUID endian assumptions
@@ -72,25 +74,37 @@ Whole payload consumed exactly. Each sample is:
  FluidSubstep[substep_count]
 Fixed portion 56 bytes before arrays. Count products must fit remaining payload.
 
-NodeState (64 bytes)
+NodeState (80 bytes)
  f64 pressure_pa; f64 temperature_k; f64 volume_m3; f64 moles;
  f64 mix_fuel; f64 mix_inert; f64 mix_oxygen;
- u32 validity_flags; u32 reserved=0
-Valid states: pressure>=0, temperature>=0, volume>0, moles>=0; fractions in [0,1]
-and sum within 1e-9 of 1. All finite. Degenerate empty/cold states are observations,
-not permission to divide by zero; consumers must validate before derived quantities.
+ u32 pressure_flags; u32 temperature_flags; u32 volume_flags; u32 moles_flags;
+ u32 composition_flags; u32 reserved=0
+Offsets: pressure0,temperature8,volume16,moles24,mix_fuel32,mix_inert40,
+mix_oxygen48,pressure_flags56,temperature_flags60,volume_flags64,moles_flags68,
+composition_flags72,reserved76. There is no aggregate node flag.
+Scalar flags: exactly1 (VALID), or flags!=0 AND (flags & ~14)==0.
+Composition flags: same predicate, plus exactly32 (UNDEFINED_EMPTY).
+VALID never combines with another bit. Bit16 is forbidden on all node fields.
+All zero NodeState floats, VALID or otherwise, MUST have raw IEEE754 u64 bits0.
+Non-VALID scalar/group numeric fields MUST be placeholders with bits0.
+Composition==32 iff moles_flags==1 and moles is canonical+0; all fractions bits0.
+Composition==1 requires moles_flags==1,moles>0, each fraction finite in[0,1], and
+abs(round64(round64(round64(fuel+inert)+oxygen)-1.0))<=binary64(1e-9).
+No other tolerance is permitted. Scalar domains and atmosphere semantics follow
+REVIEW-RESOLUTIONS.md. Empty pressure remains independently observed; energy is
+not encoded. Reject all unknown flags and nonzero reserved words.
 
 Transfer (24 bytes)
  f64 forward_moles; f64 reverse_moles; u32 validity_flags; u32 reserved=0
-Valid quantities finite and >=0. No independent net field. Signed zero accepted;
-producers should emit +0 for an empty accumulator.
+Valid quantities finite and >=0. No independent net field. Every zero float MUST have raw bits 0x0000000000000000; reject negative zero
+even on VALID values. Invalid placeholders have the same exact bit requirement.
 
-Validity flags (same NodeState/Transfer meaning at both levels)
+Transfer validity flags ONLY (NodeState rules are defined above)
  bit0 VALID, bit1 MISSING, bit2 NONFINITE_VALUE, bit3 OUT_OF_DOMAIN,
  bit4 INCOMPLETE_AGGREGATE. Other bits zero.
  VALID alone (=1): all values usable and obey field domains.
  Otherwise VALID must be clear and at least one reason bit set. All numeric values
- in that invalid structure MUST be canonical +0.0 placeholders; they are NOT valid
+ in that invalid Transfer MUST be canonical +0.0 placeholders; they are NOT valid
  zeros. Reasons may combine. INCOMPLETE_AGGREGATE is permitted only on parent Transfer.
 Missing substep transfer is represented by an entry flagged MISSING (never omitted).
 With invalid contributors, parent reason bits are the OR of their reason bits plus
@@ -156,22 +170,36 @@ tolerance using previous duration as h; empty capture end exactly index0/time0.
 Consumer must not derive temporal/acoustic bandwidth from the audio playback rate.
 
 8. Metadata semantic checks beyond schema
-IDs unique within node/cylinder/boundary/export-plane namespaces. bank_id and
-exhaust_system_id are grouping labels declared by cylinders, not external handles;
-no engine object addresses or private file paths are exported. Geometry component
-IDs unique strings, descriptive included_upstream_components refer to those component
-IDs. A plane with upstream_geometry_status=unavailable has an empty included list;
-provided means the producer supplied the configured component list for that plane.
-Empty geometry requires every plane unavailable. Unavailable does not mean no
-upstream physical components. This machine-readable status replaces a prose test. Each reference resolves, cylinder kind= cylinder, runner kind=
-runner, boundary endpoint kinds match its kind. Each cylinder has a cylinder->runner
-boundary matching its node references. A producer publishes all three boundary types.
-Export planes group alternative connection boundaries; selecting a coherent network
-cut is a consumer operation, not permission to inject multiple stages of one flow.
-Unknown geometry dimensions null rather than fabricated zero. Geometry source is
-configured/model metadata, not measured acoustic calibration. No arbitrary nested
-extension objects. Strings bounded by schema; reject embedded U+0000. Metadata key
-order has no wire meaning; schema enum/field names and sample array order do.
+IDs unique within node/cylinder/boundary/export-plane/exhaust-system namespaces.
+exhaust_systems[] explicitly declares id and included:boolean. Planes use singular
+exhaust_system_id and duplicate-free boundary_ids. Retain boundary.export_plane_id:
+a boundary belongs to exactly one plane, and both directions MUST match exactly.
+Each plane has exactly one declared included system; membership must match paths.
+Source_scope/participation and complete cuts follow REVIEW-RESOLUTIONS.md.
+A per-system selection map must cover every included system; selected boundaries
+and consumer inlet ports bind bijectively. Sorted provenance serialization uses an
+array of {exhaust_system_id,export_plane_id} ascending by system ID. Bench subsets
+are explicit nonconformant outputs, never a way to pass a complete-cut gate.
+
+Area sides have fixed nominal meaning, not flow-dependent ordering. area_kind is
+configured_physical,derived_physical,reservoir_placeholder,unavailable. Unavailable
+requires null value; reservoir tags, not equality to10.0, exclude model reservoirs
+from all acoustic impedance calculations. Consumer inlet bore defines impedance.
+Only mapped duct_cross_section is a candidate physical source-port area; bore area
+is not valve area. Provenance meaning and source must agree with availability.
+
+Optional capture_provenance contains only producer_commit,engine_asset_sha256,
+numerical_mode,control_schedule_sha256; each optional string has1..256 Unicode
+scalars; hashes exactly64 lowercase hex. No unknown properties. Preserve parsed
+values verbatim in consumer provenance (not JSON whitespace/key order). General
+JSON depth/byte bounds apply. Gas model exports positive finite
+ gas_constant_j_per_mol_k and molar_mass_kg_per_mol, exact model/equation strings,
+and per-simulated-node configured_degrees_of_freedom integer1..1024. Atmosphere
+requires null and explicit atmosphere_placeholder. Consumer closure is independent.
+Geometry component IDs are unique strings; all node/component references resolve.
+Unknown dimensions are null. included_upstream_components references geometry IDs;
+unavailable upstream geometry has an empty list, not a claim of no physical parts.
+All schema structural and cross-reference checks are mandatory.
 
 9. Exact engine-sim producer mapping (proposal, requires review)
 Let theta be crankshafts[0].get_angle(bodies) at the end of mechanical integration
@@ -206,3 +234,14 @@ zero and actual current engine states, not a claim the engine itself just starte
 Atmosphere nodes are reset reservoirs, not closed-system storage. Conservation tests
 must account for resets, combustion/fuel changes and other modeled source terms;
 never assert all node storage change equals only the three observed exhaust flows.
+
+10. Candidate compatibility and gap policy
+Candidate v0.1.0-rc1 is numeric header0/1/0 plus the exact Proposal2 manifest digest.
+Old proposal digests/layouts are rejected unconditionally. gap remains exactly32
+bytes. Terminal gaps require known positive duration through the exclusive stop
+boundary. StrictFail aborts on any gap; SplitAndReset resets after interior loss
+and marks recovery outputs, never stitches silently. A terminal gap ends rendered
+audio at its start while index/time accounting advances through end. Zero missing
+count emits no gap. Missing end is incomplete_stream, reason2 producer_error_end.
+All finite bounds/clock operations in REVIEW-RESOLUTIONS.md apply. File validation
+is not acoustic policy: a malformed frame is rejected regardless of gap mode.

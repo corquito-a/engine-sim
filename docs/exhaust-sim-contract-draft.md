@@ -1,3 +1,12 @@
+# Current canonical candidate: Proposal 2 / v0.1.0-rc1
+
+This overview below is historical discussion, not the importable normative bundle.
+The candidate is contracts/exhaust-source/ with one manifest.json identity.
+See its README.txt,ACCEPTANCE.md,WIRE.txt and FIXTURES.txt. Proposal1 identities
+487ff1c8... and a1552a... are superseded. Candidate publication is not freeze.
+
+---
+
 # engine-sim ↔ exhaust-sim integration contract
 
 **First draft · Proposal 1 · proposed contract version 0.1.0**
@@ -10,6 +19,16 @@ specification, establish a new bundle identity, or claim exhaust-sim acceptance.
 Disagreements between this document and that bundle must be resolved explicitly
 before either becomes an approved contract. No exporter/decoder is authorised by
 this draft. No implementation or acoustic validation is claimed.
+
+## Reviewer-resolution revision
+
+`contracts/exhaust-source/REVIEW-RESOLUTIONS.md` now specifies field-level node
+validity, undefined-empty composition, per-node thermodynamics, explicit atmosphere
+placeholders, exact plane membership/cuts, side-specific geometry and terminal-clock
+accounting. NodeState is now 80 bytes. The schema, reference validators and synthetic
+binary templates are revised together; earlier rate figures below are historical
+and superseded by CAPACITY.txt (EJ25 detailed186.56MB/s before events/framing).
+Production exporter/consumer conformance and independent fixture approval are pending.
 
 ## Agreed architectural direction and current review bundle
 

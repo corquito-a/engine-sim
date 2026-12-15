@@ -1,4 +1,4 @@
-# Product/runtime contract — Proposal 1, draft 0.1.0
+# Product/runtime contract — Proposal 2, draft 0.1.0
 
 ## Status and precedence
 

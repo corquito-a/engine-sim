@@ -1,4 +1,8 @@
-NORMATIVE LOGICAL CONTRACT v0.1.0 — WIRE PROPOSAL 1
+Normative reviewer revision: read REVIEW-RESOLUTIONS.md for field-level validity,
+empty-node semantics, topology selection, geometry and exact clock accounting.
+Those revised definitions replace earlier aggregate node-validity descriptions.
+
+NORMATIVE LOGICAL CONTRACT v0.1.0 — WIRE PROPOSAL 2
 
 MUST/MUST NOT define requirements. Proposal status does not grant implementation
 or unsafe approval. No unsafe use is authorised; every use requires fresh explicit
@@ -71,7 +75,7 @@ totals aggregate corresponding substeps, not independent measurements.
 Profile change requires a new session. No mixing profile layouts within a file.
 
 6. Validity
-Same meanings at both resolutions, independently for node state and boundary transfer.
+Same meanings at both resolutions, independently for each node field/group and boundary transfer.
 Valid zero, invalid, and missing are distinct. An invalid state does not automatically
 invalidate a valid transfer. Missing/invalid contributing substep transfer makes the
 parent boundary total invalid; no partial sum may be presented as complete.
@@ -102,3 +106,11 @@ already advanced. This is an explicitly numerical observation, NOT a reconstruct
 spark crossing time. See WIRE.txt section 9; no one-step deferral of the gas effect.
 Detailed capture is opt-in, bounded development/offline work; see CAPACITY.txt for
 calculated rates. No claim that the maximal wire bounds are cheap real-time settings.
+
+Proposal2 pinning: NodeState is80bytes with independent field/group statuses per
+WIRE.txt. Empty composition is32 iff valid moles is canonical+0; all zero node and
+transfer floats use bits0. Valid nonempty fractions use ordered binary64 sum with
+absolute tolerance1e-9. No1e-4 allowance exists. Planes have one declared system,
+complete selection covers every included system, both directions of plane/boundary
+membership match. The80-byte final detailed state equals parent byte-for-byte.
+Producer/exporter and consumer implementation conformance are still pending.

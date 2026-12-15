@@ -64,7 +64,7 @@ def structural(value,schema):
     kind=schema.get('type')
     matches={'object':type(value) is dict,'array':type(value) is list,
              'integer':type(value) is int,'number':type(value) in (int,float),
-             'string':type(value) is str,'null':value is None}
+             'string':type(value) is str,'null':value is None,'boolean':type(value) is bool}
     if kind and not matches[kind]:raise ValueError('type mismatch: '+kind)
     if kind=='object':
         props=schema['properties']
@@ -100,6 +100,7 @@ def semantic(data):
     for cylinder in data['cylinders']:
         up=nodes.get(cylinder['cylinder_node_id']);down=nodes.get(cylinder['runner_node_id'])
         if not up or not down or up['kind']!='cylinder' or down['kind']!='runner':raise ValueError('Cylinder node mapping')
+        if cylinder['source_scope']=='excluded':continue
         if not any(b['kind']=='cylinder_to_runner' and b['upstream_node_id']==up['id'] and b['downstream_node_id']==down['id'] for b in data['boundaries']):raise ValueError('Missing cylinder boundary')
     for row in geometry.values():
         if any(n not in nodes for n in row['node_ids']):raise ValueError('Unresolved geometry node')
@@ -110,10 +111,79 @@ def semantic(data):
         if len(set(refs))!=len(refs) or any(c not in geometry for c in refs):raise ValueError('Invalid upstream components')
         if plane['upstream_geometry_status']=='unavailable' and refs:raise ValueError('Unavailable geometry cannot claim components')
 
+def topology_paths(data):
+    nodes={n['id']:n for n in data['nodes']}
+    outgoing={n:[] for n in nodes}
+    for b in data['boundaries']:outgoing[b['upstream_node_id']].append(b)
+    systems={s['id']:s['included'] for s in data['exhaust_systems']}
+    if len(systems)!=len(data['exhaust_systems']):raise ValueError('Duplicate exhaust system')
+    if any(c['exhaust_system_id'] not in systems for c in data['cylinders']):raise ValueError('Unknown cylinder system')
+    for system,included in systems.items():
+        if included!=any(c['source_scope']=='included' and c['exhaust_system_id']==system for c in data['cylinders']):raise ValueError('System inclusion mismatch')
+    paths=[];used=set()
+    for c in data['cylinders']:
+        if c['source_scope']=='excluded':
+            if any(nodes[n]['participation']!='unused' for n in [c['cylinder_node_id'],c['runner_node_id']]):raise ValueError('Excluded source must be unused')
+            continue
+        current=c['cylinder_node_id'];path=[]
+        for kind in ['cylinder_to_runner','runner_to_collector','collector_to_atmosphere']:
+            edges=outgoing[current]
+            if len(edges)!=1 or edges[0]['kind']!=kind:raise ValueError('Unsupported/disconnected included path')
+            edge=edges[0];path.append(edge['id']);used.add(current);current=edge['downstream_node_id']
+            if kind=='cylinder_to_runner' and current!=c['runner_node_id']:raise ValueError('Runner mismatch')
+        used.add(current);paths.append((c['exhaust_system_id'],path))
+    if not paths:raise ValueError('No included source paths')
+    for n in nodes.values():
+        if (n['id'] in used)!=(n['participation']=='included'):raise ValueError('Node participation mismatch')
+    for b in data['boundaries']:
+        if nodes[b['upstream_node_id']]['participation']!=nodes[b['downstream_node_id']]['participation']:raise ValueError('Unused component connected to included network')
+    runners=[c['runner_node_id'] for c in data['cylinders']]
+    if len(set(runners))!=len(runners):raise ValueError('Shared runner unsupported')
+    collectors={}
+    for system,path in paths:
+        collector=next(b['downstream_node_id'] for b in data['boundaries'] if b['id']==path[1])
+        if collector in collectors and collectors[collector]!=system:raise ValueError('Collector assigned to multiple systems')
+        collectors[collector]=system
+    return paths
+
+def selection_check(data,boundary_ids):
+    if len(set(boundary_ids))!=len(boundary_ids):raise ValueError('Duplicate selected boundary')
+    known={b['id'] for b in data['boundaries']}
+    if not set(boundary_ids)<=known:raise ValueError('Unknown selected boundary')
+    paths=topology_paths(data);used=set()
+    for _,path in paths:
+        selected=set(path)&set(boundary_ids)
+        if len(selected)!=1:raise ValueError('Incomplete or overlapping cut')
+        used.update(selected)
+    if used!=set(boundary_ids):raise ValueError('Selected boundary outside source scope')
+
+def revised_semantic(data):
+    paths=topology_paths(data)
+    for n in data['nodes']:
+        atmosphere=n['kind']=='atmosphere'
+        if atmosphere!=(n['state_representation']=='atmosphere_placeholder'):raise ValueError('Atmosphere representation mismatch')
+        if atmosphere!=(n['configured_degrees_of_freedom'] is None):raise ValueError('Invalid per-node degrees of freedom')
+    for b in data['boundaries']:
+        for side in ['upstream_area','downstream_area']:
+            a=b[side];missing=a['value_m2'] is None
+            if missing!=(a['meaning']=='unavailable') or missing!=(a['provenance']=='unavailable') or missing!=(a['area_kind']=='unavailable'):raise ValueError('Area availability mismatch')
+            if (a['area_kind']=='reservoir_placeholder')!=(a['meaning']=='reservoir_placeholder'):raise ValueError('Reservoir tag mismatch')
+            if a['area_kind']=='configured_physical' and a['provenance']!='configured':raise ValueError('Area provenance mismatch')
+            if a['area_kind']=='derived_physical' and a['provenance']!='derived':raise ValueError('Area provenance mismatch')
+    provenance=data.get('capture_provenance',{})
+    for key in ['engine_asset_sha256','control_schedule_sha256']:
+        if key in provenance and (len(provenance[key])!=64 or any(c not in '0123456789abcdef' for c in provenance[key])):raise ValueError('Invalid provenance hash')
+    for p in data['export_planes']:
+        actual={b['id'] for b in data['boundaries'] if b['export_plane_id']==p['id']}
+        if len(set(p['boundary_ids']))!=len(p['boundary_ids']) or set(p['boundary_ids'])!=actual:raise ValueError('Plane boundary membership mismatch')
+        systems={system for system,path in paths if actual.intersection(path)}
+        if systems!={p['exhaust_system_id']}:raise ValueError('Plane system membership mismatch')
+        if actual-set().union(*(set(path) for _,path in paths)):raise ValueError('Plane boundary outside source scope')
+
 def validate(raw):
     data=parse(raw)
     schema=json.loads((Path(__file__).resolve().parents[1]/'metadata.schema.json').read_text())
-    structural(data,schema);semantic(data)
+    structural(data,schema);semantic(data);revised_semantic(data)
     return data
 
 if __name__=='__main__':

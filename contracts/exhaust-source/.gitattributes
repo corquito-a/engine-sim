@@ -2,3 +2,5 @@
 *.bin -text
 *.wav -text
 *.zip -text
+
+fixtures/*.bin -text

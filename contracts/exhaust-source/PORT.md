@@ -1,4 +1,4 @@
-# Physical port contract — Proposal 1, draft 0.1.0
+# Physical port contract — Proposal 2, draft 0.1.0
 
 ## 1. Target and stages
 

@@ -1,12 +1,12 @@
-BUNDLE IDENTITY AND ADOPTION — PROPOSAL 1
+BUNDLE IDENTITY AND ADOPTION — PROPOSAL 2
 
 The bundle root contains manifest.json and the files named in its files array.
 No symlinks, generated caches, self-identifying full recordings or unlisted files. UTF-8 text LF;
 binary files, once approved, must be marked -text in local .gitattributes.
 
 manifest.json format:
- {"bundle":"exhaust-source","contract_version":"0.1.0",
-  "proposal":1,"status":"pending_cross_project_review",
+ {"bundle":"exhaust-source","contract_version":"0.1.0-rc1",
+  "proposal":2,"status":"pending_cross_project_review",
   "files":[{"path":"...","sha256":"64 lowercase hex","size":123},...]}
 Actual canonical encoding is ASCII JSON, sorted object keys at every level, compact
 separators ',' ':', no extra spaces, no BOM, terminal single LF. files sorted by
@@ -21,7 +21,7 @@ full recordings outside the bundle using its verified identity (FIXTURES.txt).
 
 Verify complete inventory, sizes, per-file hashes and expected manifest hash. Reject
 unknown manifest shape/status/version/proposal, duplicate keys/paths and unsafe paths.
-The verifier supports proposal 1 only. This intentionally fails closed until changed
+The verifier supports proposal 2 only. This intentionally fails closed until changed
 through review. Every modification changes identity; no auto-repair during checks.
 
 Version means agreement; hash means exact bytes; each repository Git commit records
@@ -39,3 +39,8 @@ checks names/types/counts/declared sizes BEFORE hashing content. Hashing reads a
 most observed size+1 per file and rejects size changes. No concurrent writers are
 permitted; this is not an atomic snapshot or a sandbox against hostile filesystem
 races. Expected manifest entries obey the same size/name/identity limits.
+
+Candidate identifier is v0.1.0-rc1 / Proposal 2. Header version is numeric tuple
+(0,1,0); prerelease identity is enforced by exact manifest digest, not extra header
+bytes. Only this manifest is authoritative. Reject all previous proposal digests,
+including 487ff1c8... and a1552a...; never infer old layouts from byte lengths.

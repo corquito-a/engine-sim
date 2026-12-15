@@ -1,0 +1,754 @@
+{
+  "format": "exhaust-source-fixtures-v2",
+  "session_id_hex": "0102030405060708090a0b0c0d0e0f10",
+  "cases": [
+    {
+      "name": "standard-empty-fields",
+      "metadata": "standard-empty-fields.metadata.json",
+      "records": "standard-empty-fields.records.bin",
+      "category": "accepted",
+      "header_mutations": [],
+      "expected": {
+        "samples": [
+          {
+            "index": 0,
+            "time_hex": "0x0.0p+0",
+            "dt_hex": "0x1.0000000000000p-3"
+          }
+        ],
+        "next_index": 1,
+        "end_time_hex": "0x1.0000000000000p-3",
+        "reason": 0
+      },
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "header-magic",
+      "metadata": "header-magic.metadata.json",
+      "records": "header-magic.records.bin",
+      "category": "header_invalid",
+      "header_mutations": [
+        {
+          "offset": 0,
+          "hex": "4241444d41474943"
+        }
+      ],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "header-major",
+      "metadata": "header-major.metadata.json",
+      "records": "header-major.records.bin",
+      "category": "header_invalid",
+      "header_mutations": [
+        {
+          "offset": 8,
+          "hex": "0100"
+        }
+      ],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "header-minor",
+      "metadata": "header-minor.metadata.json",
+      "records": "header-minor.records.bin",
+      "category": "header_invalid",
+      "header_mutations": [
+        {
+          "offset": 10,
+          "hex": "0200"
+        }
+      ],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "header-patch",
+      "metadata": "header-patch.metadata.json",
+      "records": "header-patch.records.bin",
+      "category": "header_invalid",
+      "header_mutations": [
+        {
+          "offset": 12,
+          "hex": "0100"
+        }
+      ],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "header-flags",
+      "metadata": "header-flags.metadata.json",
+      "records": "header-flags.records.bin",
+      "category": "header_invalid",
+      "header_mutations": [
+        {
+          "offset": 14,
+          "hex": "0100"
+        }
+      ],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "header-old-identity",
+      "metadata": "header-old-identity.metadata.json",
+      "records": "header-old-identity.records.bin",
+      "category": "header_invalid",
+      "header_mutations": [
+        {
+          "offset": 16,
+          "hex": "487ff1c87d4b8a9c431ee966a5e1ee33d3425e7d788af6c6aed292fc1b170a51"
+        }
+      ],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "header-ascii-digest",
+      "metadata": "header-ascii-digest.metadata.json",
+      "records": "header-ascii-digest.records.bin",
+      "category": "header_invalid",
+      "header_mutations": [
+        {
+          "offset": 16,
+          "hex": "30303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030"
+        }
+      ],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "header-reserved",
+      "metadata": "header-reserved.metadata.json",
+      "records": "header-reserved.records.bin",
+      "category": "header_invalid",
+      "header_mutations": [
+        {
+          "offset": 52,
+          "hex": "01000000"
+        }
+      ],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "header-zero-session",
+      "metadata": "header-zero-session.metadata.json",
+      "records": "header-zero-session.records.bin",
+      "category": "header_invalid",
+      "header_mutations": [
+        {
+          "offset": 56,
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "header-metadata-size",
+      "metadata": "header-metadata-size.metadata.json",
+      "records": "header-metadata-size.records.bin",
+      "category": "header_invalid",
+      "header_mutations": [
+        {
+          "offset": 48,
+          "hex": "01001000"
+        }
+      ],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "unknown-metadata",
+      "metadata": "unknown-metadata.metadata.json",
+      "records": "unknown-metadata.records.bin",
+      "category": "metadata_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "duplicate-plane-boundary",
+      "metadata": "duplicate-plane-boundary.metadata.json",
+      "records": "duplicate-plane-boundary.records.bin",
+      "category": "metadata_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "unknown-system",
+      "metadata": "unknown-system.metadata.json",
+      "records": "unknown-system.records.bin",
+      "category": "metadata_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "unused-system",
+      "metadata": "unused-system.metadata.json",
+      "records": "unused-system.records.bin",
+      "category": "metadata_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "area-tag",
+      "metadata": "area-tag.metadata.json",
+      "records": "area-tag.records.bin",
+      "category": "metadata_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "dof-null",
+      "metadata": "dof-null.metadata.json",
+      "records": "dof-null.records.bin",
+      "category": "metadata_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "unsupported-branch",
+      "metadata": "unsupported-branch.metadata.json",
+      "records": "unsupported-branch.records.bin",
+      "category": "metadata_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "provenance-extra",
+      "metadata": "provenance-extra.metadata.json",
+      "records": "provenance-extra.records.bin",
+      "category": "metadata_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "negative-zero-pressure",
+      "metadata": "negative-zero-pressure.metadata.json",
+      "records": "negative-zero-pressure.records.bin",
+      "category": "sample_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "negative-zero-empty-mix",
+      "metadata": "negative-zero-empty-mix.metadata.json",
+      "records": "negative-zero-empty-mix.records.bin",
+      "category": "sample_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "flags-zero",
+      "metadata": "flags-zero.metadata.json",
+      "records": "flags-zero.records.bin",
+      "category": "sample_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "flags-valid-reason",
+      "metadata": "flags-valid-reason.metadata.json",
+      "records": "flags-valid-reason.records.bin",
+      "category": "sample_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "flags-aggregate",
+      "metadata": "flags-aggregate.metadata.json",
+      "records": "flags-aggregate.records.bin",
+      "category": "sample_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "empty-valid-composition",
+      "metadata": "empty-valid-composition.metadata.json",
+      "records": "empty-valid-composition.records.bin",
+      "category": "sample_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "nonempty-undefined",
+      "metadata": "nonempty-undefined.metadata.json",
+      "records": "nonempty-undefined.records.bin",
+      "category": "sample_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "node-reserved",
+      "metadata": "node-reserved.metadata.json",
+      "records": "node-reserved.records.bin",
+      "category": "sample_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "negative-pressure",
+      "metadata": "negative-pressure.metadata.json",
+      "records": "negative-pressure.records.bin",
+      "category": "sample_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "nan-pressure",
+      "metadata": "nan-pressure.metadata.json",
+      "records": "nan-pressure.records.bin",
+      "category": "sample_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "reason-combination",
+      "metadata": "reason-combination.metadata.json",
+      "records": "reason-combination.records.bin",
+      "category": "accepted",
+      "header_mutations": [],
+      "expected": {
+        "samples": [
+          {
+            "index": 0,
+            "time_hex": "0x0.0p+0",
+            "dt_hex": "0x1.0000000000000p-3"
+          }
+        ],
+        "next_index": 1,
+        "end_time_hex": "0x1.0000000000000p-3",
+        "reason": 0
+      },
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "empty-capture",
+      "metadata": "empty-capture.metadata.json",
+      "records": "empty-capture.records.bin",
+      "category": "accepted",
+      "header_mutations": [],
+      "expected": {
+        "samples": [],
+        "next_index": 0,
+        "end_time_hex": "0x0.0p+0",
+        "reason": 0
+      },
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "producer-error",
+      "metadata": "producer-error.metadata.json",
+      "records": "producer-error.records.bin",
+      "category": "producer_error_end",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "missing-end",
+      "metadata": "missing-end.metadata.json",
+      "records": "missing-end.records.bin",
+      "category": "incomplete_stream",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "truncated-record",
+      "metadata": "truncated-record.metadata.json",
+      "records": "truncated-record.records.bin",
+      "category": "incomplete_stream",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "trailing-bytes",
+      "metadata": "trailing-bytes.metadata.json",
+      "records": "trailing-bytes.records.bin",
+      "category": "framing_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "unequal-terminal-gap",
+      "metadata": "unequal-terminal-gap.metadata.json",
+      "records": "unequal-terminal-gap.records.bin",
+      "category": "accepted",
+      "header_mutations": [],
+      "expected": {
+        "samples": [
+          {
+            "index": 0,
+            "time_hex": "0x0.0p+0",
+            "dt_hex": "0x1.0000000000000p-3"
+          }
+        ],
+        "next_index": 3,
+        "end_time_hex": "0x1.0000000000000p-1",
+        "reason": 1
+      },
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "all-lost",
+      "metadata": "all-lost.metadata.json",
+      "records": "all-lost.records.bin",
+      "category": "accepted",
+      "header_mutations": [],
+      "expected": {
+        "samples": [],
+        "next_index": 2,
+        "end_time_hex": "0x1.8000000000000p-2",
+        "reason": 1
+      },
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "gap-zero-count",
+      "metadata": "gap-zero-count.metadata.json",
+      "records": "gap-zero-count.records.bin",
+      "category": "clock_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "gap-zero-duration",
+      "metadata": "gap-zero-duration.metadata.json",
+      "records": "gap-zero-duration.records.bin",
+      "category": "clock_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "gap-wrong-start",
+      "metadata": "gap-wrong-start.metadata.json",
+      "records": "gap-wrong-start.records.bin",
+      "category": "clock_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "gap-index-overflow",
+      "metadata": "gap-index-overflow.metadata.json",
+      "records": "gap-index-overflow.records.bin",
+      "category": "clock_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "end-wrong-index",
+      "metadata": "end-wrong-index.metadata.json",
+      "records": "end-wrong-index.records.bin",
+      "category": "clock_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "end-wrong-time",
+      "metadata": "end-wrong-time.metadata.json",
+      "records": "end-wrong-time.records.bin",
+      "category": "clock_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "event-at-end",
+      "metadata": "event-at-end.metadata.json",
+      "records": "event-at-end.records.bin",
+      "category": "sample_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "detailed",
+      "metadata": "detailed.metadata.json",
+      "records": "detailed.records.bin",
+      "category": "accepted",
+      "header_mutations": [],
+      "expected": {
+        "samples": [
+          {
+            "index": 0,
+            "time_hex": "0x0.0p+0",
+            "dt_hex": "0x1.0000000000000p-3"
+          }
+        ],
+        "next_index": 1,
+        "end_time_hex": "0x1.0000000000000p-3",
+        "reason": 0
+      },
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "detailed-final-state",
+      "metadata": "detailed-final-state.metadata.json",
+      "records": "detailed-final-state.records.bin",
+      "category": "sample_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "detailed-aggregate",
+      "metadata": "detailed-aggregate.metadata.json",
+      "records": "detailed-aggregate.records.bin",
+      "category": "sample_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "cut-complete",
+      "metadata": "cut-complete.metadata.json",
+      "records": "cut-complete.records.bin",
+      "category": "accepted",
+      "header_mutations": [],
+      "expected": {
+        "samples": [
+          {
+            "index": 0,
+            "time_hex": "0x0.0p+0",
+            "dt_hex": "0x1.0000000000000p-3"
+          }
+        ],
+        "next_index": 1,
+        "end_time_hex": "0x1.0000000000000p-3",
+        "reason": 0
+      },
+      "selected_boundary_ids": [
+        0
+      ]
+    },
+    {
+      "name": "cut-incomplete",
+      "metadata": "cut-incomplete.metadata.json",
+      "records": "cut-incomplete.records.bin",
+      "category": "selection_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": []
+    },
+    {
+      "name": "cut-overlapping",
+      "metadata": "cut-overlapping.metadata.json",
+      "records": "cut-overlapping.records.bin",
+      "category": "selection_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "cut-duplicate",
+      "metadata": "cut-duplicate.metadata.json",
+      "records": "cut-duplicate.records.bin",
+      "category": "selection_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "record-unknown-type",
+      "metadata": "record-unknown-type.metadata.json",
+      "records": "record-unknown-type.records.bin",
+      "category": "framing_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "record-sequence",
+      "metadata": "record-sequence.metadata.json",
+      "records": "record-sequence.records.bin",
+      "category": "framing_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "record-flags",
+      "metadata": "record-flags.metadata.json",
+      "records": "record-flags.records.bin",
+      "category": "framing_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "transfer-negative-zero",
+      "metadata": "transfer-negative-zero.metadata.json",
+      "records": "transfer-negative-zero.records.bin",
+      "category": "sample_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "transfer-unknown-flag",
+      "metadata": "transfer-unknown-flag.metadata.json",
+      "records": "transfer-unknown-flag.records.bin",
+      "category": "sample_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "transfer-partial-without-reason",
+      "metadata": "transfer-partial-without-reason.metadata.json",
+      "records": "transfer-partial-without-reason.records.bin",
+      "category": "sample_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "event-zero-offset",
+      "metadata": "event-zero-offset.metadata.json",
+      "records": "event-zero-offset.records.bin",
+      "category": "accepted",
+      "header_mutations": [],
+      "expected": {
+        "samples": [
+          {
+            "index": 0,
+            "time_hex": "0x0.0p+0",
+            "dt_hex": "0x1.0000000000000p-3"
+          }
+        ],
+        "next_index": 1,
+        "end_time_hex": "0x1.0000000000000p-3",
+        "reason": 0
+      },
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "composition-inside",
+      "metadata": "composition-inside.metadata.json",
+      "records": "composition-inside.records.bin",
+      "category": "accepted",
+      "header_mutations": [],
+      "expected": {
+        "samples": [
+          {
+            "index": 0,
+            "time_hex": "0x0.0p+0",
+            "dt_hex": "0x1.0000000000000p-3"
+          }
+        ],
+        "next_index": 1,
+        "end_time_hex": "0x1.0000000000000p-3",
+        "reason": 0
+      },
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "composition-outside",
+      "metadata": "composition-outside.metadata.json",
+      "records": "composition-outside.records.bin",
+      "category": "sample_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "detailed-missing-aggregate",
+      "metadata": "detailed-missing-aggregate.metadata.json",
+      "records": "detailed-missing-aggregate.records.bin",
+      "category": "accepted",
+      "header_mutations": [],
+      "expected": {
+        "samples": [
+          {
+            "index": 0,
+            "time_hex": "0x0.0p+0",
+            "dt_hex": "0x1.0000000000000p-3"
+          }
+        ],
+        "next_index": 1,
+        "end_time_hex": "0x1.0000000000000p-3",
+        "reason": 0
+      },
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "substep-aggregate-forbidden",
+      "metadata": "substep-aggregate-forbidden.metadata.json",
+      "records": "substep-aggregate-forbidden.records.bin",
+      "category": "sample_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": null
+    },
+    {
+      "name": "multi-system-complete",
+      "metadata": "multi-system-complete.metadata.json",
+      "records": "multi-system-complete.records.bin",
+      "category": "accepted",
+      "header_mutations": [],
+      "expected": {
+        "samples": [
+          {
+            "index": 0,
+            "time_hex": "0x0.0p+0",
+            "dt_hex": "0x1.0000000000000p-3"
+          }
+        ],
+        "next_index": 1,
+        "end_time_hex": "0x1.0000000000000p-3",
+        "reason": 0
+      },
+      "selected_boundary_ids": [
+        0,
+        3
+      ]
+    },
+    {
+      "name": "multi-system-incomplete",
+      "metadata": "multi-system-incomplete.metadata.json",
+      "records": "multi-system-incomplete.records.bin",
+      "category": "selection_invalid",
+      "header_mutations": [],
+      "expected": null,
+      "selected_boundary_ids": [
+        0
+      ]
+    }
+  ]
+}

@@ -9,7 +9,7 @@ import re
 import sys
 sys.dont_write_bytecode = True
 
-BASE = dict(bundle='exhaust-source', contract_version='0.1.0', proposal=1,
+BASE = dict(bundle='exhaust-source', contract_version='0.1.0-rc1', proposal=2,
             status='pending_cross_project_review')
 MAX_FILE = 8*1024*1024
 MAX_FILES = 200

@@ -82,11 +82,11 @@ class CorrectionTests(unittest.TestCase):
             a,b,_=rules.phases(theta,0.)
             self.assertTrue(0<=a<2*rules.PI and 0<=b<4*rules.PI)
     def test_capacity_arithmetic(self):
-        a=64*10+24*9;standard=56+a;detailed=standard+8*(16+a)
-        self.assertEqual((standard,detailed),(912,7888))
-        self.assertEqual(detailed*20000,157760000)
-        maximum=56+64*256+24*384+16*256+64*(16+64*256+24*384)
-        self.assertEqual(maximum,1669176)
-        self.assertEqual((8388608-8)//maximum,5)
+        a=80*10+24*9;standard=56+a;detailed=standard+8*(16+a)
+        self.assertEqual((standard,detailed),(1072,9328))
+        self.assertEqual(detailed*20000,186560000)
+        maximum=56+80*256+24*384+16*256+64*(16+80*256+24*384)
+        self.assertEqual(maximum,1935416)
+        self.assertEqual((8388608-8)//maximum,4)
 
 if __name__=='__main__':unittest.main()

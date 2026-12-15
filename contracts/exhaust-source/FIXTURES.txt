@@ -1,21 +1,49 @@
-FIXTURE IDENTITY POLICY — PROPOSED DECISION, PENDING CROSS-PROJECT REVIEW
+PROPOSAL 2 / v0.1.0-rc1 — SYNTHETIC BINARY CONFORMANCE CORPUS
 
-The shared bundle will contain synthetic metadata, framed-record payloads and
-expected decoded observations, NOT a full recording whose header embeds its own
-bundle hash. Thus no cryptographic fixed point is required.
-After verifying the bundle identity H, a test assembles the72-byte header using H,
-metadata length, documented deterministic synthetic session ID, then appends the
-versioned metadata bytes and framed-record bytes. Lengths/CRC fields (if later
-approved) depend on payload bytes, not a recursive contract hash.
+Authoritative inventory: fixtures/suite.json. Each of64 cases names exact UTF-8
+metadata bytes, exact framed-record bytes, optional fixed-offset header mutations,
+expected category and (accepted cases) exact decoded index/time observations.
+No test infers expected acceptance from the reference decoder's output.
 
-The template/payload files and assembly rules are hashed in the bundle; assembled
-full streams are generated OUTSIDE the bundle root, never added back to its manifest.
-A corrected fixture changes bundle identity and needs review; after publication
-also a new contract version. Same logical contract draft may be corrected in place
-only before approved publication, with new content hash explicitly communicated.
+Assembly: after verifying manifest digest H, construct72-byte header:
+ <8sHHHH32sII16s: EXHSRC\r\n,0,1,0,0,bytes.fromhex(H),len(metadata),0,
+ session bytes01,02,...,10 hexadecimal. Append metadata bytes VERBATIM, then records.
+Apply header_mutations in listed order: replace len(hex)/2 bytes at offset with
+bytes.fromhex(hex), no insertion. Header mutations are deliberate negative vectors.
+They cover magic,version tuple,flags,old digest,ASCII-digest misuse,reserved,
+metadata length and zero session. Do not recalculate payloads to make negatives pass.
 
-Current cases/ are synthetic metadata conformance examples only. No authoritative
-binary payload or engine recording exists yet. This policy resolves the proposed
-identity mechanism without pretending those future fixture tests already passed.
-Real paired captures are external artifacts, carry final approved H in their headers,
-and have separate file SHA256/provenance. A capture hash never changes the contract.
+Manifest hashes metadata,record payloads,assembly instructions,reference tools and
+expected outcomes. Complete streams embedding H are assembled OUTSIDE the bundle;
+never add them to this manifest (no recursive hash fixed point).
+
+Canonical expected floats use Python/C99-style exact hexadecimal binary64 strings
+(e.g.0x1.0000000000000p-3); integers are exact. Declared categories:
+ accepted,header_invalid,metadata_invalid,framing_invalid,clock_invalid,
+ sample_invalid,incomplete_stream,producer_error_end,selection_invalid.
+selection_invalid is a consumer prepare/selection failure after wire decoding;
+it is not a different wire frame type. selected_boundary_ids in suite.json is
+fixture-runner selection input, not an undeclared metadata property.
+
+Validation order for deterministic first error: header,metadata,record prefix,
+record length,per-sample clock,scalar/node/transfer/event/substep validation,
+record consumption,end/trailing checks; selection after successful decoding.
+For a physically truncated header/frame return incomplete_stream, not success.
+Negative fixtures target one reason family; categories do not prescribe diagnostic
+prose or permit ignoring other violations. No samples are committed from a failed
+frame; a decoder may expose earlier validated frames only in explicit recovery mode.
+
+Coverage includes empty/partial field observations,canonical zero violations,
+flag legality,composition tolerance,area/provenance/system metadata,complete and
+invalid single/multi-system selections,standard/detailed byte identity and sums,
+missing aggregates,event endpoint ownership,terminal unequal-duration loss,
+empty/all-lost captures,truncation,producer-error end and framing/header rejection.
+Additional rule/unit checks cover tiny clock caps,ULP boundaries,overflow and
+schema/manifest lexical/path/resource bounds. This finite corpus is not exhaustive.
+
+All cases are synthetic. Engine-sim production exporter testing: PENDING.
+Independent exhaust-sim safe-Rust decoder testing: PENDING.
+Independent fixture expectation review: PENDING.
+Paired real H2/non-interference evidence: PENDING.
+H1 measured acoustic validation and TierA/B live benchmarks: PENDING.
+Passing Python references is not producer/consumer conformance or freeze approval.

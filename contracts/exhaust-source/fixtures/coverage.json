@@ -1,0 +1,582 @@
+{
+  "status": "synthetic_reference_only",
+  "cases": [
+    {
+      "name": "standard-empty-fields",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "accepted",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "header-magic",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "header_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "header-major",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "header_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "header-minor",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "header_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "header-patch",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "header_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "header-flags",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "header_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "header-old-identity",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "header_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "header-ascii-digest",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "header_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "header-reserved",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "header_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "header-zero-session",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "header_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "header-metadata-size",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "header_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "unknown-metadata",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "metadata_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "duplicate-plane-boundary",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "metadata_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "unknown-system",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "metadata_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "unused-system",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "metadata_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "area-tag",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "metadata_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "dof-null",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "metadata_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "unsupported-branch",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "metadata_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "provenance-extra",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "metadata_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "negative-zero-pressure",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "sample_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "negative-zero-empty-mix",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "sample_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "flags-zero",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "sample_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "flags-valid-reason",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "sample_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "flags-aggregate",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "sample_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "empty-valid-composition",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "sample_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "nonempty-undefined",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "sample_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "node-reserved",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "sample_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "negative-pressure",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "sample_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "nan-pressure",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "sample_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "reason-combination",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "accepted",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "empty-capture",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "accepted",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "producer-error",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "producer_error_end",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "missing-end",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "incomplete_stream",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "truncated-record",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "incomplete_stream",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "trailing-bytes",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "framing_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "unequal-terminal-gap",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "accepted",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "all-lost",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "accepted",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "gap-zero-count",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "clock_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "gap-zero-duration",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "clock_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "gap-wrong-start",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "clock_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "gap-index-overflow",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "clock_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "end-wrong-index",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "clock_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "end-wrong-time",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "clock_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "event-at-end",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "sample_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "detailed",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "accepted",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "detailed-final-state",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "sample_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "detailed-aggregate",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "sample_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "cut-complete",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "accepted",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "cut-incomplete",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "selection_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "cut-overlapping",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "selection_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "cut-duplicate",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "selection_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "record-unknown-type",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "framing_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "record-sequence",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "framing_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "record-flags",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "framing_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "transfer-negative-zero",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "sample_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "transfer-unknown-flag",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "sample_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "transfer-partial-without-reason",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "sample_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "event-zero-offset",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "accepted",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "composition-inside",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "accepted",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "composition-outside",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "sample_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "detailed-missing-aggregate",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "accepted",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "substep-aggregate-forbidden",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "sample_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "multi-system-complete",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "accepted",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    },
+    {
+      "name": "multi-system-incomplete",
+      "representation": "binary_records_and_exact_json_metadata",
+      "expected_category": "selection_invalid",
+      "python_reference_tested": true,
+      "production_producer_tested": false,
+      "independent_consumer_tested": false,
+      "independent_expectations_reviewed": false
+    }
+  ],
+  "additional_cases": "cases/expected.json lists JSON-only lexical/metadata tests; tests/ contains arithmetic/identity unit cases"
+}

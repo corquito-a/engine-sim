@@ -1,33 +1,24 @@
-CORRECTED UNPUBLISHED PROPOSAL1 VALIDATION SCOPE
+PROPOSAL 2 / v0.1.0-rc1 — VALIDATION SCOPE
 
-Tested on Linux:
--25 stdlib Python tests, including existing identity and wire-size arithmetic tests;
- corrected timing progress/tolerance, aggregate overflow, solver-derived phases,
- early entry/file/total-byte rejection before contents, portable names/collisions,
- metadata synthetic corpus and lexical/Unicode/depth rules.
--Strict Draft2020-12 schema compiled using Ajv8.17.1 outside the bundle, no scripts/
- native Rust dependency. Valid minimal metadata passes. Generic schema intentionally
- cannot enforce reference identity or JSON integer lexical distinction; proposal-
- specific Python checker rejects those cases. No arbitrary schema support claimed.
--Source inspection: simulator.rs advances mechanics before ignition/fluids; ignition
- stores booleans; engine.rs RPM getters return magnitudes; parts.rs cycle angle
- negates mechanical angle; constants.rs PI=3.14159265359, exacthex documented.
--Calculated EJ25 configured20000Hz,4 cylinders/1 exhaust,8 default fluid substeps:
- standard18.24MB/s, detailed157.76MB/s nominal, not a measured transport benchmark.
--Verifier-only execution does not rewrite expected identity. Packaged ZIP extracted,
- verified and tested independently.
+Local Python reference checks:31 unittest methods,including a runner for all64
+positive/negative binary cases. Metadata semantic checks include per-node DoF,
+explicit included systems,singular planes,bidirectional membership,restricted
+paths,area availability/provenance and bounded optional capture provenance.
+Binary reference validates72-byte headers,80-byte NodeState,24-byte transfers,
+framed samples/events/substeps,gaps,end,clock and declared selection outcomes.
+Fixture expectations are authored synthetic values,not real engine measurements.
 
-Untested: actual Rust decoder/producer, source capture, physical Windows, IPC,
-concurrent hostile filesystem mutation, throughput benchmarks, measured acoustics.
-No normative binary fixture yet. Fixture assembly/checksum choices are concrete
-proposals requiring cross-project acceptance, not evidence of an approved protocol.
-No engine/audio code changed; no unsafe use introduced/authorised. Existing code
-was read, not changed to fit the export. Corrected draft supersedes earlier hash.
+Distribution gate: verify final manifest hash,extract ZIP into clean directory,
+repeat verification/tests/full fixture assembly and compare embedded metadata bytes.
+That gate must succeed before publication. ZIP SHA256 is separately reported.
 
-Architecture revision evidence
-RUNTIME.md and PORT.md added and related proposal wording revised. These are
-specification changes only: no runtime API, capture implementation or two-way
-solver was implemented. Earlier implementation/schema claims above describe the
-prior proposal checks, not new live integration evidence. Revised-bundle manifest verification and all 25 stdlib tests passed locally.
-These checks cover proposal tooling, not the new runtime specification itself. Cross-project approval,
-live performance, physical Windows behaviour and acoustic validation remain open.
+Not established: producer exporter,Rust consumer,general hostile-input robustness,
+production queue/loss accounting,engine/PCM non-interference,physical Windows,
+measured H1 acoustics,paired real H2 captures or TierA/B live budgets. Independent
+fixture expectation review and both teams' acceptance commits remain pending.
+No unsafe implementation or runtime dependencies were added by this proposal.
+
+Additional local schema check: Draft2020-12 schema compiled with jsonschema in
+ignored build-only tooling;56 non-metadata-negative corpus metadata instances
+passed its structural validation. No project/runtime dependency added. Semantic,
+lexical integer and topology rules still require the proposal-specific checker.

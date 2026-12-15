@@ -48,7 +48,7 @@ class ProposalTests(unittest.TestCase):
         (self.root/'manifest.json').write_text(json.dumps(self.data,indent=2))
         with self.assertRaises(ValueError):v.verify(self.root)
     def test_unknown_proposal(self):
-        self.data['proposal']=2;self.save()
+        self.data['proposal']=99;self.save()
         with self.assertRaises(ValueError):v.verify(self.root)
     def test_symlink(self):
         (self.root/'sample.txt').unlink()
@@ -61,12 +61,12 @@ class ProposalTests(unittest.TestCase):
     def test_wire_size_arithmetic(self):
         # Arithmetic guard, not a decoder or authoritative binary fixture.
         for fmt,size in [('<8sHHHH32sII16s',72),('<IBBHQ',16),('<QdddddII',56),
-                         ('<7dII',64),('<ddII',24),('<IId',16),('<QQdd',32),('<QdII',24)]:
+                         ('<7d6I',80),('<ddII',24),('<IId',16),('<QQdd',32),('<QdII',24)]:
             self.assertEqual(struct.calcsize(fmt),size)
     def test_schema_is_structured_proposal(self):
         schema=json.loads((ROOT/'metadata.schema.json').read_text())
         self.assertFalse(schema['additionalProperties'])
-        self.assertEqual(schema['properties']['schema_version']['const'],'0.1.0')
-        self.assertEqual(set(schema['required']),set(schema['properties']))
+        self.assertEqual(schema['properties']['schema_version']['const'],'0.1.0-rc1')
+        self.assertEqual(set(schema['required']),set(schema['properties'])-{'capture_provenance'})
 
 if __name__=='__main__':unittest.main()
