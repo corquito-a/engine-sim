@@ -60,8 +60,11 @@ pub struct Readout {
     pub roller_storage: f64,
     pub power_balance_error: f64,
     pub rolling_road: bool,
-    /// Signed actual exhaust volume rate in L/s, estimated at each exhaust
-    /// runner's live gas pressure/temperature over the last physics timestep.
+    /// Net actual exhaust outlet volume rate in L/s at the `collector_to_atmosphere`
+    /// plane (`Simulator::collector_to_atmosphere_outlet_flow`), derived from
+    /// interval-integrated directional molar transfers and pre-transfer donor
+    /// conditions (`dV = dn * R * T_donor / P_donor`). `NaN` when zero physics
+    /// steps completed or outlet conditions are invalid.
     pub exhaust_flow: f64,
     /// Average exhaust collector pressure, in kilopascals (`Simulator::get_average_output_signal`).
     pub exhaust_pressure: f64,
@@ -87,35 +90,18 @@ pub struct Readout {
     pub dyno_rpm: f64,
 }
 
-/// Snapshot estimate at the receiving exhaust-runner measurement plane. This is
-/// actual volume, not standard litres/SCFM, nor a tailpipe volume measurement.
+/// Completed-interval net actual exhaust outlet volume rate in L/s at the
+/// `collector_to_atmosphere` plane (`Simulator::collector_to_atmosphere_outlet_flow`).
+///
+/// Uses pre-transfer donor-condition actual volume (`dV = dn * R * T_donor / P_donor`)
+/// integrated over the completed physics steps in the interval, returning `NaN`
+/// when unavailable (zero completed steps, disabled, invalid donor state, or
+/// non-finite transfer).
 fn exhaust_litres_per_second(simulator: &Simulator) -> f64 {
-    let dt = simulator.get_timestep();
     simulator
-        .engine
-        .chambers
-        .iter()
-        .map(|c| {
-            actual_litres_per_second(
-                c.last_timestep_exhaust_flow(),
-                dt,
-                c.exhaust_runner_and_primary.temperature(),
-                c.exhaust_runner_and_primary.pressure(),
-            )
-        })
-        .sum()
-}
-fn actual_litres_per_second(moles: f64, dt: f64, temperature: f64, pressure: f64) -> f64 {
-    if !moles.is_finite() || !dt.is_finite() || dt <= 0. {
-        return f64::NAN;
-    }
-    if moles == 0. {
-        return 0.;
-    }
-    if !temperature.is_finite() || temperature <= 0. || !pressure.is_finite() || pressure <= 0. {
-        return f64::NAN;
-    }
-    moles / dt * engine_sim_core::constants::R * temperature / pressure * 1000.
+        .collector_to_atmosphere_outlet_flow()
+        .net_actual_litres_per_s()
+        .unwrap_or(f64::NAN)
 }
 
 impl Readout {
@@ -308,6 +294,64 @@ pub fn gear_label(gear: i32) -> String {
 /// start the engine, and the one that stops the program.
 pub const KEYS: [&str; 2] = ["S STARTER  A IGNITION", "QWER THROTTLE  ESC QUIT"];
 
+/// C++ `LoadSimulationCluster::updateHpAndTorque` uses `RC = 0.1 s` for torque
+/// and power gauge presentation.
+const GAUGE_RC_SECONDS: f64 = 0.1;
+
+#[derive(Clone, Copy, Debug, Default)]
+struct GaugeRcState {
+    torque: Option<f64>,
+    power: Option<f64>,
+    last_engine_time: Option<f64>,
+    last_raw_torque_bits: u64,
+    last_raw_power_bits: u64,
+}
+
+impl GaugeRcState {
+    fn step_rc(filtered: &mut Option<f64>, raw: f64, dt: f64) {
+        if !raw.is_finite() {
+            *filtered = None;
+            return;
+        }
+        *filtered = match *filtered {
+            Some(prev) if dt.is_finite() && dt > 0.0 => {
+                let alpha = dt / (dt + GAUGE_RC_SECONDS);
+                Some((1.0 - alpha) * prev + alpha * raw)
+            }
+            Some(prev) => Some(prev),
+            None => Some(raw),
+        };
+    }
+
+    fn update(&mut self, readout: &Readout, explicit_dt: Option<f64>) {
+        let rewound = match (self.last_engine_time, readout.engine_time.is_finite()) {
+            (Some(prev), true) => readout.engine_time < prev,
+            (_, false) => true,
+            (None, true) => false,
+        };
+        if rewound {
+            self.torque = None;
+            self.power = None;
+        }
+        let dt = match explicit_dt {
+            Some(dt) if dt.is_finite() && dt > 0.0 => dt,
+            Some(_) => 0.0,
+            None => match (self.last_engine_time, readout.engine_time.is_finite()) {
+                (Some(prev), true) if readout.engine_time >= prev => readout.engine_time - prev,
+                _ => 0.0,
+            },
+        };
+        Self::step_rc(&mut self.torque, readout.torque, dt);
+        Self::step_rc(&mut self.power, readout.power, dt);
+        self.last_engine_time = readout
+            .engine_time
+            .is_finite()
+            .then_some(readout.engine_time);
+        self.last_raw_torque_bits = readout.torque.to_bits();
+        self.last_raw_power_bits = readout.power.to_bits();
+    }
+}
+
 /// The last few hundred frames of the two things that only make sense as a
 /// trend: revs and exhaust flow.
 ///
@@ -320,6 +364,7 @@ pub struct History {
     capacity: usize,
     samples: VecDeque<Readout>,
     dyno: crate::dyno::Capture,
+    gauge_rc: GaugeRcState,
     cam_intake_kpa: [f64; CAM_BINS],
     cam_exhaust_kpa: [f64; CAM_BINS],
     cam_angle_deg: f64,
@@ -333,17 +378,56 @@ impl History {
             capacity: capacity.max(2),
             samples: VecDeque::new(),
             dyno: crate::dyno::Capture::new(capacity),
+            gauge_rc: GaugeRcState::default(),
             cam_intake_kpa: [f64::NAN; CAM_BINS],
             cam_exhaust_kpa: [f64::NAN; CAM_BINS],
             cam_angle_deg: f64::NAN,
         }
     }
 
-    /// Display-only trailing 0.1 simulated-second, time-weighted mean. Raw
-    /// history and physics are untouched; current invalid values remain invalid.
+    /// Display-only gauge/numeric readout value:
+    /// - `Torque` & `Power`: causal `RC = 0.1 s` low-pass filter tracked by
+    ///   [`History::push_with_dt`] / [`History::push`], falling back to raw
+    ///   when called with an unpushed synthetic [`Readout`].
+    /// - `Flow` & `ManifoldPressure`: trailing 0.1 simulated-second,
+    ///   time-weighted mean (stopping at non-finite gaps).
+    ///
+    /// Raw `Readout` values, `History::samples`, and `dyno::Capture` are never
+    /// mutated.
     pub fn numeric_value(&self, channel: crate::telemetry::Channel, current: &Readout) -> f64 {
         use crate::telemetry::Channel;
         let raw = channel.value(current);
+        if matches!(channel, Channel::Torque | Channel::Power) {
+            if !raw.is_finite() {
+                return raw;
+            }
+            let matches_latest = self.samples.back().is_some_and(|back| {
+                let same_time = match (
+                    back.engine_time.is_finite(),
+                    current.engine_time.is_finite(),
+                ) {
+                    (true, true) => back.engine_time == current.engine_time,
+                    (false, false) => true,
+                    _ => false,
+                };
+                same_time
+                    && match channel {
+                        Channel::Torque => self.gauge_rc.last_raw_torque_bits == raw.to_bits(),
+                        Channel::Power => self.gauge_rc.last_raw_power_bits == raw.to_bits(),
+                        _ => false,
+                    }
+            });
+            if matches_latest {
+                if let Some(filtered) = match channel {
+                    Channel::Torque => self.gauge_rc.torque,
+                    Channel::Power => self.gauge_rc.power,
+                    _ => None,
+                } {
+                    return filtered;
+                }
+            }
+            return raw;
+        }
         if !matches!(channel, Channel::Flow | Channel::ManifoldPressure)
             || !raw.is_finite()
             || !current.engine_time.is_finite()
@@ -377,7 +461,7 @@ impl History {
             }
             value = channel.value(sample);
             if !value.is_finite() {
-                return f64::NAN;
+                break;
             }
             end = sample.engine_time;
         }
@@ -417,6 +501,17 @@ impl History {
     }
 
     pub fn push(&mut self, readout: &Readout) {
+        self.push_inner(readout, None);
+    }
+
+    /// Appends a frame with an explicit frame duration `dt` (seconds) for the
+    /// `RC = 0.1 s` torque and power gauge filter, keeping raw `Readout`
+    /// fields, `History::samples`, and `dyno::Capture` unmodified.
+    pub fn push_with_dt(&mut self, readout: &Readout, dt: f64) {
+        self.push_inner(readout, Some(dt));
+    }
+
+    fn push_inner(&mut self, readout: &Readout, explicit_dt: Option<f64>) {
         if self.rpm.len() == self.capacity {
             self.rpm.pop_front();
             self.flow.pop_front();
@@ -424,6 +519,7 @@ impl History {
         if self.samples.len() == self.capacity {
             self.samples.pop_front();
         }
+        self.gauge_rc.update(readout, explicit_dt);
         self.samples.push_back(*readout);
         self.dyno.push(readout);
         self.rpm.push_back(readout.rpm);
@@ -834,8 +930,22 @@ impl Dashboard {
         // a lie the rest of the time (there is no dyno speed when there is no
         // dyno). It is last so that the three gauges do not move when it appears.
         let stats = [
-            ("TORQUE", format!("{:.0}", readout.torque), "NM"),
-            ("POWER", format!("{:.0}", readout.power), "KW"),
+            (
+                "TORQUE",
+                format!(
+                    "{:.0}",
+                    history.numeric_value(crate::telemetry::Channel::Torque, readout)
+                ),
+                "NM",
+            ),
+            (
+                "POWER",
+                format!(
+                    "{:.0}",
+                    history.numeric_value(crate::telemetry::Channel::Power, readout)
+                ),
+                "KW",
+            ),
             ("EXHAUST", format!("{:.3}", readout.exhaust_flow), "L/S"),
             ("DYNO", format!("{:.0}", readout.dyno_rpm), "RPM"),
         ];
@@ -905,7 +1015,7 @@ impl Dashboard {
                 bar_w,
                 bottom_plot_h,
                 history.flow(),
-                "EXHAUST FLOW",
+                "EXHAUST OUTLET",
                 f64::NAN,
                 c.green,
                 Style::Bars,
@@ -1081,22 +1191,118 @@ mod tests {
     }
 
     #[test]
-    fn actual_exhaust_volume_uses_live_temperature_pressure_and_transfer_sign() {
-        let r = engine_sim_core::constants::R;
-        let base = actual_litres_per_second(1., 1., 300., 100_000.);
-        assert!((base - r * 300. / 100.).abs() < 1e-12);
-        assert_eq!(actual_litres_per_second(-1., 1., 300., 100_000.), -base);
-        assert_eq!(actual_litres_per_second(1., 1., 600., 100_000.), base * 2.);
-        assert_eq!(actual_litres_per_second(1., 1., 300., 200_000.), base / 2.);
-        assert_eq!(actual_litres_per_second(-0., 1., 300., 0.), 0.);
-        for (dt, t, p) in [
-            (0., 300., 100_000.),
-            (1., 0., 100_000.),
-            (1., 300., 0.),
-            (1., f64::NAN, 100_000.),
-        ] {
-            assert!(actual_litres_per_second(1., dt, t, p).is_nan());
-        }
+    fn exhaust_flow_reads_collector_to_atmosphere_outlet_and_nan_when_zero_steps() {
+        let mut sim = build_simulator();
+        let initial = Readout::from_simulator(&sim, 0.0);
+        assert!(initial.exhaust_flow.is_nan());
+
+        let vol = sim.engine.exhausts[0].system.volume();
+        sim.engine.exhausts[0].system.initialize(
+            units::pressure(1.5, units::ATM),
+            vol,
+            600.0,
+            engine_sim_core::Mix::DEFAULT,
+            5,
+        );
+        sim.step(16);
+        let after = Readout::from_simulator(&sim, 16.0 * sim.get_timestep());
+        let expected = sim
+            .collector_to_atmosphere_outlet_flow()
+            .net_actual_litres_per_s()
+            .expect("completed steps should measure collector outlet flow");
+        assert_eq!(after.exhaust_flow, expected);
+        assert!(after.exhaust_flow > 0.0);
+
+        sim.step(0);
+        let zero = Readout::from_simulator(&sim, 16.0 * sim.get_timestep());
+        assert!(zero.exhaust_flow.is_nan());
+    }
+
+    #[test]
+    fn gauge_rc_filter_smooths_torque_and_power_display_without_mutating_raw_samples() {
+        use crate::telemetry::Channel;
+
+        let mut history = History::new(8);
+        history.begin_dyno_run();
+
+        let r0 = Readout {
+            engine_time: 0.0,
+            rpm: 2000.0,
+            torque: 100.0,
+            power: 50.0,
+            ..steady()
+        };
+        history.push_with_dt(&r0, 1.0 / 60.0);
+        assert_eq!(history.numeric_value(Channel::Torque, &r0), 100.0);
+        assert_eq!(history.numeric_value(Channel::Power, &r0), 50.0);
+
+        // dt == RC (0.1 s) => alpha = 0.5 => exact midpoint of previous and raw.
+        let r1 = Readout {
+            engine_time: 0.1,
+            rpm: 3000.0,
+            torque: 200.0,
+            power: 100.0,
+            ..steady()
+        };
+        history.push_with_dt(&r1, 0.1);
+        assert!((history.numeric_value(Channel::Torque, &r1) - 150.0).abs() < 1e-12);
+        assert!((history.numeric_value(Channel::Power, &r1) - 75.0).abs() < 1e-12);
+
+        // Raw samples and dyno capture remain unsmoothed.
+        assert_eq!(r1.torque, 200.0);
+        assert_eq!(r1.power, 100.0);
+        assert_eq!(history.samples().next_back().unwrap().torque, 200.0);
+        assert_eq!(history.samples().next_back().unwrap().power, 100.0);
+        assert_eq!(history.dyno_latest_point(), Some(&(3000.0, 200.0, 100.0)));
+
+        // Unpushed synthetic readout falls back to raw.
+        let synthetic = Readout {
+            engine_time: 0.1,
+            torque: 260.0,
+            power: 130.0,
+            ..steady()
+        };
+        assert_eq!(history.numeric_value(Channel::Torque, &synthetic), 260.0);
+
+        // `NaN` clears filter state; next valid sample re-initializes directly.
+        let nan_sample = Readout {
+            engine_time: 0.2,
+            torque: f64::NAN,
+            power: f64::NAN,
+            ..steady()
+        };
+        history.push_with_dt(&nan_sample, 0.1);
+        assert!(history.numeric_value(Channel::Torque, &nan_sample).is_nan());
+        assert!(history.numeric_value(Channel::Power, &nan_sample).is_nan());
+
+        let recovered = Readout {
+            engine_time: 0.3,
+            torque: 80.0,
+            power: 40.0,
+            ..steady()
+        };
+        history.push_with_dt(&recovered, 0.1);
+        assert_eq!(history.numeric_value(Channel::Torque, &recovered), 80.0);
+        assert_eq!(history.numeric_value(Channel::Power, &recovered), 40.0);
+
+        // Engine clock rewind resets filter directly, and implicit-dt `push` uses Δengine_time.
+        let rewound = Readout {
+            engine_time: 0.05,
+            torque: 20.0,
+            power: 10.0,
+            ..steady()
+        };
+        history.push(&rewound);
+        assert_eq!(history.numeric_value(Channel::Torque, &rewound), 20.0);
+
+        let next_implicit = Readout {
+            engine_time: 0.15,
+            torque: 60.0,
+            power: 30.0,
+            ..steady()
+        };
+        history.push(&next_implicit);
+        assert!((history.numeric_value(Channel::Torque, &next_implicit) - 40.0).abs() < 1e-12);
     }
     #[test]
     fn the_power_is_kilowatts_not_watts() {

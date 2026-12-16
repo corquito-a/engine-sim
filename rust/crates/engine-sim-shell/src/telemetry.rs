@@ -138,7 +138,7 @@ impl Channel {
             Self::Torque => "TORQUE",
             Self::Power => "POWER",
             Self::Throttle => "THROTTLE",
-            Self::Flow => "EXHAUST FLOW",
+            Self::Flow => "EXHAUST OUTLET",
             Self::Dyno => "DYNO SWEEP",
             Self::Gear => "GEAR",
             Self::Speed => "VEHICLE SPEED",

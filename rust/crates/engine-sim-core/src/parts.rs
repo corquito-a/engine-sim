@@ -918,6 +918,377 @@ impl Default for ExhaustSystemParameters {
     }
 }
 
+/// Validity status for directional molar flow at the exhaust collector-to-atmosphere outlet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutletMeasurementStatus {
+    /// Valid accumulated measurement over one or more completed physics steps.
+    Valid,
+    /// Zero completed physics/fluid steps occurred during this interval.
+    ZeroSteps,
+    /// Outlet flow measurement is disabled.
+    Disabled,
+    /// A contributing transfer was non-finite or the directional sum overflowed.
+    NonFinite,
+}
+
+/// Validity status for donor-condition actual-volume accumulation (`dV = dn * R * T_donor / P_donor`).
+///
+/// Kept independent from [`OutletMeasurementStatus`] so invalid donor gas
+/// conditions mark actual volume unavailable without invalidating molar totals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutletVolumeStatus {
+    /// Valid donor-condition actual-volume accumulation across all transfers.
+    Valid,
+    /// Zero completed physics/fluid steps occurred during this interval.
+    ZeroSteps,
+    /// Outlet flow measurement is disabled.
+    Disabled,
+    /// Donor temperature or pressure was non-positive or non-finite for a nonzero transfer.
+    InvalidDonorState,
+    /// A transfer or accumulated actual volume was non-finite or overflowed.
+    NonFinite,
+}
+
+#[inline]
+fn canonical_zero(v: f64) -> f64 {
+    if v == 0.0 {
+        0.0
+    } else {
+        v
+    }
+}
+
+#[inline]
+fn finite_opt(v: f64) -> Option<f64> {
+    v.is_finite().then_some(canonical_zero(v))
+}
+
+/// Immutable completed-interval measurement at the `collector_to_atmosphere` exhaust outlet plane.
+///
+/// Sign convention is downstream-positive (`collector -> atmosphere` is forward;
+/// `atmosphere -> collector` is reverse). `forward_moles` and `reverse_moles` are
+/// nonnegative directional quantities integrated over the interval; net values are
+/// derived as `forward - reverse`.
+///
+/// Actual-volume totals (`m3`) are integrated per fluid substep using the pre-transfer
+/// donor gas conditions (`collector` for forward flow, `atmosphere` for reverse flow):
+/// `dV = dn * R * T_donor / P_donor`. This is a donor-condition actual-volume estimate,
+/// not a conserved-volume identity or spatial outlet velocity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OutletFlowMeasurement {
+    forward_moles: f64,
+    reverse_moles: f64,
+    forward_actual_m3: f64,
+    reverse_actual_m3: f64,
+    elapsed_simulation_s: f64,
+    molar_status: OutletMeasurementStatus,
+    volume_status: OutletVolumeStatus,
+}
+
+impl OutletFlowMeasurement {
+    pub fn zero_steps() -> Self {
+        Self {
+            forward_moles: f64::NAN,
+            reverse_moles: f64::NAN,
+            forward_actual_m3: f64::NAN,
+            reverse_actual_m3: f64::NAN,
+            elapsed_simulation_s: 0.0,
+            molar_status: OutletMeasurementStatus::ZeroSteps,
+            volume_status: OutletVolumeStatus::ZeroSteps,
+        }
+    }
+
+    pub fn disabled() -> Self {
+        Self {
+            forward_moles: f64::NAN,
+            reverse_moles: f64::NAN,
+            forward_actual_m3: f64::NAN,
+            reverse_actual_m3: f64::NAN,
+            elapsed_simulation_s: 0.0,
+            molar_status: OutletMeasurementStatus::Disabled,
+            volume_status: OutletVolumeStatus::Disabled,
+        }
+    }
+
+    pub fn molar_status(&self) -> OutletMeasurementStatus {
+        self.molar_status
+    }
+
+    pub fn volume_status(&self) -> OutletVolumeStatus {
+        self.volume_status
+    }
+
+    pub fn elapsed_simulation_s(&self) -> f64 {
+        self.elapsed_simulation_s
+    }
+
+    pub fn is_molar_valid(&self) -> bool {
+        self.molar_status == OutletMeasurementStatus::Valid
+            && self.elapsed_simulation_s.is_finite()
+            && self.elapsed_simulation_s > 0.0
+    }
+
+    pub fn is_volume_valid(&self) -> bool {
+        self.is_molar_valid() && self.volume_status == OutletVolumeStatus::Valid
+    }
+
+    pub fn forward_moles(&self) -> Option<f64> {
+        self.is_molar_valid()
+            .then_some(canonical_zero(self.forward_moles))
+    }
+
+    pub fn reverse_moles(&self) -> Option<f64> {
+        self.is_molar_valid()
+            .then_some(canonical_zero(self.reverse_moles))
+    }
+
+    pub fn net_moles(&self) -> Option<f64> {
+        self.is_molar_valid()
+            .then(|| finite_opt(self.forward_moles - self.reverse_moles))
+            .flatten()
+    }
+
+    pub fn net_molar_rate(&self) -> Option<f64> {
+        self.net_moles()
+            .and_then(|m| finite_opt(m / self.elapsed_simulation_s))
+    }
+
+    pub fn forward_actual_m3(&self) -> Option<f64> {
+        self.is_volume_valid()
+            .then_some(canonical_zero(self.forward_actual_m3))
+    }
+
+    pub fn reverse_actual_m3(&self) -> Option<f64> {
+        self.is_volume_valid()
+            .then_some(canonical_zero(self.reverse_actual_m3))
+    }
+
+    pub fn net_actual_m3(&self) -> Option<f64> {
+        self.is_volume_valid()
+            .then(|| finite_opt(self.forward_actual_m3 - self.reverse_actual_m3))
+            .flatten()
+    }
+
+    pub fn net_actual_m3_per_s(&self) -> Option<f64> {
+        self.net_actual_m3()
+            .and_then(|v| finite_opt(v / self.elapsed_simulation_s))
+    }
+
+    pub fn net_actual_litres_per_s(&self) -> Option<f64> {
+        self.net_actual_m3_per_s()
+            .and_then(|r| finite_opt(r * 1000.0))
+    }
+}
+
+/// Reusable directional flow accumulator starting from `+0.0` in chronological transfer order.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DirectionalFlowAccumulator {
+    forward_moles: f64,
+    reverse_moles: f64,
+    forward_actual_m3: f64,
+    reverse_actual_m3: f64,
+    molar_status: OutletMeasurementStatus,
+    volume_status: OutletVolumeStatus,
+}
+
+impl Default for DirectionalFlowAccumulator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DirectionalFlowAccumulator {
+    pub(crate) fn new() -> Self {
+        Self {
+            forward_moles: 0.0,
+            reverse_moles: 0.0,
+            forward_actual_m3: 0.0,
+            reverse_actual_m3: 0.0,
+            molar_status: OutletMeasurementStatus::Valid,
+            volume_status: OutletVolumeStatus::Valid,
+        }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    pub(crate) fn record(
+        &mut self,
+        downstream_signed_moles: f64,
+        forward_donor_t: f64,
+        forward_donor_p: f64,
+        reverse_donor_t: f64,
+        reverse_donor_p: f64,
+    ) {
+        if !downstream_signed_moles.is_finite() {
+            self.molar_status = OutletMeasurementStatus::NonFinite;
+            self.volume_status = OutletVolumeStatus::NonFinite;
+            return;
+        }
+        if downstream_signed_moles == 0.0 {
+            return;
+        }
+
+        if downstream_signed_moles > 0.0 {
+            if self.molar_status == OutletMeasurementStatus::Valid {
+                self.forward_moles += downstream_signed_moles;
+                if !self.forward_moles.is_finite() {
+                    self.molar_status = OutletMeasurementStatus::NonFinite;
+                }
+            }
+            if self.volume_status == OutletVolumeStatus::Valid {
+                Self::accumulate_volume(
+                    &mut self.forward_actual_m3,
+                    &mut self.volume_status,
+                    downstream_signed_moles,
+                    forward_donor_t,
+                    forward_donor_p,
+                );
+            }
+        } else {
+            let reverse_delta = -downstream_signed_moles;
+            if self.molar_status == OutletMeasurementStatus::Valid {
+                self.reverse_moles += reverse_delta;
+                if !self.reverse_moles.is_finite() {
+                    self.molar_status = OutletMeasurementStatus::NonFinite;
+                }
+            }
+            if self.volume_status == OutletVolumeStatus::Valid {
+                Self::accumulate_volume(
+                    &mut self.reverse_actual_m3,
+                    &mut self.volume_status,
+                    reverse_delta,
+                    reverse_donor_t,
+                    reverse_donor_p,
+                );
+            }
+        }
+    }
+
+    fn accumulate_volume(
+        target_m3: &mut f64,
+        volume_status: &mut OutletVolumeStatus,
+        positive_moles: f64,
+        donor_t: f64,
+        donor_p: f64,
+    ) {
+        if !donor_t.is_finite() || donor_t <= 0.0 || !donor_p.is_finite() || donor_p <= 0.0 {
+            *volume_status = OutletVolumeStatus::InvalidDonorState;
+            return;
+        }
+        let dv = positive_moles * constants::R * donor_t / donor_p;
+        if !dv.is_finite() {
+            *volume_status = OutletVolumeStatus::NonFinite;
+            return;
+        }
+        *target_m3 += dv;
+        if !target_m3.is_finite() {
+            *volume_status = OutletVolumeStatus::NonFinite;
+        }
+    }
+
+    pub(crate) fn merge(&mut self, other: &Self) {
+        self.molar_status =
+            match (self.molar_status, other.molar_status) {
+                (OutletMeasurementStatus::NonFinite, _)
+                | (_, OutletMeasurementStatus::NonFinite) => OutletMeasurementStatus::NonFinite,
+                (OutletMeasurementStatus::Disabled, _) | (_, OutletMeasurementStatus::Disabled) => {
+                    OutletMeasurementStatus::Disabled
+                }
+                (OutletMeasurementStatus::ZeroSteps, _)
+                | (_, OutletMeasurementStatus::ZeroSteps) => OutletMeasurementStatus::ZeroSteps,
+                (OutletMeasurementStatus::Valid, OutletMeasurementStatus::Valid) => {
+                    self.forward_moles += other.forward_moles;
+                    self.reverse_moles += other.reverse_moles;
+                    if self.forward_moles.is_finite() && self.reverse_moles.is_finite() {
+                        OutletMeasurementStatus::Valid
+                    } else {
+                        OutletMeasurementStatus::NonFinite
+                    }
+                }
+            };
+
+        self.volume_status = match (self.volume_status, other.volume_status) {
+            (OutletVolumeStatus::NonFinite, _) | (_, OutletVolumeStatus::NonFinite) => {
+                OutletVolumeStatus::NonFinite
+            }
+            (OutletVolumeStatus::Disabled, _) | (_, OutletVolumeStatus::Disabled) => {
+                OutletVolumeStatus::Disabled
+            }
+            (OutletVolumeStatus::ZeroSteps, _) | (_, OutletVolumeStatus::ZeroSteps) => {
+                OutletVolumeStatus::ZeroSteps
+            }
+            (OutletVolumeStatus::InvalidDonorState, _)
+            | (_, OutletVolumeStatus::InvalidDonorState) => OutletVolumeStatus::InvalidDonorState,
+            (OutletVolumeStatus::Valid, OutletVolumeStatus::Valid) => {
+                self.forward_actual_m3 += other.forward_actual_m3;
+                self.reverse_actual_m3 += other.reverse_actual_m3;
+                if self.forward_actual_m3.is_finite() && self.reverse_actual_m3.is_finite() {
+                    OutletVolumeStatus::Valid
+                } else {
+                    OutletVolumeStatus::NonFinite
+                }
+            }
+        };
+    }
+
+    pub(crate) fn finalize(self, elapsed_simulation_s: f64) -> OutletFlowMeasurement {
+        if !elapsed_simulation_s.is_finite() || elapsed_simulation_s <= 0.0 {
+            return OutletFlowMeasurement::zero_steps();
+        }
+        let molar_status = if self.molar_status == OutletMeasurementStatus::Valid
+            && (!self.forward_moles.is_finite() || !self.reverse_moles.is_finite())
+        {
+            OutletMeasurementStatus::NonFinite
+        } else {
+            self.molar_status
+        };
+        let volume_status = if molar_status != OutletMeasurementStatus::Valid
+            && self.volume_status == OutletVolumeStatus::Valid
+        {
+            match molar_status {
+                OutletMeasurementStatus::ZeroSteps => OutletVolumeStatus::ZeroSteps,
+                OutletMeasurementStatus::Disabled => OutletVolumeStatus::Disabled,
+                OutletMeasurementStatus::NonFinite => OutletVolumeStatus::NonFinite,
+                OutletMeasurementStatus::Valid => unreachable!(),
+            }
+        } else if self.volume_status == OutletVolumeStatus::Valid
+            && (!self.forward_actual_m3.is_finite() || !self.reverse_actual_m3.is_finite())
+        {
+            OutletVolumeStatus::NonFinite
+        } else {
+            self.volume_status
+        };
+
+        OutletFlowMeasurement {
+            forward_moles: if molar_status == OutletMeasurementStatus::Valid {
+                canonical_zero(self.forward_moles)
+            } else {
+                f64::NAN
+            },
+            reverse_moles: if molar_status == OutletMeasurementStatus::Valid {
+                canonical_zero(self.reverse_moles)
+            } else {
+                f64::NAN
+            },
+            forward_actual_m3: if volume_status == OutletVolumeStatus::Valid {
+                canonical_zero(self.forward_actual_m3)
+            } else {
+                f64::NAN
+            },
+            reverse_actual_m3: if volume_status == OutletVolumeStatus::Valid {
+                canonical_zero(self.reverse_actual_m3)
+            } else {
+                f64::NAN
+            },
+            elapsed_simulation_s,
+            molar_status,
+            volume_status,
+        }
+    }
+}
+
 /// `ExhaustSystem`
 pub struct ExhaustSystem {
     pub atmosphere: GasSystem,
@@ -935,6 +1306,8 @@ pub struct ExhaustSystem {
     pub index: i32,
 
     pub flow: f64,
+    outlet_accumulator: DirectionalFlowAccumulator,
+    outlet_measurement_enabled: bool,
 }
 
 impl ExhaustSystem {
@@ -982,7 +1355,24 @@ impl ExhaustSystem {
             velocity_decay: params.velocity_decay,
             index: -1,
             flow: 0.0,
+            outlet_accumulator: DirectionalFlowAccumulator::new(),
+            outlet_measurement_enabled: true,
         }
+    }
+
+    pub(crate) fn set_outlet_measurement_enabled(&mut self, enabled: bool) {
+        self.outlet_measurement_enabled = enabled;
+        self.outlet_accumulator.reset();
+    }
+
+    pub(crate) fn reset_outlet_accumulator(&mut self) {
+        self.outlet_accumulator.reset();
+    }
+
+    pub(crate) fn take_outlet_accumulator(&mut self) -> DirectionalFlowAccumulator {
+        let taken = self.outlet_accumulator;
+        self.outlet_accumulator.reset();
+        taken
     }
 
     /// `ExhaustSystem::process`
@@ -1004,7 +1394,31 @@ impl ExhaustSystem {
             k_flow: self.outlet_flow_rate,
         };
 
+        let pre_transfer = if self.outlet_measurement_enabled {
+            Some((
+                self.system.temperature(),
+                self.system.pressure(),
+                self.atmosphere.temperature(),
+                self.atmosphere.pressure(),
+            ))
+        } else {
+            None
+        };
+
         self.flow = GasSystem::flow(&mut self.atmosphere, &mut self.system, &flow_params);
+
+        if let Some((collector_t, collector_p, atmosphere_t, atmosphere_p)) = pre_transfer {
+            // `GasSystem::flow(&mut self.atmosphere, &mut self.system, ...)` transfers
+            // moles from atmosphere -> collector; downstream outlet convention
+            // (collector -> atmosphere positive) is therefore `-self.flow`.
+            self.outlet_accumulator.record(
+                -self.flow,
+                collector_t,
+                collector_p,
+                atmosphere_t,
+                atmosphere_p,
+            );
+        }
 
         self.system.dissipate_excess_velocity();
         self.system.update_velocity(dt, self.velocity_decay);
@@ -1221,5 +1635,86 @@ mod tests {
             ..Default::default()
         });
         assert!(exhaust.system.pressure().is_finite());
+    }
+
+    #[test]
+    fn directional_accumulator_separates_forward_reverse_and_volume_status() {
+        let mut acc = DirectionalFlowAccumulator::new();
+        // Zero transfer must not check or fail on zero donor state.
+        acc.record(0.0, 0.0, 0.0, 0.0, 0.0);
+        acc.record(-0.0, 0.0, 0.0, 0.0, 0.0);
+        // Forward transfer with valid collector donor conditions.
+        acc.record(2.0, 600.0, 200_000.0, 300.0, 100_000.0);
+        // Reverse transfer with valid atmosphere donor conditions.
+        acc.record(-0.5, 600.0, 200_000.0, 300.0, 100_000.0);
+
+        let m = acc.finalize(0.5);
+        assert_eq!(m.molar_status(), OutletMeasurementStatus::Valid);
+        assert_eq!(m.volume_status(), OutletVolumeStatus::Valid);
+        assert_eq!(m.forward_moles(), Some(2.0));
+        assert_eq!(m.reverse_moles(), Some(0.5));
+        assert_eq!(m.net_moles(), Some(1.5));
+        assert_eq!(m.net_molar_rate(), Some(3.0));
+        let expected_fwd_v = 2.0 * constants::R * 600.0 / 200_000.0;
+        let expected_rev_v = 0.5 * constants::R * 300.0 / 100_000.0;
+        assert!((m.forward_actual_m3().unwrap() - expected_fwd_v).abs() < 1e-12);
+        assert!((m.reverse_actual_m3().unwrap() - expected_rev_v).abs() < 1e-12);
+        assert!((m.net_actual_m3().unwrap() - (expected_fwd_v - expected_rev_v)).abs() < 1e-12);
+
+        // Invalid donor state on a nonzero transfer invalidates volume only, keeping molar valid.
+        let mut acc_bad_donor = DirectionalFlowAccumulator::new();
+        acc_bad_donor.record(1.25, 500.0, 0.0, 300.0, 100_000.0);
+        acc_bad_donor.record(0.75, 500.0, 100_000.0, 300.0, 100_000.0);
+        let bad = acc_bad_donor.finalize(2.0);
+        assert_eq!(bad.molar_status(), OutletMeasurementStatus::Valid);
+        assert_eq!(bad.volume_status(), OutletVolumeStatus::InvalidDonorState);
+        assert_eq!(bad.forward_moles(), Some(2.0));
+        assert_eq!(bad.net_molar_rate(), Some(1.0));
+        assert_eq!(bad.forward_actual_m3(), None);
+        assert_eq!(bad.net_actual_litres_per_s(), None);
+
+        // Non-finite transfer marks both molar and volume NonFinite.
+        let mut acc_nan = DirectionalFlowAccumulator::new();
+        acc_nan.record(1.0, 300.0, 100_000.0, 300.0, 100_000.0);
+        acc_nan.record(f64::NAN, 300.0, 100_000.0, 300.0, 100_000.0);
+        let nf = acc_nan.finalize(1.0);
+        assert_eq!(nf.molar_status(), OutletMeasurementStatus::NonFinite);
+        assert_eq!(nf.volume_status(), OutletVolumeStatus::NonFinite);
+        assert_eq!(nf.forward_moles(), None);
+        assert_eq!(nf.net_actual_litres_per_s(), None);
+    }
+
+    #[test]
+    fn exhaust_outlet_sign_is_downstream_positive_for_pressurized_collector() {
+        let mut exhaust = ExhaustSystem::new(&ExhaustSystemParameters {
+            length: 1.0,
+            collector_cross_section_area: 2e-3,
+            outlet_flow_rate: GasSystem::k_carb(500.0),
+            primary_tube_length: 0.5,
+            primary_flow_rate: GasSystem::k_carb(200.0),
+            velocity_decay: 0.5,
+            audio_volume: 1.0,
+            impulse_response: None,
+        });
+        // Pressurize collector above 1 atm -> gas flows collector -> atmosphere.
+        let volume = exhaust.system.volume();
+        exhaust.system.initialize(
+            units::pressure(2.0, units::ATM),
+            volume,
+            600.0,
+            Mix::DEFAULT,
+            5,
+        );
+        let t_before = exhaust.system.temperature();
+        let p_before = exhaust.system.pressure();
+        exhaust.process(1e-4);
+        assert!(exhaust.flow < 0.0, "GasSystem::flow transfers atm->sys");
+        let m = exhaust.take_outlet_accumulator().finalize(1e-4);
+        assert_eq!(m.molar_status(), OutletMeasurementStatus::Valid);
+        assert_eq!(m.forward_moles().unwrap(), -exhaust.flow);
+        assert_eq!(m.reverse_moles().unwrap(), 0.0);
+        let expected_v = (-exhaust.flow) * constants::R * t_before / p_before;
+        assert!((m.forward_actual_m3().unwrap() - expected_v).abs() < 1e-18);
+        assert!(m.net_actual_litres_per_s().unwrap() > 0.0);
     }
 }
