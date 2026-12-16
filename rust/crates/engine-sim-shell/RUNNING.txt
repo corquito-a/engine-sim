@@ -114,7 +114,13 @@ If a run exceeds its storage bound, the status states how many old points droppe
 
 The engine schematic reads the loaded bank/port configuration and live solver
 piston/rod positions. It is an exploded schematic, not a dimensional CAD drawing.
-Torque/power dials and plots preserve the solver's signed reaction values.
+Torque/power circular dials and displayed numeric readouts apply a display-only
+`RC = 0.1 s` low-pass filter (matching C++ `LoadSimulationCluster`), while raw
+`Readout` snapshots, plotted time histories, and stored dyno run curves preserve
+the simulator's raw signed values. Exhaust outlet flow (`EXHAUST OUTLET`)
+measures interval-integrated `collector_to_atmosphere` directional flow converted
+via pre-transfer donor-condition actual volume (`dV = dn * R * T_donor / P_donor`),
+reporting `NO DATA` when zero physics steps completed or donor state is invalid.
 The console scales uniformly with slate margins when needed so gauges stay round.
 1280x800 or larger is recommended; the keyboard reference remains permanently visible.
 

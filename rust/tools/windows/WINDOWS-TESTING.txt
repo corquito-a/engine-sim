@@ -375,18 +375,16 @@ These are startup/control transients, not validated steady-state power curves.
 - Dyno engagement: peak raw reaction torque about 3341 N.m / power 350 kW.
   Last second of that sweep: about 200..212 N.m, 64..77 kW at 3000..3492 RPM.
   Reaction torque during braking/acceleration is not a steady engine-output
-  measurement. The original C++ adds RC=0.1s gauge filtering; the shell currently
-  displays the source sensor without that additional presentation filter.
+  measurement.
 - Sixth selected from low road speed: last second about 34..38 km/h,
   1036..1185 RPM at full throttle. Successive upshifts reached sixth at about
   139..144 km/h; RPM varied 4309..6721 in the final second. Neither proves all
   engines/gears are correct or reproduces the user's exact control sequence.
-- Instantaneous runner volume estimate: roughly -302..+1801 L/s across cases;
-  even rest showed small transfer from initial gas conditions. This confirms
-  that the v0.1.5.2 runner snapshot is unsuitable as net exhaust-output flow.
-  A proper interval-integrated outlet measurement remains TODO. Do not clamp
-  negatives, take absolute values, or tune the solver to conceal the problem.
+- Historical runner-snapshot exhaust note: the pre-v0.3.1 per-runner instantaneous
+  snapshot (-302..+1801 L/s across cases) was replaced in v0.3.1 by
+  interval-integrated `collector_to_atmosphere` outlet flow (`OutletFlowMeasurement`)
+  plus display-only `RC = 0.1 s` gauge filtering for torque and power dials/readouts
+  while leaving raw `Readout`, time plots, and dyno captures untouched.
 
-Core physics and shell controls are unchanged since v0.1.5. Engine file, dyno
-state and shift sequence are still needed for the specific user report. No
-claim that the torque/power/load or net-flow issues are fixed is made here.
+Core physics, drivetrain math, and PCM audio remain bit-exact across this update;
+physical Windows hardware validation remains necessary for each release.

@@ -55,6 +55,21 @@ bin (`180`) so the dashboard renders `-180..+180 deg` centered on Overlap TDC.
 All solver ordering, fluid sub-step arithmetic, RNG draws, and audio DSP
 outputs remain untouched.
 
+### Collector-to-atmosphere outlet flow telemetry
+
+`parts.rs` and `simulator.rs` record interval-integrated directional molar
+transfers (`forward_moles`, `reverse_moles`, derived `net_moles`) and
+pre-transfer donor-condition actual-volume totals (`dV = dn * R * T_donor / P_donor`)
+at the `collector_to_atmosphere` exhaust outlet (`ExhaustSystem::process` with
+downstream-positive `-exhaust.flow`) as `OutletFlowMeasurement`, finalized at
+`Simulator::end_frame` using `interval_completed_steps * get_timestep()` and
+returning `ZeroSteps` (unavailable) when zero fluid steps completed or
+`Disabled` when `set_outlet_flow_measurement_enabled(false)` is active.
+`Simulator::get_total_exhaust_flow()`, chamber flow accessors, gas-solver math,
+physics/fluid sub-step ordering, RNG draws, and PCM audio output remain bit-exact
+unchanged (verified by opt-off invariance tests and unchanged `audio_sha` in
+golden fingerprints).
+
 ### Landed before this plan
 
 | what | where |

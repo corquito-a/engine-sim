@@ -560,7 +560,7 @@ impl Controller for HeadlessRenderer {
         let readout = Readout::from_simulator(simulator, engine_time)
             .driven(Driven::from(&self.controls))
             .with_fps(fps);
-        self.history.push(&readout);
+        self.history.push_with_dt(&readout, self.frame_time);
         self.history.update_cam_pressures(simulator);
         self.dashboard.schematic.update_pose(simulator);
         self.dashboard
@@ -722,6 +722,7 @@ fn run_session<H: ShellHost>(
         reported: Vec<engine_sim_shell::controls::Ignored>,
         notes: Vec<String>,
         frame_time: f64,
+        pace: bool,
     }
 
     impl Session {
@@ -795,14 +796,19 @@ fn run_session<H: ShellHost>(
 
             self.engine_time += steps as f64 * self.simulator.get_timestep();
 
+            let elapsed = self.animation_clock.elapsed().as_secs_f64();
+            let rc_dt = if self.pace {
+                elapsed.clamp(0.0, 0.25)
+            } else {
+                self.frame_time
+            };
             let fps = self.fps_tracker.tick();
             let readout = Readout::from_simulator(&self.simulator, self.engine_time)
                 .driven(Driven::from(&self.controls))
                 .with_fps(fps);
-            self.history.push(&readout);
+            self.history.push_with_dt(&readout, rc_dt);
             self.history.update_cam_pressures(&self.simulator);
             self.dashboard.schematic.update_pose(&self.simulator);
-            let elapsed = self.animation_clock.elapsed().as_secs_f64();
             let telemetry = &mut self.dashboard.telemetry;
             telemetry.advance_cover(readout.dyno, elapsed);
             self.animation_clock = std::time::Instant::now();
@@ -878,6 +884,7 @@ fn run_session<H: ShellHost>(
         reported: Vec::new(),
         notes,
         frame_time,
+        pace,
     };
     let mut native_profile = native_profile::NativeProfile::from_env()?;
     let surface = host.frame_surface();

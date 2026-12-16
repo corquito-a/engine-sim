@@ -910,7 +910,7 @@ impl Dashboard {
             130,
             373,
             70,
-            units.convert(Channel::Torque, r.torque),
+            units.convert(Channel::Torque, history.numeric_value(Channel::Torque, r)),
             -units.convert(
                 Channel::Torque,
                 self.telemetry.range(Channel::Torque, r, history),
@@ -927,7 +927,7 @@ impl Dashboard {
             352,
             373,
             70,
-            units.convert(Channel::Power, r.power),
+            units.convert(Channel::Power, history.numeric_value(Channel::Power, r)),
             -units.convert(
                 Channel::Power,
                 self.telemetry.range(Channel::Power, r, history),
@@ -1941,5 +1941,50 @@ mod tests {
             compact.draw(&mut f, &r, &with_cam);
             assert_ne!(f.xorshift(), 0);
         }
+    }
+
+    #[test]
+    fn torque_and_power_dials_render_rc_filtered_values_without_mutating_raw_readout() {
+        let d = Dashboard::new(1280, 800, Colours::default_palette());
+        let mut h = History::new(8);
+        let r0 = Readout {
+            engine_time: 0.0,
+            rpm: 3000.0,
+            redline: 7000.0,
+            torque: 100.0,
+            power: 50.0,
+            ..Default::default()
+        };
+        let r1 = Readout {
+            engine_time: 0.1,
+            rpm: 3000.0,
+            redline: 7000.0,
+            torque: 200.0,
+            power: 100.0,
+            ..Default::default()
+        };
+        h.push_with_dt(&r0, 0.1);
+        h.push_with_dt(&r1, 0.1);
+
+        let mut filtered_frame = Framebuffer::new(1280, 800);
+        d.draw(&mut filtered_frame, &r1, &h);
+
+        let mut raw_frame = Framebuffer::new(1280, 800);
+        d.draw(&mut raw_frame, &r1, &History::new(8));
+
+        let dial_band = |frame: &Framebuffer| -> Vec<u8> {
+            (295..450)
+                .flat_map(|y| {
+                    frame.pixels()[(y * 1280 + 50) * 4..(y * 1280 + 430) * 4]
+                        .iter()
+                        .copied()
+                })
+                .collect()
+        };
+        assert_ne!(
+            dial_band(&filtered_frame),
+            dial_band(&raw_frame),
+            "RC=0.1s filtered dials must visibly differ from raw step spike"
+        );
     }
 }

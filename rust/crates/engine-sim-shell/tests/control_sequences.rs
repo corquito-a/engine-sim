@@ -328,24 +328,33 @@ fn displayed_channels_use_live_sources_and_correct_engine_conventions() {
         r.fuel_used,
         sim.engine.get_total_volume_fuel_consumed() * 1000.
     );
-    let expected: f64 = sim
-        .engine
-        .chambers
-        .iter()
-        .map(|c| {
-            let n = c.last_timestep_exhaust_flow();
-            if n == 0. {
-                0.
-            } else {
-                n / sim.get_timestep()
-                    * engine_sim_core::constants::R
-                    * c.exhaust_runner_and_primary.temperature()
-                    / c.exhaust_runner_and_primary.pressure()
-                    * 1000.
-            }
-        })
-        .sum();
-    assert_eq!(r.exhaust_flow, expected);
+    // Before any completed physics steps, collector-to-atmosphere outlet flow is unavailable.
+    assert!(r.exhaust_flow.is_nan());
+    drop(t);
+
+    // After completed steps with pressurized exhaust collector, exhaust_flow matches
+    // the simulator's completed-interval collector_to_atmosphere rate (not chamber instantaneous flow).
+    let vol = sim.engine.exhausts[0].system.volume();
+    sim.engine.exhausts[0].system.initialize(
+        engine_sim_core::units::pressure(1.5, engine_sim_core::units::ATM),
+        vol,
+        600.0,
+        engine_sim_core::Mix::DEFAULT,
+        5,
+    );
+    sim.step(16);
+    let r_after = Readout::from_simulator(&sim, 16.0 * sim.get_timestep());
+    let expected = sim
+        .collector_to_atmosphere_outlet_flow()
+        .net_actual_litres_per_s()
+        .expect("completed steps should produce valid collector outlet flow");
+    assert_eq!(r_after.exhaust_flow, expected);
+    assert!(r_after.exhaust_flow > 0.0);
+
+    // Zero-step frame must immediately become unavailable (NaN), not retain stale flow.
+    sim.step(0);
+    let r_zero = Readout::from_simulator(&sim, 16.0 * sim.get_timestep());
+    assert!(r_zero.exhaust_flow.is_nan());
 }
 
 #[test]

@@ -58,7 +58,8 @@ pub use fuel::Fuel;
 pub use function::Function;
 pub use gas::{FlowParameters, GasSystem, Mix};
 pub use parts::{
-    Camshaft, ConnectingRod, Crankshaft, CylinderBank, CylinderHead, ExhaustSystem, Intake, Piston,
+    Camshaft, ConnectingRod, Crankshaft, CylinderBank, CylinderHead, ExhaustSystem, Intake,
+    OutletFlowMeasurement, OutletMeasurementStatus, OutletVolumeStatus, Piston,
 };
 pub use scs::{RigidBody, RigidBodySystem};
 pub use simulator::Simulator;

@@ -124,6 +124,10 @@ pub struct Simulator {
     /// inside `simulate_step_internal`, so those are one value, not nine reads.
     pub chamber_volumes: Vec<f64>,
 
+    outlet_measurement_enabled: bool,
+    interval_completed_steps: usize,
+    completed_outlet_flow: crate::parts::OutletFlowMeasurement,
+
     pub rng: Rng,
 }
 
@@ -171,6 +175,9 @@ impl Simulator {
             fluid_simulation_steps: 8,
             exhaust_flow_staging_buffer: Vec::new(),
             chamber_volumes: Vec::new(),
+            outlet_measurement_enabled: true,
+            interval_completed_steps: 0,
+            completed_outlet_flow: crate::parts::OutletFlowMeasurement::zero_steps(),
             audio_pipeline: None,
             pending_output: VecDeque::new(),
             rendered_samples: 0,
@@ -467,6 +474,7 @@ impl Simulator {
         self.rebuild_exhaust_delays(10000.0);
 
         self.initialize_synthesizer();
+        self.reset_outlet_interval();
     }
 
     /// `Simulator::initializeSynthesizer`
@@ -562,6 +570,7 @@ impl Simulator {
         self.simulation_start = Instant::now();
         self.current_iteration = 0;
         self.steps = 0;
+        self.reset_outlet_interval();
         if self.road_config.is_some() {
             self.road_meter = Default::default();
         }
@@ -611,6 +620,7 @@ impl Simulator {
         }
         self.current_iteration = 0;
         self.steps = steps;
+        self.reset_outlet_interval();
 
         for intake in self.engine.intakes.iter_mut() {
             intake.flow_rate = 0.0;
@@ -788,25 +798,31 @@ impl Simulator {
             self.engine.chambers[i].reset_last_timestep_intake_flow();
         }
 
-        let fluid_timestep = timestep / self.fluid_simulation_steps as f64;
+        if self.fluid_simulation_steps > 0 {
+            let fluid_timestep = timestep / self.fluid_simulation_steps as f64;
 
-        for _ in 0..self.fluid_simulation_steps {
-            for exhaust in self.engine.exhausts.iter_mut() {
-                exhaust.process(fluid_timestep);
+            for _ in 0..self.fluid_simulation_steps {
+                for exhaust in self.engine.exhausts.iter_mut() {
+                    exhaust.process(fluid_timestep);
+                }
+
+                for intake in self.engine.intakes.iter_mut() {
+                    intake.process(fluid_timestep);
+                    intake.flow_rate += intake.flow;
+                }
+
+                for j in 0..cylinder_count {
+                    self.engine.chambers[j].flow(
+                        fluid_timestep,
+                        self.chamber_volumes[j],
+                        &mut self.engine.intakes,
+                        &mut self.engine.exhausts,
+                    );
+                }
             }
 
-            for intake in self.engine.intakes.iter_mut() {
-                intake.process(fluid_timestep);
-                intake.flow_rate += intake.flow;
-            }
-
-            for j in 0..cylinder_count {
-                self.engine.chambers[j].flow(
-                    fluid_timestep,
-                    self.chamber_volumes[j],
-                    &mut self.engine.intakes,
-                    &mut self.engine.exhausts,
-                );
+            if self.outlet_measurement_enabled {
+                self.interval_completed_steps += 1;
             }
         }
 
@@ -1061,6 +1077,8 @@ impl Simulator {
 
     /// `Simulator::endFrame`
     pub fn end_frame(&mut self) {
+        self.finalize_outlet_interval();
+
         if self.engine.get_crankshaft_count() == 0 {
             return;
         }
@@ -1076,6 +1094,74 @@ impl Simulator {
         for intake in self.engine.intakes.iter_mut() {
             intake.flow_rate /= frame_timestep;
         }
+    }
+
+    fn reset_outlet_interval(&mut self) {
+        self.interval_completed_steps = 0;
+        self.completed_outlet_flow = if self.outlet_measurement_enabled {
+            crate::parts::OutletFlowMeasurement::zero_steps()
+        } else {
+            crate::parts::OutletFlowMeasurement::disabled()
+        };
+        for exhaust in self.engine.exhausts.iter_mut() {
+            exhaust.reset_outlet_accumulator();
+        }
+    }
+
+    fn finalize_outlet_interval(&mut self) {
+        let completed_steps = self.interval_completed_steps;
+        self.interval_completed_steps = 0;
+
+        if !self.outlet_measurement_enabled {
+            self.completed_outlet_flow = crate::parts::OutletFlowMeasurement::disabled();
+            for exhaust in self.engine.exhausts.iter_mut() {
+                exhaust.reset_outlet_accumulator();
+            }
+            return;
+        }
+
+        let timestep = self.get_timestep();
+        let elapsed_s = completed_steps as f64 * timestep;
+        if completed_steps == 0
+            || self.engine.exhausts.is_empty()
+            || !elapsed_s.is_finite()
+            || elapsed_s <= 0.0
+        {
+            self.completed_outlet_flow = crate::parts::OutletFlowMeasurement::zero_steps();
+            for exhaust in self.engine.exhausts.iter_mut() {
+                exhaust.reset_outlet_accumulator();
+            }
+            return;
+        }
+
+        let mut combined = crate::parts::DirectionalFlowAccumulator::new();
+        for exhaust in self.engine.exhausts.iter_mut() {
+            let acc = exhaust.take_outlet_accumulator();
+            combined.merge(&acc);
+        }
+        self.completed_outlet_flow = combined.finalize(elapsed_s);
+    }
+
+    /// Enables or disables collector-to-atmosphere outlet flow accumulation.
+    /// Disabling prevents per-substep donor reads and accumulation while
+    /// leaving physics, gas state, chamber flow, and audio unchanged.
+    pub fn set_outlet_flow_measurement_enabled(&mut self, enabled: bool) {
+        self.outlet_measurement_enabled = enabled;
+        for exhaust in self.engine.exhausts.iter_mut() {
+            exhaust.set_outlet_measurement_enabled(enabled);
+        }
+        self.reset_outlet_interval();
+    }
+
+    pub fn outlet_flow_measurement_enabled(&self) -> bool {
+        self.outlet_measurement_enabled
+    }
+
+    /// Returns the immutable completed-interval outlet flow measurement at the
+    /// `collector_to_atmosphere` plane from the most recently finished `end_frame`
+    /// (or `step`). Returns `ZeroSteps` when zero physics steps completed.
+    pub fn collector_to_atmosphere_outlet_flow(&self) -> crate::parts::OutletFlowMeasurement {
+        self.completed_outlet_flow
     }
 
     // ------------------------------------------------------------- telemetry
@@ -1661,5 +1747,116 @@ mod tests {
         assert!(sim.get_average_output_signal().is_nan());
         sim.step(4);
         assert_eq!(sim.current_iteration, 4);
+    }
+
+    #[test]
+    fn collector_outlet_flow_tracks_completed_steps_zero_steps_and_opt_off_invariance() {
+        let mut sim_on = build_single_cylinder_simulator();
+        let mut sim_off = build_single_cylinder_simulator();
+        sim_off.set_outlet_flow_measurement_enabled(false);
+        assert!(sim_on.outlet_flow_measurement_enabled());
+        assert!(!sim_off.outlet_flow_measurement_enabled());
+
+        // Initially ZeroSteps (unavailable, not zero).
+        let init = sim_on.collector_to_atmosphere_outlet_flow();
+        assert_eq!(
+            init.molar_status(),
+            crate::OutletMeasurementStatus::ZeroSteps
+        );
+        assert_eq!(init.net_moles(), None);
+        assert_eq!(init.net_actual_litres_per_s(), None);
+
+        // Pressurize exhaust collector slightly so collector -> atmosphere flow is nonzero.
+        let vol = sim_on.engine.exhausts[0].system.volume();
+        sim_on.engine.exhausts[0].system.initialize(
+            units::pressure(1.5, units::ATM),
+            vol,
+            600.0,
+            crate::gas::Mix::DEFAULT,
+            5,
+        );
+        sim_off.engine.exhausts[0].system.initialize(
+            units::pressure(1.5, units::ATM),
+            vol,
+            600.0,
+            crate::gas::Mix::DEFAULT,
+            5,
+        );
+
+        sim_on.set_starter_enabled(true);
+        sim_off.set_starter_enabled(true);
+
+        // Run identical partial interval (`start_frame` requests more steps than executed).
+        assert!(sim_on.start_frame(0.01));
+        assert!(sim_off.start_frame(0.01));
+        for _ in 0..15 {
+            assert!(sim_on.simulate_step());
+            assert!(sim_off.simulate_step());
+        }
+        sim_on.end_frame();
+        sim_off.end_frame();
+
+        let meas = sim_on.collector_to_atmosphere_outlet_flow();
+        assert_eq!(meas.molar_status(), crate::OutletMeasurementStatus::Valid);
+        assert_eq!(meas.volume_status(), crate::OutletVolumeStatus::Valid);
+        // Elapsed duration reflects the 15 completed steps, NOT the requested 0.01 s frame.
+        assert!((meas.elapsed_simulation_s() - 15.0 * sim_on.get_timestep()).abs() < 1e-12);
+        assert!(meas.forward_moles().unwrap() > 0.0);
+        assert!(meas.net_actual_litres_per_s().unwrap() > 0.0);
+
+        // Disabled mode reports Disabled and produces bitwise-identical physics/audio state.
+        let meas_off = sim_off.collector_to_atmosphere_outlet_flow();
+        assert_eq!(
+            meas_off.molar_status(),
+            crate::OutletMeasurementStatus::Disabled
+        );
+        assert_eq!(meas_off.net_moles(), None);
+        assert_eq!(
+            sim_on.engine.exhausts[0].system.pressure().to_bits(),
+            sim_off.engine.exhausts[0].system.pressure().to_bits()
+        );
+        assert_eq!(
+            sim_on.engine.exhausts[0].flow.to_bits(),
+            sim_off.engine.exhausts[0].flow.to_bits()
+        );
+        assert_eq!(
+            sim_on.get_total_exhaust_flow().to_bits(),
+            sim_off.get_total_exhaust_flow().to_bits()
+        );
+        assert_eq!(
+            sim_on.exhaust_flow_staging_buffer,
+            sim_off.exhaust_flow_staging_buffer
+        );
+
+        // A zero-step frame must become ZeroSteps and must NOT retain stale measurement.
+        sim_on.step(0);
+        let after_zero = sim_on.collector_to_atmosphere_outlet_flow();
+        assert_eq!(
+            after_zero.molar_status(),
+            crate::OutletMeasurementStatus::ZeroSteps
+        );
+        assert_eq!(after_zero.net_actual_litres_per_s(), None);
+    }
+
+    #[test]
+    fn collector_outlet_elapsed_time_never_multiplies_by_exhaust_count() {
+        let mut sim = build_single_cylinder_simulator();
+        let extra = ExhaustSystem::new(&ExhaustSystemParameters {
+            length: 1.0,
+            collector_cross_section_area: 2e-3,
+            outlet_flow_rate: GasSystem::k_carb(500.0),
+            primary_tube_length: 0.5,
+            primary_flow_rate: GasSystem::k_carb(200.0),
+            velocity_decay: 0.5,
+            audio_volume: 1.0,
+            impulse_response: None,
+        });
+        sim.engine.exhausts.push(extra);
+        sim.exhaust_flow_staging_buffer.resize(2, 0.0);
+
+        sim.step(12);
+        let m = sim.collector_to_atmosphere_outlet_flow();
+        assert_eq!(m.molar_status(), crate::OutletMeasurementStatus::Valid);
+        assert!((m.elapsed_simulation_s() - 12.0 * sim.get_timestep()).abs() < 1e-12);
     }
 }
