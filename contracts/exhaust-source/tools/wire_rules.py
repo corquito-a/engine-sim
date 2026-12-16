@@ -1,7 +1,8 @@
 """Small executable rule examples, not a binary codec. Binary64 arithmetic required."""
 import math
 
-PI=float.fromhex("0x1.921fb54442eeap+1")
+# Option C nearest IEEE-754 binary64 PI (replaces legacy 0x1.921fb54442eeap+1).
+PI=float.fromhex("0x1.921fb54442d18p+1")
 
 def time_tolerance(a,b,h):
     if not all(math.isfinite(x) for x in (a,b,h)) or h<=0:raise ValueError('Invalid time inputs')

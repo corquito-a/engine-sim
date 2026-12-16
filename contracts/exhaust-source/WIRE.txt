@@ -179,11 +179,13 @@ Let theta be crankshafts[0].get_angle(bodies) at the end of mechanical integrati
   cycle_phase_rad = wrap(-theta, 4*pi)
   crank_angle_rad = wrap(-theta, 2*pi)
   rpm = -omega * (60 / (2*pi))
-For THIS engine-sim mapping, pi denotes the solver's historical fixed binary64
-constant 3.14159265359 = 0x1.921fb54442eeap+1. It differs from mathematical pi by
-about2.06946e-13. Preserve that exact mapping, not a platform math-library pi; never
-change engine physics to make the exporter match a different constant. All angle
-bounds in this proposal use that P constant. This preserves solver cycle wrapping.
+For THIS engine-sim mapping, pi denotes the solver's fixed binary64 constant
+3.141592653589793 = 0x1.921fb54442d18p+1 (nearest IEEE-754 binary64 to mathematical
+pi, and 60 / (2*pi) paired with solver rpm = (2*pi)/60 after Option C adoption;
+prior historical baseline used 3.14159265359 = 0x1.921fb54442eeap+1 and 0.104719755).
+Preserve that exact mapping matching the C++ and Rust solvers rather than substituting
+an unaligned constant. All angle bounds in this proposal use that PI constant,
+preserving solver cycle wrapping.
 wrap uses floating remainder, adds period if negative, maps result>=period to +0.0
 (rounding at the boundary), and canonicalises zero to +0.0. Both phase fields thus
 share origin/orientation; crank is cycle modulo one turn. Negative omega has positive

@@ -94,10 +94,8 @@ impl Layout {
         };
         self.count += 1;
     }
-    pub fn modal(&self, settings: bool, debug: bool, recent_count: Option<usize>) -> Option<Tile> {
-        let (sx, sy, w, h) = if debug {
-            (490, 110, 480, 160)
-        } else if settings {
+    pub fn modal(&self, settings: bool, recent_count: Option<usize>) -> Option<Tile> {
+        let (sx, sy, w, h) = if settings {
             (390, 210, 500, 340)
         } else if let Some(count) = recent_count {
             (1010, 72, 250, (count.max(1).min(8) * 26) as i32)
@@ -208,7 +206,6 @@ impl Dashboard {
         );
         if let Some(tile) = layout.modal(
             self.telemetry.settings.is_some(),
-            false,
             self.telemetry
                 .recent_open
                 .then_some(self.telemetry.recent.len()),
@@ -231,7 +228,10 @@ impl Dashboard {
             self.telemetry.cancel_pointer();
             return vec![];
         }
-        if p.pressed && p.y < 36 && p.x >= self.width as i32 - 154 {
+        if p.pressed
+            && p.y < 36
+            && (self.width as i32 - 154..self.width as i32 - 122).contains(&p.x)
+        {
             self.telemetry.collapsed = !self.telemetry.collapsed;
             self.telemetry.cancel_pointer();
             return vec![];
@@ -357,7 +357,7 @@ mod tests {
     #[test]
     fn modal_is_readable_and_fits_the_minimum_window() {
         let layout = Layout::new(640, 480, false, 0);
-        let tile = layout.modal(true, false, None).unwrap();
+        let tile = layout.modal(true, None).unwrap();
         assert_eq!((tile.w, tile.h), (500, 340));
         assert!(tile.x >= 0 && tile.y >= 36 && tile.y + tile.h <= 456);
     }

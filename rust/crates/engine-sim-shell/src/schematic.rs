@@ -60,7 +60,6 @@ fn mul(a: Point, s: f64) -> Point {
 }
 impl Schematic {
     pub fn from_simulator(sim: &Simulator) -> Self {
-        let _pi_scope = engine_sim_core::constants::PiScope::enter(sim.corrected_pi());
         let banks = sim
             .engine
             .banks

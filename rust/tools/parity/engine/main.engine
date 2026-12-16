@@ -4,13 +4,13 @@ E,cylinder_count,4
 E,crankshaft_count,1
 E,exhaust_system_count,1
 E,intake_count,1
-E,displacement,3f6420ea68d6a5a5
-E,redline,4085456d60e94ee3
+E,displacement,3f6420ea68d6a431
+E,redline,4085456d6151b37f
 E,starter_torque,4057ba0fec872751
-E,starter_speed,404a2e107746887a
-E,dyno_min_speed,405a2e107746887a
-E,dyno_max_speed,4085456d60e94ee3
-E,dyno_hold_step,4024f1a6c5d206c8
+E,starter_speed,404a2e1077c7044e
+E,dyno_min_speed,405a2e1077c7044e
+E,dyno_max_speed,4085456d6151b37f
+E,dyno_hold_step,4024f1a6c638d03e
 E,simulation_frequency,40d3880000000000
 E,initial_noise,3ff0000000000000
 E,initial_jitter,3fe0000000000000
@@ -24,7 +24,7 @@ E,fuel_burning_efficiency_randomness,3fe0000000000000
 E,fuel_low_efficiency_attenuation,3fe3333333333333
 E,fuel_max_turbulence_effect,4000000000000000
 E,fuel_max_dilution_effect,4024000000000000
-E,ignition_advance,3fdbecde5da117ae
+E,ignition_advance,3fdbecde5da115a9
 E,crank0_throw,3fa4395810624dd3
 E,crank0_moment_of_inertia,3fc77514d8bb53ba
 E,crank0_flywheel_mass,401b333333333333
@@ -91,7 +91,7 @@ E,intake0_plenum_area,3f60624dd2f1a9fc
 E,intake0_velocity_decay,3ff0000000000000
 E,exhaust0_length,3fe0000000000000
 E,exhaust0_primary_tube_length,3ff04189374bc6a8
-E,exhaust0_collector_area,3f809a9206930be1
+E,exhaust0_collector_area,3f809a9206930aae
 E,exhaust0_velocity_decay,3ff0000000000000
 E,exhaust0_audio_volume,3f847ae147ae147b
 E,exhaust0_impulse_response,es/sound-library/new/minimal_muffling_02.wav

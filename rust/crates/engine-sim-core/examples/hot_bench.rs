@@ -203,28 +203,28 @@ fn main() {
     }
 
     println!("# state kernels, on a system holding real momentum");
-    bench!("pressure", 9, 400_000, |i| { a.pressure() });
-    bench!("dynamic_pressure", 9, 400_000, |i| {
+    bench!("pressure", 9, 400_000, |_i| { a.pressure() });
+    bench!("dynamic_pressure", 9, 400_000, |_i| {
         a.dynamic_pressure(1.0, 0.0)
     });
-    bench!("temperature", 9, 400_000, |i| { a.temperature() });
-    bench!("bulk_kinetic_energy", 9, 400_000, |i| {
+    bench!("temperature", 9, 400_000, |_i| { a.temperature() });
+    bench!("bulk_kinetic_energy", 9, 400_000, |_i| {
         a.bulk_kinetic_energy()
     });
-    bench!("speed of sound c()", 9, 400_000, |i| { a.c() });
+    bench!("speed of sound c()", 9, 400_000, |_i| { a.c() });
 
     // The exchange itself, alternating direction so the momentum keeps moving,
     // and the dissipate that `Chamber::flow` calls after every exchange.
     let mut pair_a = a.clone();
     let mut pair_b = b.clone();
     let mut dissipating = a.clone();
-    bench!("GasSystem::flow (per call, both ways)", 9, 200_000, |i| {
+    bench!("GasSystem::flow (per call, both ways)", 9, 200_000, |_i| {
         let value = GasSystem::flow(&mut pair_a, &mut pair_b, &params);
         GasSystem::flow(&mut pair_b, &mut pair_a, &params);
         value
     });
 
-    bench!("dissipate_excess_velocity", 9, 400_000, |i| {
+    bench!("dissipate_excess_velocity", 9, 400_000, |_i| {
         dissipating.dissipate_excess_velocity();
         dissipating.state().e_k
     });

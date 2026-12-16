@@ -22,19 +22,19 @@ live Rust simulation/audio stream, not recordings. Native ignition and starter
 mouse positions were separately tested at idle throttle: the engine continued
 running at approximately 785 RPM after releasing the starter.
 
-The panel contains independent checkboxes:
+The panel contains the opt-in experiment checkbox:
 
 - **B — delay uses simulation frequency.** Corrects the exhaust delay's sample
   count while retaining the existing 343 m/s acoustic model.
-- **C — corrected core PI (PI-only).** Uses nearest-f64 π for core calculations
-  and script-native geometry generation, rebuilding initialized geometry/DSP.
-  It deliberately retains script-authored angle literals and the separate
-  legacy RPM coefficient, matching the previous PI-only experiment. This is
-  not the proposed future coherent PI+RPM migration.
 
-Select neither for the legacy baseline, either individually, or both together.
+(The former **C — corrected core PI (PI-only)** experiment toggle has been retired
+following Option C adoption: nearest binary64 π (`3.141592653589793`), derived
+`(2*π)/60` RPM, and coherent `deg` are permanently active across core, scripts,
+and matched C++ headers.)
+
+Select or deselect B (`Apply & restart` is required before changes take effect).
 **Select all** and **Select none** modify the pending selection. Nothing changes
-in the running engine until **Apply & restart** is clicked. Applied B/C state
+in the running engine until **Apply & restart** is clicked. Applied B state
 and pending-change status are displayed separately. The native application
 prepares a complete replacement first; a failed rebuild retains the old engine
 and applied profile and reports the error. A successful apply resets engine,
@@ -45,20 +45,15 @@ Dyno run controls remain in their existing location. Only implemented, testable
 experiments are exposed; additional options should follow the same independent
 selection/staged-apply pattern, not a mutually exclusive mode selector.
 
-## Numerical isolation
+## Numerical isolation (historical note)
 
-Legacy constants remain the default. A safe thread-local PI scope chooses the
-operational value during construction and individual simulator calls. Each
-simulator captures its own PI convention; nested scopes restore the previous
-one, including on unwinding. Guards are not Send. Audio jobs carry the PI
-convention explicitly to the rendering worker. No process-global mutable
-numerical setting or unsafe code was introduced.
-
-The immutable legacy `PI` and `DEG` constants remain available for compatibility.
-Code using lower-level core objects directly, outside a simulator boundary,
-should enter the intended `PiScope` explicitly. Native frame-level readouts and
-engine preparation do so. No API silently changes all simulators on a thread.
-The experiment is opt-in, not approval of a permanent numerical migration.
+Prior to Option C adoption, legacy constants (`3.14159265359` and `0.104719755`)
+were the default and a thread-local `PiScope` isolated the opt-in PI-only
+experiment. Option C permanently promotes nearest-`f64` π and `(2*π)/60` RPM
+to compile-time constants (`constants::PI`, `constants::RPM_COEFF`, `units::DEG`)
+across `engine-sim-core`, `es/constants/`, and `include/`, removing runtime
+`PiScope` / `corrected_pi` switching while preserving `LEGACY_PI` and
+`LEGACY_RPM_COEFF` constants and historical test records for provenance.
 
 ## Validation
 
@@ -121,10 +116,11 @@ timeout 25s rust/target/release/examples/core_trace 20000 > build/debug-delay/co
 rust/tools/check-windows-code.sh
 ```
 
-The capture example runs fixed five-second profiles, writes only into ignored
-`build/debug-delay/`, and additionally checks async PCM for the C profiles.
-Files are named `legacy`, `corrected` (B), `C`, and `BC`. For interactive
-Linux-hosted review, the live Rust bridge (`rust/tools/live-debug-preview/README.md`)
+Files were historically named `legacy`, `corrected` (B), `C`, and `BC`.
+Following Option C adoption (`PiScope` / `corrected_pi` toggle C removed),
+`debug_audio_probe` writes `default` (Option C baseline) and `B`
+(Option C + B delay rate), and checks sync vs async PCM on each profile.
+For interactive Linux-hosted review, the live Rust bridge (`rust/tools/live-debug-preview/README.md`)
 drives the real Debug panel and live simulator directly. Hosted Windows
 release/CI checks verify compilation, offscreen/GDI window creation, and
 controls, while physical sound-card playback and interactive desktop listening
@@ -237,3 +233,22 @@ PR `#157` (`96ffa94`) and shipped in `v0.3.0` (`49104051996`).
   `v0.3.0` (`96ffa94`); any future numerical migration still includes
   `docs/angular-numerics-validation-plan.md` P6 desktop verification before
   adoption.
+
+## Option C angular numerics adoption update
+
+Following P0–P5 validation (`docs/angular-numerics-validation-plan.md`), Option C
+(nearest IEEE-754 `f64` π = `3.141592653589793` and coherent
+`RPM_COEFF = (2.0 * PI) / 60.0`) was adopted across `engine-sim-core`,
+`es/constants/`, and C++ `include/`:
+
+- The temporary `PiScope` / `corrected_pi` runtime toggle and UI checkbox C
+  were removed from `simulator.rs`, `audio.rs`, `debug_panel.rs`,
+  `engine_loader.rs`, `telemetry.rs`, `dashboard.rs`, `schematic.rs`, `main.rs`,
+  `RUNNING.txt`, `debug_audio_probe.rs`, `live_debug_bridge.rs`, and
+  `rust/tools/live-debug-preview/`.
+- Experiment `B` (`corrected_exhaust_delay` — configured simulation frequency
+  instead of hardcoded `10000.0` Hz on exhaust delay initialization) remains intact
+  as the single opt-in Debug experiment (`legacy` vs `corrected`).
+- Native Windows x64 runtime execution and physical speaker listening remain
+  `Untested` in the Linux sandbox (Windows shell/tests pass Linux-hosted
+  `check-windows-code.sh --tests`).

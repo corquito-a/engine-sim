@@ -121,7 +121,6 @@ fn actual_litres_per_second(moles: f64, dt: f64, temperature: f64, pressure: f64
 impl Readout {
     /// Reads one frame's worth of state. Nothing here advances the simulation.
     pub fn from_simulator(simulator: &Simulator, engine_time: f64) -> Self {
-        let _pi_scope = engine_sim_core::constants::PiScope::enter(simulator.corrected_pi());
         let (gear, gear_count, clutch) = simulator
             .transmission
             .lock()
@@ -1353,7 +1352,11 @@ mod tests {
         }
         .driven(driven);
         assert!(folded.dyno && folded.dyno_hold && !folded.starter);
-        assert_eq!(folded.dyno_rpm, 3000.0, "to the last place the units allow");
+        assert_eq!(
+            folded.dyno_rpm, driven.dyno_rpm,
+            "to the last place the units allow"
+        );
+        assert!((folded.dyno_rpm - 3000.0).abs() < 1e-12);
         assert_eq!(folded.rpm, 4200.0, "and nothing else moved");
     }
 

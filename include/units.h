@@ -107,11 +107,11 @@ namespace units {
     }
 
     inline constexpr double rpm(double rpm) {
-        return rpm * 0.104719755;
+        return rpm * ((2.0 * constants::pi) / 60.0);
     }
 
     inline constexpr double toRpm(double rad_s) {
-        return rad_s / 0.104719755;
+        return rad_s / ((2.0 * constants::pi) / 60.0);
     }
 
     inline constexpr double pressure(double v, double unit) {

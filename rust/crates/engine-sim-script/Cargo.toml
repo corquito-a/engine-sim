@@ -11,11 +11,12 @@ path = "src/lib.rs"
 
 # No external dependencies: the .mr front end has to stay buildable offline and
 # be verifiable bit-for-bit against the original piranha sources. `engine-sim-core`
-# is this workspace's own port of the engine, and the only reason the front end
-# needs it is that two of `es_script`'s node classes compute their value with
-# `GasSystem` (`k_28inH2O` and `k_carb`).
+# is this workspace's own port of the engine (for `GasSystem`), and
+# `engine-sim-maths` provides cross-platform transcendental parity (`powf`, `acos`,
+# `cos`) for generated cam profiles.
 [dependencies]
 engine-sim-core = { path = "../engine-sim-core" }
+engine-sim-maths = { path = "../engine-sim-maths" }
 
 # `graph_dump --app-state` prints what the application shell derives from a
 # script's settings, which is `engine-sim-app`'s job. The cycle is through a dev

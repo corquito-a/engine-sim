@@ -131,7 +131,7 @@ Definitions used: international pound = 0.45359237 kg, standard gravity = 9.8066
 
 The shell's imperial telemetry already uses the more precise torque, horsepower and PSI coefficients (`rust/crates/engine-sim-shell/src/telemetry.rs`). Thus input/core and display conversion conventions differ. These small errors warrant consistency work, not claims of large physical gains.
 
-Previously measured: legacy PI differs from nearest f64 π by 2.06946e-13; the independent RPM factor is 0.104719755 rather than approximately 0.10471975511965977. The earlier PI-only test showed nonlinear sensitivity, so even tiny coefficient changes require the staged validation rather than blanket golden replacement.
+Previously measured: legacy PI (`3.14159265359`, now retained as `LEGACY_PI`) differs from nearest f64 π by 2.06946e-13; the historical RPM factor is 0.104719755 (`LEGACY_RPM_COEFF`) rather than approximately 0.10471975511965977 (`RPM_COEFF = (2.0 * PI) / 60.0`). Option C (`docs/angular-numerics-validation-plan.md`) subsequently validated and promoted nearest binary64 `PI` and coherent `RPM_COEFF` across C++, script, and Rust, updating `tools/audit-numerical-constants.py` to check both active and legacy constants.
 
 ## Conventions or model assumptions — not automatically bad constants
 

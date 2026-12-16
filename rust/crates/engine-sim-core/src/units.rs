@@ -3,8 +3,8 @@
 //! The original is a set of `constexpr` scaling factors plus trivial
 //! `constexpr` conversions. They are dimensionless multipliers applied to
 //! `double`, so the port is a straight 1:1 mapping into `f64` constants and
-//! `const fn`s. Keeping them `const` (not `static`) means they are usable in
-//! const contexts exactly like the C++ originals.
+//! conversion functions. Angular conversions ([`DEG`], [`deg`], [`rpm`],
+//! [`to_rpm`]) derive coherently from [`crate::constants::PI`].
 //!
 //! ```
 //! use engine_sim_core::units;
@@ -100,6 +100,11 @@ pub const MJ: f64 = J * 1_000_000.0;
 pub const RAD: f64 = 1.0;
 pub const DEG: f64 = RAD * (constants::PI / 180.0);
 
+/// Degree-to-radian conversion coherent with [`constants::PI`].
+pub const fn deg() -> f64 {
+    DEG
+}
+
 /// `units::AirMolecularMass` — kg/mol.
 pub const AIR_MOLECULAR_MASS: f64 = mass(28.97, G) / MOL;
 
@@ -118,11 +123,11 @@ pub const fn torque(v: f64, unit: f64) -> f64 {
 }
 
 pub const fn rpm(rpm: f64) -> f64 {
-    rpm * 0.104719755
+    rpm * constants::RPM_COEFF
 }
 
 pub const fn to_rpm(rad_s: f64) -> f64 {
-    rad_s / 0.104719755
+    rad_s / constants::RPM_COEFF
 }
 
 pub const fn pressure(v: f64, unit: f64) -> f64 {

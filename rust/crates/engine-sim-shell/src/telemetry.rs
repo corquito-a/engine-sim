@@ -347,7 +347,6 @@ enum Drag {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Experiments {
     pub corrected_delay: bool,
-    pub corrected_pi: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -366,7 +365,6 @@ pub struct Telemetry {
     pub recent_open: bool,
     pub debug_open: bool,
     pub corrected_exhaust_delay: bool,
-    pub corrected_pi: bool,
     pub applied_experiments: Experiments,
     apply_experiments: Option<Experiments>,
     recent_requested: Option<String>,
@@ -415,7 +413,6 @@ impl Default for Telemetry {
             recent_open: false,
             debug_open: false,
             corrected_exhaust_delay: false,
-            corrected_pi: false,
             applied_experiments: Experiments::default(),
             apply_experiments: None,
             recent_requested: None,
@@ -511,7 +508,6 @@ impl Telemetry {
     pub fn selected_experiments(&self) -> Experiments {
         Experiments {
             corrected_delay: self.corrected_exhaust_delay,
-            corrected_pi: self.corrected_pi,
         }
     }
     pub fn take_experiment_request(&mut self) -> Option<Experiments> {

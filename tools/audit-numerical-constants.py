@@ -28,7 +28,10 @@ def main():
                    (units, 'pub const MMOL: f64 = MOL / 1000.0;'),
                    (units, 'pub const LBF: f64 = N * 4.44822;'),
                    (units, 'pub const HP: f64 = 745.699872 * W;'),
-                   (units, 'pub const SCFM: f64 = 0.002641 * LBMOL / MINUTE;')]
+                   (units, 'pub const SCFM: f64 = 0.002641 * LBMOL / MINUTE;'),
+                   (units, 'pub const DEG: f64 = RAD * (constants::PI / 180.0);'),
+                   (units, 'rpm * constants::RPM_COEFF'),
+                   (constants, 'pub const RPM_COEFF: f64 = (2.0 * PI) / 60.0;')]
     for text, expression in expressions:
         if expression not in text:
             raise ValueError('Re-audit changed source: ' + expression)
@@ -60,8 +63,12 @@ def main():
         implied_t = D('101325') * foot**3 / (gas_r * mol_per_ft3)
         print(f'SCFM implied standard temperature at 1 atm: {implied_t:.16f} K')
     pi = float(literal(constants, 'PI'))
-    print('PI legacy minus nearest f64:', pi - math.pi)
-    print('RPM legacy minus 2*pi/60:', .104719755 - 2*math.pi/60)
+    legacy_pi = float(literal(constants, 'LEGACY_PI'))
+    legacy_rpm = float(literal(constants, 'LEGACY_RPM_COEFF'))
+    print('PI active minus nearest f64:', pi - math.pi)
+    print('PI legacy minus nearest f64:', legacy_pi - math.pi)
+    print('RPM active minus 2*pi/60:', ((2.0 * pi) / 60.0) - (2.0 * math.pi / 60.0))
+    print('RPM legacy minus 2*pi/60:', legacy_rpm - 2 * math.pi / 60)
     # This is a grid diagnostic, not a supremum bound or an executable core test.
     def erf_fit(x):
         return 1 - (1 / (1 + .278393*x + .230389*x*x + .000972*x**3 + .078108*x**4))**4

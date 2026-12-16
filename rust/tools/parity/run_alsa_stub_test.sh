@@ -6,6 +6,7 @@ set -euo pipefail
 # `-EPIPE` recovery, `--wav`, and open-failure behavior without audio hardware.
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+source "$(dirname "$0")/toolchain.sh"
 WORK="${WORK:-${TMPDIR:-/tmp}/engine-sim-alsa-stub}"
 mkdir -p "$WORK"
 if [[ "${KEEP_WORK:-0}" != "1" ]]; then
@@ -155,7 +156,7 @@ echo "$ERR_OUT" | grep -q "No such device (stub)"
 # 3. Verify --device + --keys under a PTY restores terminal and closes ALSA
 if command -v script > /dev/null 2>&1; then
     rm -f "$LOG"
-    ( sleep 0.3; printf '\x03'; sleep 0.2 ) | script -qec \
+    ( sleep 1.0; printf '\x03'; sleep 0.2 ) | script -qec \
         "ALSA_STUB_LOG=$LOG LD_LIBRARY_PATH=$WORK $BIN $ROOT/assets/main.mr --search $ROOT/es --search $ROOT/assets --device --keys --seconds 5" \
         /dev/null >/dev/null 2>&1 || true
     grep -q '^open:default:0$' "$LOG"

@@ -32,6 +32,7 @@ use engine_sim_core::fuel::{Fuel, FuelParameters};
 use engine_sim_core::function::Function;
 use engine_sim_core::units::THOU;
 use engine_sim_core::units::{G, KG, KJ, L};
+use engine_sim_maths::Maths;
 
 use std::collections::BTreeMap;
 
@@ -523,8 +524,8 @@ impl Program {
                     // Check before allocation or looping, including enormous i32 requests.
                     let total = self.checked_sample_writes(count)?;
                     let angle = duration / 4.0;
-                    let s = (2.0 * 50.0 * THOU / lift).powf(1.0 / gamma) - 1.0;
-                    let k = s.acos() / angle;
+                    let s = Maths::powf(2.0 * 50.0 * THOU / lift, 1.0 / gamma) - 1.0;
+                    let k = Maths::acos(s) / angle;
                     let extents = pi() / k;
                     let step = extents / (steps as f64 - 5.0);
 
@@ -560,7 +561,7 @@ impl Program {
                             let value = if x >= extents {
                                 0.0
                             } else {
-                                lift * (0.5 + 0.5 * (k * x).cos()).powf(gamma)
+                                lift * Maths::powf(0.5 + 0.5 * Maths::cos(k * x), gamma)
                             };
 
                             if !x.is_finite() || !value.is_finite() {

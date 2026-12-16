@@ -1,7 +1,16 @@
 //! Port of `include/constants.h`.
 
-/// `constants::pi`
-pub const PI: f64 = 3.14159265359;
+/// `constants::pi` (`Option C` coherent binary64 nearest `std::f64::consts::PI`, `0x4009_21fb_5444_2d18`).
+pub const PI: f64 = 3.141592653589793;
+
+/// Historical upstream C++ `constants::pi` literal (`Variant A` legacy baseline, `0x4009_21fb_5444_2eea`).
+pub const LEGACY_PI: f64 = 3.14159265359;
+
+/// Nearest-`f64` `PI`-derived RPM-to-rad/s coefficient (`Option C`, `(2.0 * PI) / 60.0`).
+pub const RPM_COEFF: f64 = (2.0 * PI) / 60.0;
+
+/// Historical upstream C++ RPM-to-rad/s coefficient (`Variant A` / `Variant B`, `include/units.h`).
+pub const LEGACY_RPM_COEFF: f64 = 0.104719755;
 
 /// Universal gas constant, J/(mol·K) — `constants::R`
 pub const R: f64 = 8.31446261815324;
@@ -12,62 +21,30 @@ pub const ROOT_2: f64 = 1.414213562373095048801688724209698078569671875376948073
 /// `constants::e`
 pub const E: f64 = 2.71828182845904523536028747135266249775724709369995;
 
-// The immutable legacy constant above remains the parity/default convention.
-// Opt-in experiments are scoped to an owning simulator, never process-global.
-std::thread_local! {
-    static CORRECTED_PI: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+pub const fn pi() -> f64 {
+    PI
 }
 
-pub fn pi() -> f64 {
-    if corrected_pi_active() {
-        std::f64::consts::PI
-    } else {
-        PI
-    }
+pub const fn rpm_coeff() -> f64 {
+    RPM_COEFF
 }
 
-pub fn corrected_pi_active() -> bool {
-    CORRECTED_PI.with(|v| v.get())
-}
-
-/// Restores the calling thread's convention, including during unwinding.
-/// Not Send: a guard must be dropped on the thread where it was entered.
-pub struct PiScope {
-    previous: bool,
-    _thread: std::marker::PhantomData<std::rc::Rc<()>>,
-}
-
-impl PiScope {
-    pub fn enter(corrected: bool) -> Self {
-        let previous = CORRECTED_PI.with(|v| v.replace(corrected));
-        Self {
-            previous,
-            _thread: std::marker::PhantomData,
-        }
-    }
-}
-
-impl Drop for PiScope {
-    fn drop(&mut self) {
-        CORRECTED_PI.with(|v| v.set(self.previous));
-    }
+pub const fn deg_rad() -> f64 {
+    PI / 180.0
 }
 
 #[cfg(test)]
-mod scope_tests {
+mod tests {
     use super::*;
+
     #[test]
-    fn scopes_restore_on_return_and_panic() {
-        assert_eq!(pi().to_bits(), PI.to_bits());
-        {
-            let _scope = PiScope::enter(true);
-            assert_eq!(pi().to_bits(), std::f64::consts::PI.to_bits());
-            let _ = std::panic::catch_unwind(|| {
-                let _scope = PiScope::enter(false);
-                panic!("test restoration");
-            });
-            assert_eq!(pi().to_bits(), std::f64::consts::PI.to_bits());
-        }
-        assert_eq!(pi().to_bits(), PI.to_bits());
+    fn coherent_constants_match_expected_binary64_bits() {
+        assert_eq!(PI.to_bits(), std::f64::consts::PI.to_bits());
+        assert_eq!(pi().to_bits(), 0x4009_21fb_5444_2d18);
+        assert_eq!(RPM_COEFF.to_bits(), ((2.0 * PI) / 60.0).to_bits());
+        assert_eq!(rpm_coeff().to_bits(), 0x3fba_cee9_f37b_ebd5);
+        assert_eq!(deg_rad().to_bits(), (PI / 180.0).to_bits());
+        assert_eq!(LEGACY_PI.to_bits(), 0x4009_21fb_5444_2eea);
+        assert_eq!(LEGACY_RPM_COEFF.to_bits(), 0x3fba_cee9_f2f8_5a9a);
     }
 }
