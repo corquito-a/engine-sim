@@ -86,7 +86,9 @@ reference in docs/dashboard-f1 is not the native executable.
 Click ignition or dyno to toggle; hold the starter button to crank. The striped
 dyno cover stays open while engaged. Keyboard controls continue to work.
 
-Load Engine opens a native .mr picker. The filename selector lists up to eight
+Load Engine opens a native .mr picker (including standalone `public node main`
+engine scripts such as `assets\engines\atg-video-1\*.mr` and
+`assets\engines\atg-video-2\*.mr`). The filename selector lists up to eight
 recent successful loads in this session. A replacement is fully built before
 the old engine is discarded; errors/cancellation retain the old engine. New
 engines start in neutral, ignition off, starter released and dyno off. Release
@@ -122,6 +124,9 @@ measures interval-integrated `collector_to_atmosphere` directional flow converte
 via pre-transfer donor-condition actual volume (`dV = dn * R * T_donor / P_donor`),
 reporting `NO DATA` when zero physics steps completed or donor state is invalid.
 The console scales uniformly with slate margins when needed so gauges stay round.
+High-RPM engines (`>= 8000` RPM redlines) automatically scale the RPM dial ticks
+and place the dyno PEAK footer without label collisions, while CW/CCW starter
+spin polarity and signed dyno torque/power remain intact.
 1280x800 or larger is recommended; the keyboard reference remains permanently visible.
 
 WINDOW SIZE AND READABILITY

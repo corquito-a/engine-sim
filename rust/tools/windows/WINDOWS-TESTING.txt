@@ -28,9 +28,9 @@ use its controls while it runs. Wait for the result path to print, then return
 the ZIP from build/windows-test/ (review privacy notes before sharing).
 
 All equivalent flags use lowercase double-dash names:
-  --root, --exe, --output, --baseline, --build, --test-source, --quick,
-  --native, --native-sync, --native-seconds, --trace, --zip, --repeats,
-  --benchmark-frames.
+  --root, --exe, --output, --baseline, --script, --build, --test-source,
+  --quick, --native, --native-sync, --native-seconds, --trace, --zip,
+  --repeats, --benchmark-frames.
 
 Examples:
   py -3 test_engine_sim.py --native --native-seconds 60 --trace --zip
@@ -105,6 +105,7 @@ PARAMETERS
 -Exe <path>             Specific executable (default ZIP root or rust/target/release).
 -Output <new directory> Explicit NEW result directory. Existing paths are refused.
 -Baseline <result dir>  Compare deterministic file SHA-256 and stage timings.
+-Script <path.mr>       Engine script relative to -Root or absolute path (default assets/main.mr).
 -Quick                 One-second scenarios, no stage benchmarks/repeat tests.
 -Repeats 1..5           Pipeline benchmark repetitions (default 3).
 -BenchmarkFrames 10..180  Pipeline measured frames/case (default 60), plus warmup.
@@ -385,6 +386,11 @@ These are startup/control transients, not validated steady-state power curves.
   interval-integrated `collector_to_atmosphere` outlet flow (`OutletFlowMeasurement`)
   plus display-only `RC = 0.1 s` gauge filtering for torque and power dials/readouts
   while leaving raw `Readout`, time plots, and dyno captures untouched.
+- v0.3.2 release additions (merged from PR #163): direct `public node main`
+  `.mr` loading (`assets/engines/atg-video-{1,2}/*.mr`) in shell and CLI,
+  CW/CCW dyno spin polarity preservation and signed torque/power reporting,
+  high-RPM (`>= 8000` RPM) F1 dial/footer layout fixes, and `--script` / `-Script`
+  support in the Windows validation harnesses and `rolling_road_probe.exe`.
 
 Core physics, drivetrain math, and PCM audio remain bit-exact across this update;
 physical Windows hardware validation remains necessary for each release.
