@@ -159,7 +159,7 @@ impl Readout {
             engine_time,
             limiter_active: simulator.engine.ignition.rev_limit_timer > 0.,
             rpm: simulator.engine.get_rpm(&simulator.solver.bodies),
-            redline: simulator.engine.redline,
+            redline: units::to_rpm(simulator.engine.redline),
             throttle: 1. - simulator.engine.get_throttle(),
             speed: if simulator
                 .solver
@@ -1332,6 +1332,50 @@ mod tests {
         assert_eq!(red_zone(-1.0, 8000.0), 0.0);
         assert_eq!(red_zone(f64::NAN, 8000.0), 0.0);
         assert_eq!(red_zone(7800.0, 8000.0), 0.975);
+    }
+
+    #[test]
+    fn readout_from_simulator_reports_redline_in_rpm_not_rad_s() {
+        use std::sync::Arc;
+        use engine_sim_core::{
+            drivetrain::{Transmission, Vehicle},
+            engine::Engine,
+            fuel::{Fuel, FuelParameters},
+            function::Function,
+            ignition::IgnitionModule,
+        };
+        let fuel = Arc::new(Fuel::new(FuelParameters {
+            molecular_mass: 0.114,
+            energy_density: 4.4e7,
+            density: 750.0,
+            turbulence_to_flame_speed_ratio: Arc::new(Function::new(4, 0.0)),
+            molecular_afr: 12.5,
+            burning_efficiency_randomness: 0.0,
+            max_burning_efficiency: 0.9,
+            max_dilution_effect: 10.0,
+            max_turbulence_effect: 10.0,
+            low_efficiency_attenuation: 1.0,
+        }));
+        let mut sim = Simulator::new(
+            Engine::new(
+                "redline".into(),
+                fuel,
+                Arc::new(Function::new(4, 0.0)),
+                IgnitionModule::new(0, Arc::new(Function::new(4, 0.0)), 600.0, 0.5),
+            ),
+            Vehicle::default(),
+            Transmission::default(),
+        );
+        sim.engine.redline = units::rpm(11_000.0);
+        let readout = Readout::from_simulator(&sim, 0.0);
+        assert!((readout.redline - 11_000.0).abs() < 1e-9);
+        assert_eq!(rev_scale(readout.redline), 11_000.0);
+        assert_eq!(red_zone(readout.redline, rev_scale(readout.redline)), 1.0);
+
+        sim.engine.redline = units::rpm(8_400.0);
+        let honda = Readout::from_simulator(&sim, 0.0);
+        assert!((honda.redline - 8_400.0).abs() < 1e-9);
+        assert_eq!(rev_scale(honda.redline), 9_000.0);
     }
 
     #[test]

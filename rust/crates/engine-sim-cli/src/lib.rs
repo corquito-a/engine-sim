@@ -68,8 +68,8 @@ the engine runs on its own; --no-starter and --no-ignition turn those off.
 Writes nothing unless --wav or --csv is given; the audio is rendered either way,
 because the synthesizer draws from the same random sequence as combustion.
 
-The dynamometer's torque is the constraint's reaction, so it is negative while the
-engine drives it: `--dyno 3000` reports the engine's output as -torque.
+The dynamometer reports positive torque and power when the engine drives it
+forward against its load (and negative when motoring or pushed backwards).
 ";
 
 /// What the command line asked for.
@@ -446,13 +446,29 @@ pub fn search_paths(options: &Options) -> Vec<&str> {
 }
 
 /// Resolve the script and run it: the front end half of `loadScript`.
+///
+/// Standalone scripts like `assets/engines/atg-video-*/*.mr` define a
+/// parameterless `node main` without invoking it at top level. When top-level
+/// execution builds no engine and the entry script defines such a `main`, invoke
+/// it automatically (preserving `engine-sim-script` parity for direct calls).
 pub fn load(options: &Options, search: &[&str]) -> Result<Program, String> {
-    let mut program =
-        resolve::program(&options.script, search).map_err(|error| format!("{}", error))?;
+    let graph = resolve::load_graph(&options.script, search)
+        .map_err(|error| format!("{}", error))?;
+    let mut program = resolve::compile_graph(&graph);
 
     program
         .execute()
         .map_err(|message| format!("the script failed: {}", message))?;
+
+    if !program.has_published_engine() && resolve::has_zero_arg_main(&graph) {
+        let mut with_main = graph;
+        resolve::append_main_call(&mut with_main);
+        let mut invoked = resolve::compile_graph(&with_main);
+        invoked
+            .execute()
+            .map_err(|message| format!("the script failed: {}", message))?;
+        return Ok(invoked);
+    }
 
     Ok(program)
 }
@@ -486,6 +502,22 @@ pub fn build(program: &mut Program, options: &Options) -> Result<Simulator, Stri
     simulator.engine.ignition.enabled = options.ignition;
 
     if let Some(rpm) = options.dyno {
+        // `Dynamometer::calculate` chooses spin sign from `v_theta < 0` vs `>= 0`.
+        // From a cold stationary crank (`v_theta == 0`), bias it toward the
+        // engine's intended starter rotation so CW engines (`starter_speed >= 0`)
+        // do not get dragged backwards (CCW) at t = 0.
+        let spin_sign = if simulator.engine.starter_speed < 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
+        for crank in &simulator.engine.crankshafts {
+            if let Some(body) = simulator.solver.bodies.get_mut(crank.body.get()) {
+                if body.v_theta == 0.0 {
+                    body.v_theta = spin_sign * 1e-6;
+                }
+            }
+        }
         simulator.set_dyno_enabled(true);
         simulator.set_dyno_hold(true);
         simulator.set_dyno_rotation_speed(units::rpm(rpm));
@@ -721,6 +753,14 @@ pub enum DynoState {
     /// The keys engaged it without the hold: the speed climbed through the run,
     /// so the number below is where it finished rather than where it started.
     Sweeping(f64),
+    /// A sweep completed (for example, auto-disengaged past redline) with
+    /// recorded peak torque and power.
+    Swept {
+        peak_torque_nm: f64,
+        peak_torque_rpm: f64,
+        peak_power_kw: f64,
+        peak_power_rpm: f64,
+    },
 }
 
 pub fn summary(simulator: &Simulator, options: &Options, run: &Run) -> String {
@@ -740,18 +780,19 @@ pub fn summary_of(simulator: &Simulator, options: &Options, run: &Run, dyno: Dyn
         .fold(f64::INFINITY, f64::min);
     let rpm_max = run.rows.iter().map(|row| row.rpm).fold(0.0, f64::max);
 
-    // The dynamometer's torque is the reaction on the crankshaft, so the engine's
-    // own output is its negation. The first frames are skipped: the filter fills
-    // from zero and the very first constraint impulse is enormous.
+    // `get_filtered_dyno_torque()` and `get_dyno_power()` already follow positive-
+    // output convention when the engine drives the dyno forward. Skip the first
+    // few startup frames where the filter ramps up from zero or spin-up spikes.
     let settled = (run.rows.len() / 4).min(8);
-    let output_torque = |row: &Row| -row.torque;
+    let output_torque = |row: &Row| row.torque;
+    let output_power = |row: &Row| row.power;
     let torque = run.rows[settled..]
         .iter()
         .map(output_torque)
         .fold(0.0, f64::max);
     let power = run.rows[settled..]
         .iter()
-        .map(|row| -row.power)
+        .map(output_power)
         .fold(0.0, f64::max);
 
     let mut text = String::new();
@@ -781,21 +822,28 @@ pub fn summary_of(simulator: &Simulator, options: &Options, run: &Run, dyno: Dyn
     match dyno {
         // A held dyno sits at one speed, so its peak over the window is the whole
         // story. A swept one moves through the run and the torque it measures is
-        // the load at each speed, not a curve anyone can read off a maximum --
-        // there the last sample is the honest number, and the summary says so
-        // rather than printing a peak that a sweep with negative torque turns into
-        // `-0.0 Nm`.
+        // the load at each speed -- there the last sample is the active value,
+        // while a completed sweep reports the captured peak torque and power.
         DynoState::Held(rpm) => text.push_str(&format!(
             "dyno      holding {rpm:.0} rpm: peak {torque:.1} Nm ({:.1} kW), \
 final {:.1} Nm ({:.1} kW)\n",
             power / units::KW,
             run.rows.last().map(output_torque).unwrap_or(0.0),
-            run.rows.last().map(|row| -row.power).unwrap_or(0.0) / units::KW,
+            run.rows.last().map(output_power).unwrap_or(0.0) / units::KW,
         )),
         DynoState::Sweeping(rpm) => text.push_str(&format!(
             "dyno      sweeping to {rpm:.0} rpm: final {:.1} Nm ({:.1} kW)\n",
             run.rows.last().map(output_torque).unwrap_or(0.0),
-            run.rows.last().map(|row| -row.power).unwrap_or(0.0) / units::KW,
+            run.rows.last().map(output_power).unwrap_or(0.0) / units::KW,
+        )),
+        DynoState::Swept {
+            peak_torque_nm,
+            peak_torque_rpm,
+            peak_power_kw,
+            peak_power_rpm,
+        } => text.push_str(&format!(
+            "dyno      sweep complete: peak {peak_torque_nm:.1} Nm @ {peak_torque_rpm:.0} rpm, \
+{peak_power_kw:.1} kW @ {peak_power_rpm:.0} rpm\n",
         )),
         DynoState::Off => text.push_str(
             "dyno      not engaged (--dyno <rpm> holds the engine and fills torque/power)\n",
@@ -1047,6 +1095,45 @@ mod tests {
             timing_line(&opts, &run).as_deref(),
             Some("timing,1,882,0.125000")
         );
+    }
+
+    #[test]
+    fn dyno_hold_preserves_cw_and_ccw_starter_spin_polarity() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let es_dir = root.join("es").to_string_lossy().into_owned();
+        let assets_dir = root.join("assets").to_string_lossy().into_owned();
+
+        for (rel, expect_cw) in [
+            ("assets/engines/atg-video-1/04_hayabusa.mr", true),
+            ("assets/engines/atg-video-1/05_honda_vtec.mr", false),
+        ] {
+            let script = root.join(rel);
+            let opts = Options {
+                script: script.to_string_lossy().into_owned(),
+                search: vec![es_dir.clone(), assets_dir.clone()],
+                seconds: 0.2,
+                throttle: 1.0,
+                dyno: Some(3000.0),
+                async_audio: false,
+                ..Default::default()
+            };
+            let search_refs = [es_dir.as_str(), assets_dir.as_str()];
+            let mut program = load(&opts, &search_refs).unwrap();
+            let mut sim = build(&mut program, &opts).unwrap();
+            assert_eq!(
+                sim.engine.is_spinning_cw(&sim.solver.bodies),
+                expect_cw,
+                "{rel} initial spin direction mismatch"
+            );
+            let mut sink = Collector::default();
+            let mut controller = NoController;
+            let _run = simulate(&mut sim, &opts, &mut sink, &mut controller);
+            assert_eq!(
+                sim.engine.is_spinning_cw(&sim.solver.bodies),
+                expect_cw,
+                "{rel} spin direction flipped after simulate"
+            );
+        }
     }
 }
 

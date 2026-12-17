@@ -366,6 +366,12 @@ class Harness:
     def __init__(self, options):
         self.options = options
         self.root = options.root.resolve()
+        raw_script = getattr(options, "script", None) or "assets/main.mr"
+        self.script = (
+            (self.root / raw_script).resolve()
+            if not Path(raw_script).is_absolute()
+            else Path(raw_script).resolve()
+        )
         self.output = options.output.resolve()
         self.results, self.failures, self.skips = [], [], []
         self.artifacts, self.audio, self.telemetry = [], [], []
@@ -474,7 +480,7 @@ class Harness:
         self.scenarios()
 
     def scenarios(self):
-        common = [str(self.root / "assets/main.mr"), "--search", str(self.root / "es"), "--search", str(self.root / "assets"),
+        common = [str(self.script), "--search", str(self.root / "es"), "--search", str(self.root / "assets"),
                   "--headless", "--frames", "600", "--seconds", "1" if self.options.quick else "6", "--timing", "--width", "960", "--height", "540"]
         for scenario, arguments in SCENARIOS.items():
             for mode in ("sync", "async"):
@@ -545,7 +551,7 @@ class Harness:
                 recording = bool(result and result["exitCode"] == 0 and not result["timedOut"])
                 if not recording:
                     self.failures.append("WPR did not start; inspect elevation/existing session. No recording was cancelled.")
-            command = [str(self.root / "assets/main.mr"), "--search", str(self.root / "es"), "--search", str(self.root / "assets"), "--width", "1280", "--height", "800"]
+            command = [str(self.script), "--search", str(self.root / "es"), "--search", str(self.root / "assets"), "--width", "1280", "--height", "800"]
             if self.options.native_sync:
                 command.append("--no-async-audio")
             self.run_case("native", self.exe, command, self.options.native_seconds + 15, env=env, resize_stress=getattr(self.options,"resize_stress",False))
@@ -670,6 +676,7 @@ def bounded_int(low, high):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--script", default="assets/main.mr", help="Engine script relative to --root or absolute path")
     for name in ("root", "exe", "output", "baseline"):
         parser.add_argument("--" + name, type=Path)
     for name in ("build", "test-source", "quick", "native", "native-sync", "trace", "zip", "resize-stress"):
@@ -688,6 +695,9 @@ def parse_args(argv=None):
     opts.root = opts.root.resolve()
     if not (opts.root / "assets/main.mr").is_file() or not (opts.root / "es").is_dir():
         parser.error("--root must contain assets/main.mr and es/")
+    resolved_script = Path(opts.script) if Path(opts.script).is_absolute() else (opts.root / opts.script)
+    if not resolved_script.is_file():
+        parser.error(f"Missing script: {resolved_script}")
     if opts.output is None:
         opts.output = opts.root / "build/windows-test" / (time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6])
     opts.output = opts.output.resolve()

@@ -28,9 +28,15 @@ def png(rgba, width, height):
 
 
 class Bridge:
-    def __init__(self):
+    def __init__(self, script=None):
         binary = ROOT / 'rust/target/release/examples/live_debug_bridge'
-        self.process = subprocess.Popen([str(binary)], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        command = [str(binary)]
+        if script:
+            p = Path(script)
+            if p.is_file():
+                script = str(p.resolve())
+            command.extend(['--script', str(script)])
+        self.process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.lock = threading.Lock()
         self.buffer = bytearray()
 
@@ -107,7 +113,11 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == '__main__':
-    BRIDGE = Bridge()
+    import argparse
+    parser = argparse.ArgumentParser(description='Live native-Rust preview server.')
+    parser.add_argument('--script', default=None, help='Path to .mr engine script (default: assets/main.mr)')
+    args = parser.parse_args()
+    BRIDGE = Bridge(script=args.script)
     try:
         print('Live Rust simulator ready on 0.0.0.0:8080', flush=True)
         ThreadingHTTPServer(('0.0.0.0', 8080), Handler).serve_forever()

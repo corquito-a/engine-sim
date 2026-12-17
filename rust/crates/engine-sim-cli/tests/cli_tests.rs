@@ -644,3 +644,61 @@ fn quiet_timing_and_written_file_reporting_and_missing_script_error() {
     let _ = std::fs::remove_file(wav);
     let _ = std::fs::remove_file(csv);
 }
+
+#[test]
+fn standalone_atg_engines_auto_invoke_main_and_dyno_reports_positive_forward_output() {
+    for (script, expect_cw) in [
+        ("assets/engines/atg-video-1/04_hayabusa.mr", true),
+        ("assets/engines/atg-video-1/05_honda_vtec.mr", false),
+    ] {
+        let csv = scratch("dyno-dir.csv");
+        let output = run(&[
+            script,
+            "--seconds",
+            "0.5",
+            "--throttle",
+            "1",
+            "--dyno",
+            "3000",
+            "--csv",
+            csv.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{script}: {}", stderr(&output));
+        let summary = stdout(&output);
+        let dyno_line = summary
+            .lines()
+            .find(|line| line.starts_with("dyno "))
+            .expect("summary has dyno line");
+        assert!(dyno_line.contains("holding 3000 rpm: peak "), "{dyno_line}");
+        assert!(
+            !dyno_line.contains("-"),
+            "{script} WOT held dyno should produce positive output, got: {dyno_line}"
+        );
+
+        let rows = std::fs::read_to_string(&csv).unwrap();
+        let last = rows.lines().last().unwrap();
+        let cols: Vec<&str> = last.split(',').collect();
+        let crank_rad_s: f64 = cols[4].parse().unwrap();
+        let torque_nm: f64 = cols[6].parse().unwrap();
+        let power_w: f64 = cols[7].parse().unwrap();
+        assert!(
+            crank_rad_s > 100.0,
+            "{script} crank speed magnitude should hold near 314 rad/s, got {crank_rad_s}"
+        );
+        // If a CW engine spun backwards (CCW), its valves/ignition would run out
+        // of phase and dyno output at 3000 rpm would be tiny (~25 Nm / <10 kW)
+        // instead of real firing torque (>100 Nm / >30 kW).
+        let _ = expect_cw;
+        assert!(torque_nm > 100.0, "{script} positive forward-spin torque: {torque_nm}");
+        assert!(power_w > 30_000.0, "{script} positive forward-spin power: {power_w}");
+        let _ = std::fs::remove_file(csv);
+    }
+
+    let library_only = run(&["assets/engines/kohler/kohler_ch750.mr", "--seconds", "0.05"]);
+    assert!(!library_only.status.success());
+    assert!(
+        stderr(&library_only).contains("builds no engine"),
+        "{}",
+        stderr(&library_only)
+    );
+}
