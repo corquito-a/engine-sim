@@ -1264,6 +1264,11 @@ impl Program {
         }
     }
 
+    /// Whether an unconsumed engine publication is ready to build.
+    pub fn has_published_engine(&self) -> bool {
+        self.published_engine.is_some()
+    }
+
     /// Borrow the publication for fallible setup preflight without transferring
     /// ownership. Failed execution and already-consumed state are checked here
     /// and by the transfer path consistently.

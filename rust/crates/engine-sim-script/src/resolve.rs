@@ -9,7 +9,7 @@
 //! `piranha::Path`), because that is what decides which key a unit is filed
 //! under.
 
-use crate::ir::{Statement, Unit};
+use crate::ir::{Direction, Node, Statement, Token, Unit};
 use crate::parser::{parse_unit, ParseError};
 use crate::program::Program;
 
@@ -63,10 +63,64 @@ pub fn load(root: &str, search_paths: &[&str]) -> Result<Vec<Unit>, LoadError> {
 ///
 /// Resolution needs the second half: `IrCompilationUnit::resolveNodeDefinition`
 /// walks `m_importStatements` and follows `IrImportStatement::getUnit()`.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct LoadedGraph {
     pub units: Vec<Unit>,
     pub imports: Vec<Vec<String>>,
+}
+
+/// Compile a pre-loaded import graph into an unexecuted [`Program`].
+pub fn compile_graph(graph: &LoadedGraph) -> Program {
+    let mut arena = crate::lower::Arena::lower(&graph.units);
+    arena.set_rules(crate::builtin_types::Rules::EngineSim);
+    arena.link_imports(&graph.imports);
+    arena.resolve_all_definitions();
+    arena.check_circular_definitions_all();
+    arena.expand_all();
+
+    Program::new(arena.build_graph())
+}
+
+/// True when the root unit defines a zero-argument `node main` and does not
+/// already instantiate `main()` at top level (the `assets/engines/atg-video-*`
+/// standalone convention).
+pub fn has_zero_arg_main(graph: &LoadedGraph) -> bool {
+    let Some(root) = graph.units.first() else {
+        return false;
+    };
+    let defines_main = root.statements.iter().any(|stmt| {
+        matches!(
+            stmt,
+            Statement::Definition(def)
+                if def.name.data == "main"
+                    && !def.is_inline
+                    && !def.defines_builtin
+                    && def
+                        .ports
+                        .iter()
+                        .all(|p| p.direction == Direction::Output || p.default_value.is_some())
+        )
+    });
+    let invokes_main = root.statements.iter().any(|stmt| {
+        matches!(
+            stmt,
+            Statement::Node(node)
+                if node.type_name.data == "main" && node.library.data.is_empty()
+        )
+    });
+    defines_main && !invokes_main
+}
+
+/// Append a top-level `main()` node instantiation to the root unit.
+pub fn append_main_call(graph: &mut LoadedGraph) {
+    if let Some(root) = graph.units.first_mut() {
+        root.statements.push(Statement::Node(Node::new(
+            Token::new("main"),
+            Token::unspecified(),
+            Token::unspecified(),
+            Vec::new(),
+        )));
+    }
 }
 
 /// The whole front end in one call: load `entry` and everything it imports,
@@ -78,15 +132,7 @@ pub struct LoadedGraph {
 /// lives here rather than in each of them.
 pub fn program(entry: &str, search_paths: &[&str]) -> Result<Program, LoadError> {
     let graph = load_graph(entry, search_paths)?;
-
-    let mut arena = crate::lower::Arena::lower(&graph.units);
-    arena.set_rules(crate::builtin_types::Rules::EngineSim);
-    arena.link_imports(&graph.imports);
-    arena.resolve_all_definitions();
-    arena.check_circular_definitions_all();
-    arena.expand_all();
-
-    Ok(Program::new(arena.build_graph()))
+    Ok(compile_graph(&graph))
 }
 
 pub fn load_graph(root: &str, search_paths: &[&str]) -> Result<LoadedGraph, LoadError> {
@@ -330,6 +376,29 @@ mod tests {
         let err_parse = load_graph(bad_syntax.to_str().unwrap(), &[]).unwrap_err();
         assert!(matches!(err_parse, LoadError::Parse { .. }));
         assert!(err_parse.to_string().contains("bad_syntax.mr"));
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn zero_arg_main_detection_and_append_ignore_called_or_parameterized_main() {
+        let root = temp_dir("auto_main");
+        let uninvoked = root.join("uninvoked.mr");
+        std::fs::write(&uninvoked, "public node main {}\n").unwrap();
+        let mut graph = load_graph(uninvoked.to_str().unwrap(), &[]).unwrap();
+        assert!(has_zero_arg_main(&graph));
+        append_main_call(&mut graph);
+        assert!(!has_zero_arg_main(&graph));
+
+        let parameterized = root.join("param.mr");
+        std::fs::write(&parameterized, "public node main { input x; }\n").unwrap();
+        let p_graph = load_graph(parameterized.to_str().unwrap(), &[]).unwrap();
+        assert!(!has_zero_arg_main(&p_graph));
+
+        let imported_only = root.join("imported_only.mr");
+        std::fs::write(&imported_only, "import \"uninvoked.mr\"\n").unwrap();
+        let i_graph = load_graph(imported_only.to_str().unwrap(), &[]).unwrap();
+        assert!(!has_zero_arg_main(&i_graph));
 
         std::fs::remove_dir_all(&root).unwrap();
     }

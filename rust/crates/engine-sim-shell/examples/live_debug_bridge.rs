@@ -10,7 +10,31 @@ use std::io::{self, BufRead, Write};
 
 fn main() -> Result<(), String> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let script = root.join("assets/main.mr").to_string_lossy().into_owned();
+    let mut args = std::env::args().skip(1);
+    let mut script_arg = std::env::var("ENGINE_SIM_SCRIPT").ok();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--script" => {
+                script_arg = Some(args.next().ok_or("usage: live_debug_bridge [--script <path>]")?);
+            }
+            other if !other.starts_with('-') && script_arg.is_none() => {
+                script_arg = Some(other.to_string());
+            }
+            _ => return Err("usage: live_debug_bridge [--script <path>]".into()),
+        }
+    }
+    let script_path = match script_arg {
+        Some(path) => {
+            let p = std::path::PathBuf::from(&path);
+            if p.is_absolute() || p.exists() {
+                p
+            } else {
+                root.join(p)
+            }
+        }
+        None => root.join("assets/main.mr"),
+    };
+    let script = script_path.to_string_lossy().into_owned();
     let mut options = Options {
         script: script.clone(),
         async_audio: false,

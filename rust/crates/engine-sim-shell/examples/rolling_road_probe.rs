@@ -1,4 +1,4 @@
-//! Bounded EJ25 rolling-road diagnostic; no window, device, or power-curve claim.
+//! Bounded rolling-road diagnostic (`assets/main.mr` by default, or `--script <path>`).
 //! CSV on stdout; invoke from source with `--frames 960`, capture it, and use
 //! an external timeout. Includes a bounded acceleration run, not a steady-state power certification.
 use engine_sim_app::input::Key;
@@ -6,18 +6,39 @@ use engine_sim_cli::Options;
 use engine_sim_core::rolling_road::RollingRoadConfig;
 use engine_sim_shell::{Controls, Driven, Readout};
 fn main() -> Result<(), String> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    let frames = match args.as_slice() {
-        [] => 960,
-        [flag, n] if flag == "--frames" => n.parse::<usize>().map_err(|_| "invalid frames")?,
-        _ => return Err("usage: rolling_road_probe [--frames 60..3600]".into()),
-    };
+    let mut args = std::env::args().skip(1);
+    let mut frames = 960usize;
+    let mut script_arg: Option<String> = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--frames" => {
+                let value = args.next().ok_or("usage: rolling_road_probe [--frames 60..3600] [--script <path>]")?;
+                frames = value.parse::<usize>().map_err(|_| "invalid frames")?;
+            }
+            "--script" => {
+                let value = args.next().ok_or("usage: rolling_road_probe [--frames 60..3600] [--script <path>]")?;
+                script_arg = Some(value);
+            }
+            _ => return Err("usage: rolling_road_probe [--frames 60..3600] [--script <path>]".into()),
+        }
+    }
     if !(60..=3600).contains(&frames) {
         return Err("frames must be 60..3600".into());
     }
     let root = std::env::var_os("ENGINE_SIM_BENCH_ROOT")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."));
+    let script_path = match script_arg {
+        Some(path) => {
+            let p = std::path::PathBuf::from(&path);
+            if p.is_absolute() || p.exists() {
+                p
+            } else {
+                root.join(p)
+            }
+        }
+        None => root.join("assets/main.mr"),
+    };
     let opts = Options {
         search: vec![
             root.join("es").to_string_lossy().into(),
@@ -27,7 +48,7 @@ fn main() -> Result<(), String> {
         ..Default::default()
     };
     let mut sim = engine_sim_shell::engine_loader::prepare(
-        root.join("assets/main.mr").to_str().ok_or("invalid root")?,
+        script_path.to_str().ok_or("invalid script path")?,
         &opts,
     )?
     .simulator;

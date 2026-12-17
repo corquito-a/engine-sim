@@ -423,14 +423,28 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
     }
     run.ensure_complete()?;
     // The dyno line is the driver's, not the command line's: `--hold D` engages it
-    // without `--dyno`, and then the summary's own guess would be wrong.
+    // without `--dyno`, and if a sweep reaches redline it disengages before exit
+    // leaving captured peaks in `renderer.history`.
     let dyno_rpm = engine_sim_core::units::to_rpm(renderer.controls.dyno_speed);
-    let dyno = if !renderer.controls.dyno_enabled {
-        DynoState::Off
-    } else if renderer.controls.dyno_hold {
-        DynoState::Held(dyno_rpm)
+    let dyno = if renderer.controls.dyno_enabled {
+        if renderer.controls.dyno_hold {
+            DynoState::Held(dyno_rpm)
+        } else {
+            DynoState::Sweeping(dyno_rpm)
+        }
+    } else if let (
+        Some((peak_torque_nm, peak_torque_rpm)),
+        Some((peak_power_kw, peak_power_rpm)),
+    ) = renderer.history.dyno_peaks()
+    {
+        DynoState::Swept {
+            peak_torque_nm,
+            peak_torque_rpm,
+            peak_power_kw,
+            peak_power_rpm,
+        }
     } else {
-        DynoState::Sweeping(dyno_rpm)
+        DynoState::Off
     };
     // `--wav` and `--csv` are the command line's options and this binary accepts
     // them -- its help lists them -- so it has to honour them. Until this was

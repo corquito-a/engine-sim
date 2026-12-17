@@ -528,8 +528,8 @@ fn summary_of_handles_sweeping_dyno_and_empty_runs() {
                 vehicle_speed: 0.0,
                 crank_speed: 157.0,
                 throttle: 0.0,
-                torque: -80.0,
-                power: -25_000.0,
+                torque: 80.0,
+                power: 25_000.0,
                 exhaust_pressure: 0.0,
                 chamber_pressure: 0.0,
                 audio_samples: 735,
@@ -541,8 +541,8 @@ fn summary_of_handles_sweeping_dyno_and_empty_runs() {
                 vehicle_speed: 0.0,
                 crank_speed: 440.0,
                 throttle: 0.0,
-                torque: -120.0,
-                power: -52_700.0,
+                torque: 120.0,
+                power: 52_700.0,
                 exhaust_pressure: 0.0,
                 chamber_pressure: 0.0,
                 audio_samples: 735,
@@ -556,5 +556,20 @@ fn summary_of_handles_sweeping_dyno_and_empty_runs() {
     assert!(
         sweep_text.contains("dyno      sweeping to 4200 rpm: final 120.0 Nm (52.7 kW)"),
         "{sweep_text}"
+    );
+    let swept_text = summary_of(
+        &sim,
+        &options,
+        &sweeping,
+        DynoState::Swept {
+            peak_torque_nm: 150.7,
+            peak_torque_rpm: 5267.0,
+            peak_power_kw: 121.9,
+            peak_power_rpm: 9222.0,
+        },
+    );
+    assert!(
+        swept_text.contains("dyno      sweep complete: peak 150.7 Nm @ 5267 rpm, 121.9 kW @ 9222 rpm"),
+        "{swept_text}"
     );
 }

@@ -90,8 +90,22 @@ fn dial(
     circle(f, x, y, r + 5, SLATE);
     circle(f, x, y, r + 2, GRID);
     circle(f, x, y, r, PAPER);
-    for i in 0..=40 {
-        let a = (140. + i as f64 * 6.5).to_radians();
+    let (divisions, sub_ticks) =
+        if unit == "RPM X1000" && r >= 80 && min == 0.0 && max >= 8000.0 {
+            let thousands = (max / 1000.0).round() as usize;
+            if (max - thousands as f64 * 1000.0).abs() < 1e-6 && thousands <= 12 {
+                (thousands, thousands * 5)
+            } else if (max - thousands as f64 * 1000.0).abs() < 1e-6 {
+                let div = (2..=12).rev().find(|d| thousands % d == 0).unwrap_or(8);
+                (div, div * 5)
+            } else {
+                (8, 40)
+            }
+        } else {
+            (if r < 80 { 4 } else { 8 }, 40)
+        };
+    for i in 0..=sub_ticks {
+        let a = (140. + i as f64 * 260. / sub_ticks as f64).to_radians();
         let inner = r - if i % 5 == 0 { 13 } else { 7 };
         f.line_aa(
             x + (a.cos() * r as f64) as i32,
@@ -101,7 +115,6 @@ fn dial(
             INK,
         );
     }
-    let divisions = if r < 80 { 4 } else { 8 };
     for i in 0..=divisions {
         // The auxiliary speed face has a numeric readout; crowded scale text
         // must not collide with its title/value at this smaller radius.
@@ -518,7 +531,13 @@ impl Dashboard {
                 );
             text(f, 60, 560, 4, &value);
         }
+        let value_x = width - 112;
+        let mut peak_left_x = value_x - 14;
         if self.telemetry.main == Channel::Dyno {
+            let rpm_max = crate::dashboard::rev_scale(r.redline);
+            let axis_end = 60 + console_font::width(2, &format!("0-{rpm_max:.0} RPM")) + 14;
+            let peak_limit_x = value_x - 14;
+            let max_peak_w = (peak_limit_x - axis_end).max(80);
             let (torque, power) = history.dyno_peaks();
             for (i, (name, channel, peak)) in [
                 ("PEAK TORQUE", Channel::Torque, torque),
@@ -536,10 +555,12 @@ impl Dashboard {
                         )
                     },
                 );
-                text(f, 60, 628 + i as i32 * 14, 1, &label);
+                let label = console_font::elide(1, &label, max_peak_w);
+                let px = (peak_limit_x - console_font::width(1, &label)).max(axis_end);
+                peak_left_x = peak_left_x.min(px);
+                text(f, px, 644 + i as i32 * 14, 1, &label);
             }
         }
-        let value_x = width - 112;
         f.line(value_x - 8, 528, value_x - 8, 640, GRID);
         text(f, value_x, 516, 1, "CURRENT");
         let first = if self.telemetry.main == Channel::Dyno {
@@ -638,7 +659,12 @@ impl Dashboard {
         } else {
             "TIME HISTORY / ENGINE SECONDS"
         };
-        let footer = console_font::elide(1, footer, (value_x - 72).max(80));
+        let footer_max_w = if self.telemetry.main == Channel::Dyno {
+            (peak_left_x - 68).max(72)
+        } else {
+            (value_x - 72).max(80)
+        };
+        let footer = console_font::elide(1, footer, footer_max_w);
         text(f, 60, 658, 1, &footer);
     }
 
@@ -1986,5 +2012,70 @@ mod tests {
             dial_band(&raw_frame),
             "RC=0.1s filtered dials must visibly differ from raw step spike"
         );
+    }
+
+    #[test]
+    fn dyno_peak_labels_stay_below_plot_area_and_high_redline_dial_renders_distinctly() {
+        let d = Dashboard::new(1280, 800, Colours::default_palette());
+        let r_base = Readout {
+            rpm: 9200.0,
+            redline: 11000.0,
+            dyno: true,
+            torque: 140.0,
+            power: 110.0,
+            ..Default::default()
+        };
+        let mut h = History::new(8);
+        h.push(&Readout {
+            rpm: 5267.0,
+            torque: 150.67,
+            power: 83.1,
+            dyno: true,
+            ..r_base
+        });
+        h.push(&Readout {
+            rpm: 9222.0,
+            torque: 126.2,
+            power: 121.87,
+            dyno: true,
+            ..r_base
+        });
+        let mut hayabusa = Framebuffer::new(1280, 800);
+        d.draw(&mut hayabusa, &r_base, &h);
+
+        // Peak labels must be drawn below the plot (y >= 644), leaving the plot's
+        // bottom-left (x = 60..200, y = 626..636) free of PEAK TORQUE text.
+        let mut empty_dyno = Framebuffer::new(1280, 800);
+        let h_empty = History::new(8);
+        d.draw(&mut empty_dyno, &r_base, &h_empty);
+        let footer_right = |f: &Framebuffer| -> Vec<u8> {
+            (644..668)
+                .flat_map(|y| {
+                    f.pixels()[(y * 1280 + 260) * 4..(y * 1280 + 495) * 4]
+                        .iter()
+                        .copied()
+                })
+                .collect()
+        };
+        assert_ne!(footer_right(&hayabusa), footer_right(&empty_dyno));
+
+        // 8000 vs 9000 vs 11000 vs 18000 RPM dials must differ on the RPM face.
+        let mut faces = Vec::new();
+        for redline in [7000.0, 8400.0, 11000.0, 18000.0] {
+            let mut f = Framebuffer::new(1280, 800);
+            d.draw(
+                &mut f,
+                &Readout {
+                    rpm: 4000.0,
+                    redline,
+                    ..Default::default()
+                },
+                &h_empty,
+            );
+            faces.push(f.xorshift());
+        }
+        faces.sort_unstable();
+        faces.dedup();
+        assert_eq!(faces.len(), 4);
     }
 }

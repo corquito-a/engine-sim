@@ -445,3 +445,68 @@ fn headless_every_renders_distinct_topologies_and_advances_pixels() {
     assert_ne!(first_frames[1].1, first_frames[2].1);
     assert_ne!(first_frames[0].1, first_frames[2].1);
 }
+
+#[test]
+fn standalone_i4_scripts_run_directly_and_completed_sweep_reports_peaks() {
+    for script in [
+        "assets/engines/atg-video-1/04_hayabusa.mr",
+        "assets/engines/atg-video-1/05_honda_vtec.mr",
+    ] {
+        let out_ppm = scratch("direct-i4.ppm");
+        let output = Command::new(env!("CARGO_BIN_EXE_engine-sim-shell"))
+            .args([
+                script,
+                "--search",
+                "es",
+                "--search",
+                "assets",
+                "--headless",
+                "--seconds",
+                "0.5",
+                "--frames",
+                "10",
+                "--hold",
+                "S@0:0.4,R@0.3:",
+                "--out",
+                out_ppm.to_str().unwrap(),
+            ])
+            .current_dir(repo_root())
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_file(&out_ppm);
+        assert!(output.status.success(), "{script}: {}", stderr(&output));
+        let summary = stdout(&output);
+        assert!(summary.contains("layout    1 banks, 4 cylinders, 2 exhaust system(s)"), "{summary}");
+    }
+
+    // 02_kohler_ch750 has a 3600 rpm redline: an 8 s sweep crosses redline,
+    // auto-disengages the dyno, and still prints the captured peaks.
+    let sweep_ppm = scratch("sweep-complete.ppm");
+    let output = Command::new(env!("CARGO_BIN_EXE_engine-sim-shell"))
+        .args([
+            "assets/engines/atg-video-1/02_kohler_ch750.mr",
+            "--search",
+            "es",
+            "--search",
+            "assets",
+            "--headless",
+            "--seconds",
+            "8",
+            "--frames",
+            "600",
+            "--hold",
+            "S@0:0.8,D@1.0:,R@1.0:",
+            "--out",
+            sweep_ppm.to_str().unwrap(),
+        ])
+        .current_dir(repo_root())
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&sweep_ppm);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let summary = stdout(&output);
+    assert!(
+        summary.contains("dyno      sweep complete: peak "),
+        "completed sweep should preserve peaks after redline release: {summary}"
+    );
+}

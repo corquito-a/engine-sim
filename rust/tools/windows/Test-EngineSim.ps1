@@ -6,6 +6,7 @@ param(
     [string] $Exe = '',
     [string] $Output = '',
     [string] $Baseline = '',
+    [string] $Script = 'assets/main.mr',
     [switch] $Build,
     [switch] $TestSource,
     [switch] $NativeSync,
@@ -144,8 +145,10 @@ try {
         }
     })
     $inputs | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $Output 'inputs.json') -Encoding UTF8
+    $scriptPath = if ([System.IO.Path]::IsPathRooted($Script)) { $Script } else { Join-Path $Root $Script }
+    if (-not (Test-Path $scriptPath)) { throw "Missing script: $scriptPath" }
     $seconds = if ($Quick) { '1' } else { '6' }
-    $common = @((Join-Path $Root 'assets/main.mr'), '--search', (Join-Path $Root 'es'), '--search', (Join-Path $Root 'assets'), '--headless', '--frames', '600', '--seconds', $seconds, '--timing', '--width', '960', '--height', '540')
+    $common = @($scriptPath, '--search', (Join-Path $Root 'es'), '--search', (Join-Path $Root 'assets'), '--headless', '--frames', '600', '--seconds', $seconds, '--timing', '--width', '960', '--height', '540')
     $scenarios = @(
         @{ n = 'idle'; a = @('--no-starter', '--no-ignition') },
         @{ n = 'crank'; a = @('--starter', '0.8', '--no-ignition') },
@@ -215,7 +218,7 @@ try {
                 $recording = $null -ne $r -and $r.exitCode -eq 0 -and -not $r.timedOut
                 if (-not $recording) { $failures.Add('WPR did not start. Check elevation/existing recording; no session was cancelled.') }
             }
-            $nativeArgs = @((Join-Path $Root 'assets/main.mr'), '--search', (Join-Path $Root 'es'), '--search', (Join-Path $Root 'assets'), '--width', '1280', '--height', '800')
+            $nativeArgs = @($scriptPath, '--search', (Join-Path $Root 'es'), '--search', (Join-Path $Root 'assets'), '--width', '1280', '--height', '800')
             if ($NativeSync) { $nativeArgs += '--no-async-audio' }
             $null = Run-Case 'native' $Exe $nativeArgs ($NativeSeconds + 15) -Window
         } finally {
