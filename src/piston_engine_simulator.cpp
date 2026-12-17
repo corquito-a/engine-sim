@@ -13,6 +13,7 @@ PistonEngineSimulator::PistonEngineSimulator() {
     m_transmission = nullptr;
     m_vehicle = nullptr;
     m_delayFilters = nullptr;
+    m_delayFilterSampleRate = 0;
 
     m_crankConstraints = nullptr;
     m_cylinderWallConstraints = nullptr;
@@ -226,6 +227,7 @@ void PistonEngineSimulator::placeAndInitialize() {
         m_delayFilters[i].initialize(delay, 10000.0);
     }
 
+    m_delayFilterSampleRate = 10000;
     m_engine->getIgnitionModule()->reset();
 
     m_exhaustFlowStagingBuffer = new double[m_engine->getExhaustSystemCount()];
@@ -368,6 +370,16 @@ void PistonEngineSimulator::destroy() {
 }
 
 void PistonEngineSimulator::writeToSynthesizer() {
+    if (getSimulationFrequency() > 0 && getSimulationFrequency() != m_delayFilterSampleRate) {
+        for (int i = 0; i < m_engine->getCylinderCount(); ++i) {
+            Piston *piston = m_engine->getPiston(i);
+            CylinderHead *head = m_engine->getHead(piston->getCylinderBank()->getIndex());
+            ExhaustSystem *exhaust = head->getExhaustSystem(piston->getCylinderIndex());
+            const double length = head->getHeaderPrimaryLength(piston->getCylinderIndex()) + exhaust->getLength();
+            m_delayFilters[i].initialize(length / (343.0 * units::m / units::sec), getSimulationFrequency());
+        }
+        m_delayFilterSampleRate = getSimulationFrequency();
+    }
     const int exhaustSystemCount = m_engine->getExhaustSystemCount();
     for (int i = 0; i < exhaustSystemCount; ++i) {
         m_exhaustFlowStagingBuffer[i] = 0;

@@ -11,7 +11,7 @@ pub struct PreparedEngine {
 /// Imported modules resolve beside the selected file as well as through the
 /// existing search paths. Failure leaves all caller-owned state untouched.
 pub fn prepare(script: &str, current: &Options) -> Result<PreparedEngine, String> {
-    prepare_experiment(script, current, false)
+    prepare_experiment(script, current, true)
 }
 
 /// Rebuild initialized engine/DSP state for an isolated exhaust-delay experiment.

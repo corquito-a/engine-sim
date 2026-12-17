@@ -34,13 +34,15 @@ pub fn positive_mod(x0: f64, modulus: f64) -> f64 {
     x % modulus
 }
 
-/// `erfApproximation(x)` — Abramowitz & Stegun 7.1.26 style rational fit.
+/// Odd-symmetric fourth-power polynomial approximation (maximum error about 4.7e-4).
 pub fn erf_approximation(x: f64) -> f64 {
     const A1: f64 = 0.278393;
     const A2: f64 = 0.230389;
     const A3: f64 = 0.000972;
     const A4: f64 = 0.078108;
 
+    let negative = x.is_sign_negative();
+    let x = x.abs();
     let x2 = x * x;
     let x3 = x2 * x;
     let x4 = x3 * x;
@@ -49,7 +51,8 @@ pub fn erf_approximation(x: f64) -> f64 {
     let q2 = q * q;
     let q4 = q2 * q2;
 
-    1.0 - q4
+    let value = 1.0 - q4;
+    if negative { -value } else { value }
 }
 
 #[cfg(test)]
@@ -71,6 +74,17 @@ mod tests {
             modular_distance(0.1, 0.9, 1.0),
             modular_distance(0.9, 0.1, 1.0)
         );
+    }
+
+    #[test]
+    fn erf_fit_is_odd_and_handles_special_values() {
+        for x in [0.0, 0.1, 1.0, 3.0, 6.0] {
+            assert_eq!(erf_approximation(-x), -erf_approximation(x));
+        }
+        assert!((erf_approximation(-1.0) + 0.8427007929497149).abs() < 0.00047);
+        assert_eq!(erf_approximation(f64::INFINITY), 1.0);
+        assert_eq!(erf_approximation(f64::NEG_INFINITY), -1.0);
+        assert!(erf_approximation(f64::NAN).is_nan());
     }
 
     #[test]

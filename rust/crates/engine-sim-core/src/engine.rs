@@ -366,13 +366,13 @@ impl Engine {
             total_fuel += intake.system.n_fuel();
         }
 
-        let octane_molar_mass = units::mass(114.23, units::G);
+        let fuel_molar_mass = self.fuel.molecular_mass();
         let oxygen_molar_mass = units::mass(31.9988, units::G);
 
         if total_fuel == 0.0 {
             0.0
         } else {
-            (oxygen_molar_mass * total_oxygen / 0.21) / (total_fuel * octane_molar_mass)
+            (oxygen_molar_mass * total_oxygen / 0.21) / (total_fuel * fuel_molar_mass)
         }
     }
 
@@ -387,14 +387,14 @@ impl Engine {
             total_fuel += exhaust.system.n_fuel();
         }
 
-        let octane_molar_mass = units::mass(114.23, units::G);
+        let fuel_molar_mass = self.fuel.molecular_mass();
         let oxygen_molar_mass = units::mass(31.9988, units::G);
         let nitrogen_molar_mass = units::mass(28.014, units::G);
 
         if total_fuel == 0.0 {
             0.0
         } else {
-            let denom = total_fuel * octane_molar_mass
+            let denom = total_fuel * fuel_molar_mass
                 + nitrogen_molar_mass * total_inert
                 + oxygen_molar_mass * total_oxygen;
             if denom == 0.0 {

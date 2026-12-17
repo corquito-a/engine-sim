@@ -23,7 +23,8 @@ fn impulse_index(sim: &mut engine_sim_core::simulator::Simulator) -> usize {
 fn corrected_delay_tracks_sample_rate_legacy_does_not() {
     for hz in [5000.0, 10000.0, 20000.0, 40000.0] {
         let mut sim = fixture::simulator();
-        assert!(!sim.corrected_exhaust_delay());
+        assert!(sim.corrected_exhaust_delay());
+        sim.set_corrected_exhaust_delay(false);
         sim.simulation_frequency = hz;
         assert_eq!(impulse_index(&mut sim), 18);
         sim.set_corrected_exhaust_delay(true);
@@ -44,6 +45,7 @@ fn corrected_delay_tracks_sample_rate_legacy_does_not() {
 fn correction_retimes_after_rate_change_and_repeated_enable_keeps_history() {
     let mut sim = fixture::simulator();
     sim.simulation_frequency = 20000.0;
+    sim.write_to_synthesizer(); // Synchronize the newly configured rate.
     sim.set_corrected_exhaust_delay(true);
     assert_eq!(sim.delay_filters[0].fast_f(1.0), 0.0);
     sim.set_corrected_exhaust_delay(true);
@@ -60,6 +62,7 @@ fn correction_retimes_after_rate_change_and_repeated_enable_keeps_history() {
 fn audio_toggle_does_not_change_physics_state() {
     let mut a = fixture::simulator();
     let mut b = fixture::simulator();
+    a.set_corrected_exhaust_delay(false);
     a.simulation_frequency = 20000.0;
     b.simulation_frequency = 20000.0;
     b.set_corrected_exhaust_delay(true);

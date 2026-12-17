@@ -547,8 +547,8 @@ fn collect_fingerprints() -> Vec<EpochFingerprint> {
     // 3. 20 kHz simulation frequency comparing exhaust delay B=false vs B=true.
     let mut delay_pair = Vec::new();
     for (name, delay_b) in [
-        ("trx520_delay_b_20khz_default", false),
-        ("trx520_delay_b_20khz_enabled", true),
+        ("trx520_20khz_legacy_delay", false),
+        ("trx520_20khz_corrected_delay", true),
     ] {
         let mut sim = build_with_unit_ir();
         sim.simulation_frequency = 20_000.0;

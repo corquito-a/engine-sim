@@ -224,6 +224,6 @@ frequency); Option C coherent angular numerics (`constants::PI = std::f64::const
 Select all / none stage choices. Apply & restart rebuilds the engine in neutral
 with ignition off: enable ignition and crank again.
 
-Experimental exhaust-delay mode is opt-in (unselected is the default 10 kHz
-delay timing). Windows runner smoke/control checks do not replace physical
-sound/graphics tests.
+Correct exhaust-delay timing is the default (B selected). Deselect B and apply
+to compare the old 10 kHz timing; reloading resets the engine. Windows runner
+smoke/control checks do not replace physical sound/graphics tests.

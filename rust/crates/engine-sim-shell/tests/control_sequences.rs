@@ -358,7 +358,7 @@ fn displayed_channels_use_live_sources_and_correct_engine_conventions() {
 }
 
 #[test]
-fn numeric_telemetry_averages_only_flow_and_pressure_without_mutating_history() {
+fn numeric_telemetry_averages_continuous_channels_without_mutating_history() {
     use engine_sim_shell::telemetry::{Channel, UnitSystem};
     use engine_sim_shell::{History, Readout};
     let mut history = History::new(240);
@@ -372,9 +372,9 @@ fn numeric_telemetry_averages_only_flow_and_pressure_without_mutating_history() 
         });
     }
     let current = *history.samples().last().unwrap();
-    // Last 0.1s: 30 for 0.05s, 50 for 0.05s (right-endpoint samples).
+    // Available history: 10, 30 and 50 for 0.05s each (right-endpoint samples).
     for channel in [Channel::Flow, Channel::ManifoldPressure] {
-        assert!((history.numeric_value(channel, &current) - 40.).abs() < 1e-10);
+        assert!((history.numeric_value(channel, &current) - 30.).abs() < 1e-10);
     }
     assert_eq!(history.numeric_value(Channel::Throttle, &current), 25.7);
     assert_eq!(

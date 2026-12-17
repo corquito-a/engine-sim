@@ -17,7 +17,7 @@ use crate::constants;
 
 // ---------------------------------------------------------------- force
 pub const N: f64 = 1.0;
-pub const LBF: f64 = N * 4.44822;
+pub const LBF: f64 = N * 4.4482216152605;
 
 // ---------------------------------------------------------------- mass
 pub const KG: f64 = 1.0;
@@ -46,7 +46,7 @@ pub const FT_LB: f64 = FOOT * LBF;
 // ---------------------------------------------------------------- power
 pub const W: f64 = NM / SEC;
 pub const KW: f64 = W * 1000.0;
-pub const HP: f64 = 745.699872 * W;
+pub const HP: f64 = 550.0 * FT_LB / SEC;
 
 // ---------------------------------------------------------------- volume
 pub const M3: f64 = 1.0;
@@ -59,14 +59,15 @@ pub const GAL: f64 = 3.785411784 * L;
 
 // ---------------------------------------------------------------- molecular
 pub const MOL: f64 = 1.0;
-// SI prefixes, intentionally correcting the unused legacy C++ definitions.
+// SI molecular prefixes.
 pub const KMOL: f64 = MOL * 1000.0;
 pub const MMOL: f64 = MOL / 1000.0;
 pub const LBMOL: f64 = MOL * 453.59237;
 
 // ---------------------------------------------------------------- flow rate (moles)
 pub const MOL_PER_SEC: f64 = MOL / SEC;
-pub const SCFM: f64 = 0.002641 * LBMOL / MINUTE;
+// Ideal-gas molar flow at 60 °F and 1 atm, in mol/s per standard ft³/min.
+pub const SCFM: f64 = 101325.0 * CUBIC_FEET / (constants::R * 288.7055555555555 * MINUTE);
 
 // ---------------------------------------------------------------- area
 pub const M2: f64 = 1.0;
@@ -82,7 +83,8 @@ pub const BAR: f64 = MBAR * 1000.0;
 pub const PSI: f64 = LBF / (INCH * INCH);
 pub const PSIG: f64 = PSI;
 pub const IN_HG: f64 = PA * 3386.3886666666713;
-pub const IN_H2O: f64 = IN_HG * 0.0734824;
+// Conventional inch of water, 249.08891 Pa.
+pub const IN_H2O: f64 = 249.08891 * PA;
 
 // ---------------------------------------------------------------- temperature
 pub const K: f64 = 1.0;
@@ -134,12 +136,13 @@ pub const fn pressure(v: f64, unit: f64) -> f64 {
     v * unit
 }
 
+/// Absolute psi to absolute pascals (no atmospheric offset).
 pub const fn psia(p: f64) -> f64 {
-    pressure(p, PSIG) - pressure(1.0, ATM)
+    pressure(p, PSI)
 }
 
 pub const fn to_psia(p: f64) -> f64 {
-    (p + pressure(1.0, ATM)) / PSIG
+    p / PSI
 }
 
 pub const fn mass(v: f64, unit: f64) -> f64 {
@@ -205,6 +208,18 @@ mod tests {
         assert_eq!(convert_units(1.0, KMOL, MOL), 1000.0);
         assert_eq!(convert_units(1.0, MOL, MMOL), 1000.0);
         assert_eq!(convert_units(1.0, KMOL, MMOL), 1_000_000.0);
+    }
+
+    #[test]
+    fn standard_flow_and_absolute_pressure_have_explicit_reference_values() {
+        assert!((LBF - 4.4482216152605).abs() < 1e-14);
+        assert!((PSI - 6894.757293168361).abs() < 1e-9);
+        assert!((IN_H2O - 249.08891).abs() < 1e-10);
+        assert!((HP - 745.6998715822702).abs() < 1e-10);
+        assert!((SCFM - 101325.0 * 0.028316846592 / (8.31446261815324 * 288.7055555555555 * 60.0)).abs() < 1e-14);
+        assert_eq!(psia(0.0), 0.0);
+        assert!((psia(14.6959487755) - ATM).abs() < 1e-6);
+        assert!((to_psia(ATM) - 14.6959487755).abs() < 1e-8);
     }
 
     #[test]

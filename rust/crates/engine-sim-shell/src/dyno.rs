@@ -169,7 +169,7 @@ impl Capture {
         self.engaged = r.dyno;
     }
 }
-/// Light display-only 25/50/25 smoothing. Keep RPM, endpoints and reversal/
+/// Three display-only passes of 25/50/25 smoothing. Keep RPM, endpoints and reversal/
 /// repeated-RPM boundaries exact; never reorder or alter captured measurements.
 /// Call on one run only. Hold-mode scatter is deliberately left untouched.
 pub(crate) fn smooth_curve(points: &[(f64, f64, f64)], hold: bool) -> Vec<(f64, f64, f64)> {
@@ -177,19 +177,22 @@ pub(crate) fn smooth_curve(points: &[(f64, f64, f64)], hold: bool) -> Vec<(f64, 
     if hold {
         return result;
     }
-    for (i, w) in points.windows(3).enumerate() {
-        let (a, b, c) = (w[0], w[1], w[2]);
-        let forward = a.0 < b.0 && b.0 < c.0;
-        let reverse = a.0 > b.0 && b.0 > c.0;
-        if (forward || reverse)
-            && w.iter()
-                .all(|p| p.0.is_finite() && p.1.is_finite() && p.2.is_finite())
-        {
-            result[i + 1] = (
-                b.0,
-                0.25 * a.1 + 0.5 * b.1 + 0.25 * c.1,
-                0.25 * a.2 + 0.5 * b.2 + 0.25 * c.2,
-            );
+    for _ in 0..3 {
+        let input = result.clone();
+        for (i, w) in input.windows(3).enumerate() {
+            let (a, b, c) = (w[0], w[1], w[2]);
+            let forward = a.0 < b.0 && b.0 < c.0;
+            let reverse = a.0 > b.0 && b.0 > c.0;
+            if (forward || reverse)
+                && w.iter()
+                    .all(|p| p.0.is_finite() && p.1.is_finite() && p.2.is_finite())
+            {
+                result[i + 1] = (
+                    b.0,
+                    0.25 * a.1 + 0.5 * b.1 + 0.25 * c.1,
+                    0.25 * a.2 + 0.5 * b.2 + 0.25 * c.2,
+                );
+            }
         }
     }
     result
@@ -208,10 +211,10 @@ mod tests {
         }
     }
     #[test]
-    fn slight_plot_smoothing_preserves_raw_rpm_edges_and_boundaries() {
+    fn plot_smoothing_preserves_raw_rpm_edges_and_boundaries() {
         let raw = [(1000., 10., 20.), (2000., 14., 28.), (3000., 10., 20.)];
         let plotted = smooth_curve(&raw, false);
-        assert_eq!(plotted, vec![raw[0], (2000., 12., 24.), raw[2]]);
+        assert_eq!(plotted, vec![raw[0], (2000., 10.5, 21.), raw[2]]);
         assert_eq!(raw[1], (2000., 14., 28.));
         assert_eq!(smooth_curve(&raw, true), raw);
         for rpms in [[1000., 2000., 1500.], [1000., 1000., 2000.]] {

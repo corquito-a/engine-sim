@@ -359,7 +359,7 @@ double CombustionChamber::lastEventAfr() const {
     const double totalOxygen = m_flameEvent.globalMix.p_o2 * m_flameEvent.total_n;
     const double totalInert = m_flameEvent.globalMix.p_inert * m_flameEvent.total_n;
 
-    constexpr double octaneMolarMass = units::mass(114.23, units::g);
+    const double fuelMolarMass = m_fuel->getMolecularMass();
     constexpr double oxygenMolarMass = units::mass(31.9988, units::g);
     constexpr double nitrogenMolarMass = units::mass(28.014, units::g);
 
@@ -367,7 +367,7 @@ double CombustionChamber::lastEventAfr() const {
     else {
         return
             (oxygenMolarMass * totalOxygen + totalInert * nitrogenMolarMass)
-            / (totalFuel * octaneMolarMass);
+            / (totalFuel * fuelMolarMass);
     }
 }
 

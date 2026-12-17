@@ -982,11 +982,9 @@ fn gas_velocity_produces_ram_effect() {
         }
     }
 
-    // Pinned against C++ `src/gas_system.cpp` + `engine-sim-maths`.
-    // Legacy rounded-PI reference (`3.14159265359`): 0.073825041729918189.
-    // Option C exact IEEE-754 PI reference (`3.141592653589793`, bits `3fb2e632abdb1620`):
-    near(max_n, 0.073825041729911778, 1e-15, "peak trapped moles");
-    assert_eq!(max_n.to_bits(), 0x3fb2e632abdb1620);
-    assert_eq!(max_n_angle, 161.15625);
+    // Re-recorded from the corrected C++ ram_reference.cpp with the pinned maths oracle.
+    near(max_n, 0.073814889715834761, 1e-15, "peak trapped moles");
+    assert_eq!(max_n.to_bits(), 0x3fb2e5885949903b);
+    assert_eq!(max_n_angle, 161.43750000000003);
     assert_eq!(max_v_angle, 180.0);
 }

@@ -1,4 +1,4 @@
-//! Bounded diagnostic of existing behavior; no production correction or retuning.
+//! Bounded diagnostic of timing, AFR and flow calibration.
 //! Run with `cargo run --release -p engine-sim-core --example numerical_audit`.
 #![forbid(unsafe_code)]
 #[allow(dead_code)]
@@ -18,9 +18,9 @@ fn main() {
     println!("delay: configured_hz,length_m,nominal_s,impulse_index,observed_s,ratio");
     for hz in [5000.0, 10000.0, 20000.0, 40000.0] {
         let mut sim = fixture::simulator();
-        // The simulator exposes this rate for stepping; no filter reinitialization
-        // occurs on assignment. Initialization separately hardcodes 10000 Hz.
+        // Production synchronizes delays before the next synthesizer input.
         sim.simulation_frequency = hz;
+        sim.write_to_synthesizer();
         let piston = &sim.engine.pistons[0];
         let head = &sim.engine.heads[piston.bank.index() as usize];
         let ci = piston.cylinder_index as usize;
@@ -57,8 +57,8 @@ fn main() {
     );
     sim.engine.intakes[0].system.change_mix(mix);
     let intake_report = sim.engine.get_intake_afr();
-    let intake_legacy_expected = (12.5 * 0.0319988 / 0.21) / 0.11423;
-    println!("intake_afr,reported,{intake_report:.12},legacy_21pct_octane_formula,{intake_legacy_expected:.12}");
+    let intake_expected = (12.5 * 0.0319988 / 0.21) / configured_mass;
+    println!("intake_afr,reported,{intake_report:.12},configured_21pct_formula,{intake_expected:.12}");
     println!("flow: convention,target_mol_per_s,recovered_mol_per_s,relative_error");
     let gamma = GasSystem::heat_capacity_ratio_of(5);
     let limit = (2.0 / (gamma + 1.0)).powf(gamma / (gamma - 1.0));
