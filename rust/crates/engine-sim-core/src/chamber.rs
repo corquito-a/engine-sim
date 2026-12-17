@@ -575,7 +575,7 @@ impl CombustionChamber {
         let total_oxygen = self.flame_event.global_mix.p_o2 * self.flame_event.total_n;
         let total_inert = self.flame_event.global_mix.p_inert * self.flame_event.total_n;
 
-        let octane_molar_mass = units::mass(114.23, units::G);
+        let fuel_molar_mass = self.fuel.molecular_mass();
         let oxygen_molar_mass = units::mass(31.9988, units::G);
         let nitrogen_molar_mass = units::mass(28.014, units::G);
 
@@ -583,7 +583,7 @@ impl CombustionChamber {
             0.0
         } else {
             (oxygen_molar_mass * total_oxygen + total_inert * nitrogen_molar_mass)
-                / (total_fuel * octane_molar_mass)
+                / (total_fuel * fuel_molar_mass)
         }
     }
 
@@ -827,6 +827,28 @@ mod tests {
         assert!(!chamber.pop_lit_last_frame());
         assert!(chamber.flame_event.flame_speed > 0.0);
         assert!(chamber.last_event_afr() > 10.0);
+    }
+
+    #[test]
+    fn event_afr_uses_configured_fuel_mass() {
+        let (mut chamber, _, _) = test_chamber();
+        chamber.flame_event.global_mix = Mix { p_fuel: 1.0, p_o2: 12.5, p_inert: 47.0 };
+        chamber.flame_event.total_n = 1.0;
+        chamber.fuel = Arc::new(Fuel::new(FuelParameters {
+            molecular_mass: 0.100,
+            energy_density: 1.0,
+            density: 1.0,
+            turbulence_to_flame_speed_ratio: Arc::new(Function::new(4, 0.0)),
+            molecular_afr: 12.5,
+            burning_efficiency_randomness: 0.0,
+            max_burning_efficiency: 1.0,
+            max_dilution_effect: 1.0,
+            max_turbulence_effect: 1.0,
+            low_efficiency_attenuation: 1.0,
+        }));
+        assert!((chamber.last_event_afr() - 17.16643).abs() < 1e-10);
+        chamber.flame_event.global_mix.p_fuel = 0.0;
+        assert_eq!(chamber.last_event_afr(), 0.0);
     }
 
     #[test]

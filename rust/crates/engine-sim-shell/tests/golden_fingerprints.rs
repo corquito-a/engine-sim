@@ -31,11 +31,11 @@ struct ScenarioSpec {
 
 const SCENARIOS: [ScenarioSpec; 2] = [
     ScenarioSpec {
-        name: "ej25_shell_default",
+        name: "ej25_shell_legacy_delay",
         delay_b: false,
     },
     ScenarioSpec {
-        name: "ej25_shell_delay_b",
+        name: "ej25_shell_corrected_delay",
         delay_b: true,
     },
 ];
@@ -572,9 +572,9 @@ fn dashboard_and_experiment_rebuilds_keep_invariants() {
         "opening debug leaked pixels outside overlay/button box: ({x0}..{x1}, {y0}..{y1})"
     );
 
-    // Selecting all experiments updates state and alters pixels strictly inside the dropdown rect.
-    assert!(dashboard.input(click(80, 200)).is_empty());
-    assert!(dashboard.telemetry.corrected_exhaust_delay);
+    // Selecting legacy timing updates state and alters only the dropdown.
+    assert!(dashboard.input(click(220, 200)).is_empty());
+    assert!(!dashboard.telemetry.corrected_exhaust_delay);
     let mut frame_selected = Framebuffer::new(1280, 800);
     dashboard.draw(&mut frame_selected, &epoch1.last_readout, &epoch1.history);
     let (sx0, sy0, sx1, sy1) =
@@ -590,7 +590,7 @@ fn dashboard_and_experiment_rebuilds_keep_invariants() {
     assert_eq!(
         dashboard.telemetry.take_experiment_request(),
         Some(Experiments {
-            corrected_delay: true,
+            corrected_delay: false,
         })
     );
     assert_eq!(dashboard.telemetry.take_experiment_request(), None);
@@ -598,11 +598,11 @@ fn dashboard_and_experiment_rebuilds_keep_invariants() {
     let base = base_options(&root);
     let mut program = load(&base, &search_paths(&base)).expect("load script");
     let built = build(&mut program, &base).expect("build script");
-    assert!(!built.corrected_exhaust_delay());
+    assert!(built.corrected_exhaust_delay());
 
-    let prepared = engine_loader::prepare_experiment(&base.script, &base, true)
-        .expect("prepare delay-B restart");
-    assert!(prepared.simulator.corrected_exhaust_delay());
+    let prepared = engine_loader::prepare_experiment(&base.script, &base, false)
+        .expect("prepare legacy-delay restart");
+    assert!(!prepared.simulator.corrected_exhaust_delay());
     let restarted = Readout::from_simulator(&prepared.simulator, 0.0);
     assert!(!restarted.ignition);
     assert!(!restarted.starter);

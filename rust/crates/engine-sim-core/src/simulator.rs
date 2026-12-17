@@ -156,7 +156,7 @@ impl Simulator {
             simulation_start: Instant::now(),
             synthesizer: Synthesizer::new(),
             delay_filters: Vec::new(),
-            corrected_exhaust_delay: false,
+            corrected_exhaust_delay: true,
             exhaust_delay_sample_rate: 10000.0,
             crank_constraints: Vec::new(),
             cylinder_wall_constraints: Vec::new(),
@@ -191,13 +191,14 @@ impl Simulator {
         sim.load_simulation();
 
         sim.simulation_frequency = sim.engine.initial_simulation_frequency;
+        sim.sync_exhaust_delay_rate();
 
         sim
     }
 
-    /// Opt-in diagnostic mode. Switching clears only the short exhaust-delay
+    /// Select correct timing or the legacy diagnostic mode. Switching clears only the short exhaust-delay
     /// histories; engine state, convolution and other sound elements are kept.
-    /// A brief transition transient is possible. Legacy timing is the default.
+    /// A brief transition transient is possible. Correct timing is the default.
     pub fn set_corrected_exhaust_delay(&mut self, enabled: bool) {
         if self.corrected_exhaust_delay == enabled {
             return;

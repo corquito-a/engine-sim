@@ -1,5 +1,10 @@
 # Debug dropdown, FPS and Windows test package — stackable experiments
 
+> Current candidate update: corrected delay timing is now the default and B is
+> selected. Deselect B and restart only to compare legacy timing. Earlier
+> release-specific descriptions below are historical. See
+> [numerical migration results](numerical-migration/comparison-report.md).
+
 ## Live browser transport
 
 The old recorded-profile browser review has been replaced by a live Rust bridge.
@@ -22,7 +27,7 @@ live Rust simulation/audio stream, not recordings. Native ignition and starter
 mouse positions were separately tested at idle throttle: the engine continued
 running at approximately 785 RPM after releasing the starter.
 
-The panel contains the opt-in experiment checkbox:
+The panel contains a delay-timing comparison checkbox (B selected by default):
 
 - **B — delay uses simulation frequency.** Corrects the exhaust delay's sample
   count while retaining the existing 343 m/s acoustic model.

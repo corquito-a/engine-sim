@@ -798,14 +798,18 @@ impl Dashboard {
                     let ty = y_of(val);
                     if let Some((ax, ay)) = prev {
                         f.line(ax, ay, tx, ty, col);
+                        f.line(ax, (ay + 1).min(py + ph), tx, (ty + 1).min(py + ph), col);
                     } else {
                         f.put(tx, ty, col);
+                        f.put(tx, (ty + 1).min(py + ph), col);
                     }
                     prev = Some((tx, ty));
                 }
                 if let Some((ax, ay)) = prev {
                     if trace[0].is_finite() {
-                        f.line(ax, ay, px + pw, y_of(trace[0]), col);
+                        let end_y = y_of(trace[0]);
+                        f.line(ax, ay, px + pw, end_y, col);
+                        f.line(ax, (ay + 1).min(py + ph), px + pw, (end_y + 1).min(py + ph), col);
                     }
                 }
             }

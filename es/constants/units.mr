@@ -14,7 +14,7 @@ constants constants()
 public node units {
     // Force
     output N: 1.0;
-    output lbf: N * 4.44822;
+    output lbf: N * 4.4482216152605;
 
     // Mass
     output kg: 1.0;
@@ -54,13 +54,13 @@ public node units {
 
     // Molecular
     output mol: 1.0;
-    output kmol: mol / 1000.0;
-    output mmol: kmol / 1000.0;
+    output kmol: mol * 1000.0;
+    output mmol: mol / 1000.0;
     output lbmol: mol * 453.59237;
 
     // Flow-rate
     output mol_per_sec: mol / sec;
-    output scfm: 0.002641 * lbmol / minute;
+    output scfm: 101325.0 * cubic_feet / (8.31446261815324 * 288.7055555555555 * minute);
 
     // Area
     output m2: 1.0;
@@ -72,10 +72,10 @@ public node units {
     output MPa: kPa * 1000.0;
     output atm: 101.325 * kPa;
 
-    output psi: lb / (inch * inch);
+    output psi: lbf / (inch * inch);
     output psig: psi;
     output inHg: Pa * 3386.3886666666713;
-    output inH2O: inHg * 0.0734824;
+    output inH2O: 249.08891 * Pa;
 
     // Temperature
     output K: 1.0;

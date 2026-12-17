@@ -344,9 +344,12 @@ enum Drag {
     Scrollbar { offset: i32 },
     Channel { channel: Channel },
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Experiments {
     pub corrected_delay: bool,
+}
+impl Default for Experiments {
+    fn default() -> Self { Self { corrected_delay: true } }
 }
 
 #[derive(Clone, Debug)]
@@ -412,7 +415,7 @@ impl Default for Telemetry {
             recent: Vec::new(),
             recent_open: false,
             debug_open: false,
-            corrected_exhaust_delay: false,
+            corrected_exhaust_delay: true,
             applied_experiments: Experiments::default(),
             apply_experiments: None,
             recent_requested: None,

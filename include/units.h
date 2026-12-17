@@ -7,7 +7,7 @@ namespace units {
     // Force
     extern constexpr double N = 1.0;
 
-    extern constexpr double lbf = N * 4.44822;
+    extern constexpr double lbf = N * 4.4482216152605;
 
     // Mass
     extern constexpr double kg = 1.0;
@@ -38,7 +38,7 @@ namespace units {
     // Power
     extern constexpr double W = Nm / sec;
     extern constexpr double kW = W * 1000.0;
-    extern constexpr double hp = 745.699872 * W;
+    extern constexpr double hp = 550.0 * ft_lb / sec;
 
     // Volume
     extern constexpr double m3 = 1.0;
@@ -51,13 +51,13 @@ namespace units {
 
     // Molecular
     extern constexpr double mol = 1.0;
-    extern constexpr double kmol = mol / 1000.0;
-    extern constexpr double mmol = mol / 1000000.0;
+    extern constexpr double kmol = mol * 1000.0;
+    extern constexpr double mmol = mol / 1000.0;
     extern constexpr double lbmol = mol * 453.59237;
 
     // Flow-rate (moles)
     extern constexpr double mol_per_sec = mol / sec;
-    extern constexpr double scfm = 0.002641 * lbmol / minute;
+    extern constexpr double scfm = 101325.0 * cubic_feet / (constants::R * 288.7055555555555 * minute);
 
     // Area
     extern constexpr double m2 = 1.0;
@@ -75,7 +75,7 @@ namespace units {
     extern constexpr double psi = lbf / (inch * inch);
     extern constexpr double psig = psi;
     extern constexpr double inHg = Pa * 3386.3886666666713;
-    extern constexpr double inH2O = inHg * 0.0734824;
+    extern constexpr double inH2O = 249.08891 * Pa;
 
     // Temperature
     extern constexpr double K = 1.0;
@@ -119,11 +119,11 @@ namespace units {
     }
 
     inline constexpr double psia(double p) {
-        return units::pressure(p, units::psig) - units::pressure(1.0, units::atm);
+        return units::pressure(p, units::psi);
     }
 
     inline constexpr double toPsia(double p) {
-        return (p + units::pressure(1.0, units::atm)) / units::psig;
+        return p / units::psi;
     }
 
     inline constexpr double mass(double v, double unit) {

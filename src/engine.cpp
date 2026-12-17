@@ -319,14 +319,14 @@ double Engine::getIntakeAfr() const {
         totalFuel += m_intakes[i].m_system.n_fuel();
     }
 
-    constexpr double octaneMolarMass = units::mass(114.23, units::g);
+    const double fuelMolarMass = m_fuel.getMolecularMass();
     constexpr double oxygenMolarMass = units::mass(31.9988, units::g);
 
     if (totalFuel == 0) return 0;
     else {
         return
             (oxygenMolarMass * totalOxygen / 0.21)
-            / (totalFuel * octaneMolarMass);
+            / (totalFuel * fuelMolarMass);
     }
 }
 
@@ -340,7 +340,7 @@ double Engine::getExhaustO2() const {
         totalFuel += m_exhaustSystems[i].m_system.n_fuel();
     }
 
-    constexpr double octaneMolarMass = units::mass(114.23, units::g);
+    const double fuelMolarMass = m_fuel.getMolecularMass();
     constexpr double oxygenMolarMass = units::mass(31.9988, units::g);
     constexpr double nitrogenMolarMass = units::mass(28.014, units::g);
 
@@ -349,7 +349,7 @@ double Engine::getExhaustO2() const {
         return
             (oxygenMolarMass * totalOxygen)
             / (
-                totalFuel * octaneMolarMass
+                totalFuel * fuelMolarMass
                 + nitrogenMolarMass * totalInert
                 + oxygenMolarMass * totalOxygen);
     }

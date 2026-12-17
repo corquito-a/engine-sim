@@ -183,9 +183,10 @@ mod tests {
             let (left, top) = d.debug_dropdown_pos();
             assert!(d.telemetry.debug_open);
             d.input(click(left + 25, top + 42));
-            assert!(d.telemetry.corrected_exhaust_delay);
+            assert!(!d.telemetry.corrected_exhaust_delay);
             assert_eq!(d.telemetry.take_experiment_request(), None);
-            assert!(!d.telemetry.applied_experiments.corrected_delay);
+            assert!(d.telemetry.applied_experiments.corrected_delay);
+            d.input(click(left + 25, top + 42));
             d.input(click(left + 310, top + 115));
             let request = d.telemetry.take_experiment_request().unwrap();
             assert!(request.corrected_delay);

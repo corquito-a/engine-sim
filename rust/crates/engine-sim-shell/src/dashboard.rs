@@ -389,7 +389,7 @@ impl History {
     /// - `Torque` & `Power`: causal `RC = 0.1 s` low-pass filter tracked by
     ///   [`History::push_with_dt`] / [`History::push`], falling back to raw
     ///   when called with an unpushed synthetic [`Readout`].
-    /// - `Flow` & `ManifoldPressure`: trailing 0.1 simulated-second,
+    /// - Selected continuous metrics: trailing 0.25 simulated-second,
     ///   time-weighted mean (stopping at non-finite gaps).
     ///
     /// Raw `Readout` values, `History::samples`, and `dyno::Capture` are never
@@ -428,7 +428,22 @@ impl History {
             }
             return raw;
         }
-        if !matches!(channel, Channel::Flow | Channel::ManifoldPressure)
+        if !matches!(
+            channel,
+            Channel::Rpm
+                | Channel::Speed
+                | Channel::Flow
+                | Channel::ManifoldPressure
+                | Channel::Exhaust
+                | Channel::IntakeAfr
+                | Channel::VolumetricEfficiency
+                | Channel::ExhaustTemperature
+                | Channel::IntakeFlow
+                | Channel::WheelPower
+                | Channel::AbsorberPower
+                | Channel::ClutchHeat
+                | Channel::RollerStorage
+        )
             || !raw.is_finite()
             || !current.engine_time.is_finite()
         {
@@ -441,7 +456,7 @@ impl History {
         {
             return raw;
         }
-        let cutoff = current.engine_time - 0.1;
+        let cutoff = current.engine_time - 0.25;
         let mut end = current.engine_time;
         let mut value = raw;
         let (mut sum, mut duration) = (0.0, 0.0);
@@ -449,7 +464,10 @@ impl History {
             if !sample.engine_time.is_finite() {
                 break;
             }
-            if sample.engine_time >= end {
+            if sample.engine_time > end {
+                break; // Never blend across an engine-clock rewind.
+            }
+            if sample.engine_time == end {
                 continue;
             }
             let start = sample.engine_time.max(cutoff);
@@ -1304,6 +1322,21 @@ mod tests {
         history.push(&next_implicit);
         assert!((history.numeric_value(Channel::Torque, &next_implicit) - 40.0).abs() < 1e-12);
     }
+    #[test]
+    fn continuous_numeric_damping_preserves_raw_samples_and_discrete_controls() {
+        use crate::telemetry::Channel;
+        let mut history = History::new(10);
+        let first = Readout { engine_time: 1.0, volumetric_efficiency: 80.0, gear: 0, ..Default::default() };
+        let second = Readout { engine_time: 1.1, volumetric_efficiency: 120.0, gear: 1, ..Default::default() };
+        let third = Readout { engine_time: 1.2, volumetric_efficiency: 80.0, gear: 2, ..Default::default() };
+        for readout in [first, second, third] {
+            history.push(&readout);
+        }
+        assert!((history.numeric_value(Channel::VolumetricEfficiency, &third) - 100.0).abs() < 1e-9);
+        assert_eq!(history.numeric_value(Channel::Gear, &third), Channel::Gear.value(&third));
+        assert_eq!(history.samples().nth(1).unwrap().volumetric_efficiency, 120.0);
+    }
+
     #[test]
     fn the_power_is_kilowatts_not_watts() {
         // `get_dyno_power` multiplies newton-metres by radians per second, so its

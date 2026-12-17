@@ -30,6 +30,8 @@ double erfApproximation(double x) {
     const double a3 = 0.000972;
     const double a4 = 0.078108;
 
+    const bool negative = std::signbit(x);
+    x = std::abs(x);
     const double x2 = x * x;
     const double x3 = x2 * x;
     const double x4 = x3 * x;
@@ -38,5 +40,6 @@ double erfApproximation(double x) {
     const double q2 = q * q;
     const double q4 = q2 * q2;
 
-    return 1 - q4;
+    const double value = 1 - q4;
+    return negative ? -value : value;
 }
