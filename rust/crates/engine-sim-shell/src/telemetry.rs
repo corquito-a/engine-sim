@@ -349,7 +349,11 @@ pub struct Experiments {
     pub corrected_delay: bool,
 }
 impl Default for Experiments {
-    fn default() -> Self { Self { corrected_delay: true } }
+    fn default() -> Self {
+        Self {
+            corrected_delay: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

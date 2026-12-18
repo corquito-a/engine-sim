@@ -52,7 +52,11 @@ pub fn erf_approximation(x: f64) -> f64 {
     let q4 = q2 * q2;
 
     let value = 1.0 - q4;
-    if negative { -value } else { value }
+    if negative {
+        -value
+    } else {
+        value
+    }
 }
 
 #[cfg(test)]
