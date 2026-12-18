@@ -452,8 +452,8 @@ pub fn search_paths(options: &Options) -> Vec<&str> {
 /// execution builds no engine and the entry script defines such a `main`, invoke
 /// it automatically (preserving `engine-sim-script` parity for direct calls).
 pub fn load(options: &Options, search: &[&str]) -> Result<Program, String> {
-    let graph = resolve::load_graph(&options.script, search)
-        .map_err(|error| format!("{}", error))?;
+    let graph =
+        resolve::load_graph(&options.script, search).map_err(|error| format!("{}", error))?;
     let mut program = resolve::compile_graph(&graph);
 
     program

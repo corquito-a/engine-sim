@@ -58,7 +58,9 @@ fn main() {
     sim.engine.intakes[0].system.change_mix(mix);
     let intake_report = sim.engine.get_intake_afr();
     let intake_expected = (12.5 * 0.0319988 / 0.21) / configured_mass;
-    println!("intake_afr,reported,{intake_report:.12},configured_21pct_formula,{intake_expected:.12}");
+    println!(
+        "intake_afr,reported,{intake_report:.12},configured_21pct_formula,{intake_expected:.12}"
+    );
     println!("flow: convention,target_mol_per_s,recovered_mol_per_s,relative_error");
     let gamma = GasSystem::heat_capacity_ratio_of(5);
     let limit = (2.0 / (gamma + 1.0)).powf(gamma / (gamma - 1.0));

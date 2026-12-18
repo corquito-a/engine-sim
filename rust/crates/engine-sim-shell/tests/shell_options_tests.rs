@@ -476,7 +476,10 @@ fn standalone_i4_scripts_run_directly_and_completed_sweep_reports_peaks() {
         let _ = std::fs::remove_file(&out_ppm);
         assert!(output.status.success(), "{script}: {}", stderr(&output));
         let summary = stdout(&output);
-        assert!(summary.contains("layout    1 banks, 4 cylinders, 2 exhaust system(s)"), "{summary}");
+        assert!(
+            summary.contains("layout    1 banks, 4 cylinders, 2 exhaust system(s)"),
+            "{summary}"
+        );
     }
 
     // 02_kohler_ch750 has a 3600 rpm redline: an 8 s sweep crosses redline,

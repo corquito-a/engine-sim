@@ -432,10 +432,8 @@ fn run(arguments: Vec<String>) -> Result<(), String> {
         } else {
             DynoState::Sweeping(dyno_rpm)
         }
-    } else if let (
-        Some((peak_torque_nm, peak_torque_rpm)),
-        Some((peak_power_kw, peak_power_rpm)),
-    ) = renderer.history.dyno_peaks()
+    } else if let (Some((peak_torque_nm, peak_torque_rpm)), Some((peak_power_kw, peak_power_rpm))) =
+        renderer.history.dyno_peaks()
     {
         DynoState::Swept {
             peak_torque_nm,

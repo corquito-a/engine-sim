@@ -689,8 +689,14 @@ fn standalone_atg_engines_auto_invoke_main_and_dyno_reports_positive_forward_out
         // of phase and dyno output at 3000 rpm would be tiny (~25 Nm / <10 kW)
         // instead of real firing torque (>100 Nm / >30 kW).
         let _ = expect_cw;
-        assert!(torque_nm > 100.0, "{script} positive forward-spin torque: {torque_nm}");
-        assert!(power_w > 30_000.0, "{script} positive forward-spin power: {power_w}");
+        assert!(
+            torque_nm > 100.0,
+            "{script} positive forward-spin torque: {torque_nm}"
+        );
+        assert!(
+            power_w > 30_000.0,
+            "{script} positive forward-spin power: {power_w}"
+        );
         let _ = std::fs::remove_file(csv);
     }
 

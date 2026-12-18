@@ -832,7 +832,11 @@ mod tests {
     #[test]
     fn event_afr_uses_configured_fuel_mass() {
         let (mut chamber, _, _) = test_chamber();
-        chamber.flame_event.global_mix = Mix { p_fuel: 1.0, p_o2: 12.5, p_inert: 47.0 };
+        chamber.flame_event.global_mix = Mix {
+            p_fuel: 1.0,
+            p_o2: 12.5,
+            p_inert: 47.0,
+        };
         chamber.flame_event.total_n = 1.0;
         chamber.fuel = Arc::new(Fuel::new(FuelParameters {
             molecular_mass: 0.100,

@@ -90,20 +90,19 @@ fn dial(
     circle(f, x, y, r + 5, SLATE);
     circle(f, x, y, r + 2, GRID);
     circle(f, x, y, r, PAPER);
-    let (divisions, sub_ticks) =
-        if unit == "RPM X1000" && r >= 80 && min == 0.0 && max >= 8000.0 {
-            let thousands = (max / 1000.0).round() as usize;
-            if (max - thousands as f64 * 1000.0).abs() < 1e-6 && thousands <= 12 {
-                (thousands, thousands * 5)
-            } else if (max - thousands as f64 * 1000.0).abs() < 1e-6 {
-                let div = (2..=12).rev().find(|d| thousands % d == 0).unwrap_or(8);
-                (div, div * 5)
-            } else {
-                (8, 40)
-            }
+    let (divisions, sub_ticks) = if unit == "RPM X1000" && r >= 80 && min == 0.0 && max >= 8000.0 {
+        let thousands = (max / 1000.0).round() as usize;
+        if (max - thousands as f64 * 1000.0).abs() < 1e-6 && thousands <= 12 {
+            (thousands, thousands * 5)
+        } else if (max - thousands as f64 * 1000.0).abs() < 1e-6 {
+            let div = (2..=12).rev().find(|d| thousands % d == 0).unwrap_or(8);
+            (div, div * 5)
         } else {
-            (if r < 80 { 4 } else { 8 }, 40)
-        };
+            (8, 40)
+        }
+    } else {
+        (if r < 80 { 4 } else { 8 }, 40)
+    };
     for i in 0..=sub_ticks {
         let a = (140. + i as f64 * 260. / sub_ticks as f64).to_radians();
         let inner = r - if i % 5 == 0 { 13 } else { 7 };
@@ -809,7 +808,13 @@ impl Dashboard {
                     if trace[0].is_finite() {
                         let end_y = y_of(trace[0]);
                         f.line(ax, ay, px + pw, end_y, col);
-                        f.line(ax, (ay + 1).min(py + ph), px + pw, (end_y + 1).min(py + ph), col);
+                        f.line(
+                            ax,
+                            (ay + 1).min(py + ph),
+                            px + pw,
+                            (end_y + 1).min(py + ph),
+                            col,
+                        );
                     }
                 }
             }

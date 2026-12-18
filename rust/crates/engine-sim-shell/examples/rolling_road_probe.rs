@@ -12,14 +12,22 @@ fn main() -> Result<(), String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--frames" => {
-                let value = args.next().ok_or("usage: rolling_road_probe [--frames 60..3600] [--script <path>]")?;
+                let value = args
+                    .next()
+                    .ok_or("usage: rolling_road_probe [--frames 60..3600] [--script <path>]")?;
                 frames = value.parse::<usize>().map_err(|_| "invalid frames")?;
             }
             "--script" => {
-                let value = args.next().ok_or("usage: rolling_road_probe [--frames 60..3600] [--script <path>]")?;
+                let value = args
+                    .next()
+                    .ok_or("usage: rolling_road_probe [--frames 60..3600] [--script <path>]")?;
                 script_arg = Some(value);
             }
-            _ => return Err("usage: rolling_road_probe [--frames 60..3600] [--script <path>]".into()),
+            _ => {
+                return Err(
+                    "usage: rolling_road_probe [--frames 60..3600] [--script <path>]".into(),
+                )
+            }
         }
     }
     if !(60..=3600).contains(&frames) {

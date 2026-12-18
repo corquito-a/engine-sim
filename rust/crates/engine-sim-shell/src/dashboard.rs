@@ -443,8 +443,7 @@ impl History {
                 | Channel::AbsorberPower
                 | Channel::ClutchHeat
                 | Channel::RollerStorage
-        )
-            || !raw.is_finite()
+        ) || !raw.is_finite()
             || !current.engine_time.is_finite()
         {
             return raw;
@@ -1326,15 +1325,38 @@ mod tests {
     fn continuous_numeric_damping_preserves_raw_samples_and_discrete_controls() {
         use crate::telemetry::Channel;
         let mut history = History::new(10);
-        let first = Readout { engine_time: 1.0, volumetric_efficiency: 80.0, gear: 0, ..Default::default() };
-        let second = Readout { engine_time: 1.1, volumetric_efficiency: 120.0, gear: 1, ..Default::default() };
-        let third = Readout { engine_time: 1.2, volumetric_efficiency: 80.0, gear: 2, ..Default::default() };
+        let first = Readout {
+            engine_time: 1.0,
+            volumetric_efficiency: 80.0,
+            gear: 0,
+            ..Default::default()
+        };
+        let second = Readout {
+            engine_time: 1.1,
+            volumetric_efficiency: 120.0,
+            gear: 1,
+            ..Default::default()
+        };
+        let third = Readout {
+            engine_time: 1.2,
+            volumetric_efficiency: 80.0,
+            gear: 2,
+            ..Default::default()
+        };
         for readout in [first, second, third] {
             history.push(&readout);
         }
-        assert!((history.numeric_value(Channel::VolumetricEfficiency, &third) - 100.0).abs() < 1e-9);
-        assert_eq!(history.numeric_value(Channel::Gear, &third), Channel::Gear.value(&third));
-        assert_eq!(history.samples().nth(1).unwrap().volumetric_efficiency, 120.0);
+        assert!(
+            (history.numeric_value(Channel::VolumetricEfficiency, &third) - 100.0).abs() < 1e-9
+        );
+        assert_eq!(
+            history.numeric_value(Channel::Gear, &third),
+            Channel::Gear.value(&third)
+        );
+        assert_eq!(
+            history.samples().nth(1).unwrap().volumetric_efficiency,
+            120.0
+        );
     }
 
     #[test]
@@ -1369,7 +1391,6 @@ mod tests {
 
     #[test]
     fn readout_from_simulator_reports_redline_in_rpm_not_rad_s() {
-        use std::sync::Arc;
         use engine_sim_core::{
             drivetrain::{Transmission, Vehicle},
             engine::Engine,
@@ -1377,6 +1398,7 @@ mod tests {
             function::Function,
             ignition::IgnitionModule,
         };
+        use std::sync::Arc;
         let fuel = Arc::new(Fuel::new(FuelParameters {
             molecular_mass: 0.114,
             energy_density: 4.4e7,

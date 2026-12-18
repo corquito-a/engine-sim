@@ -15,7 +15,10 @@ fn main() -> Result<(), String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--script" => {
-                script_arg = Some(args.next().ok_or("usage: live_debug_bridge [--script <path>]")?);
+                script_arg = Some(
+                    args.next()
+                        .ok_or("usage: live_debug_bridge [--script <path>]")?,
+                );
             }
             other if !other.starts_with('-') && script_arg.is_none() => {
                 script_arg = Some(other.to_string());

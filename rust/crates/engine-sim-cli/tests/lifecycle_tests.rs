@@ -569,7 +569,8 @@ fn summary_of_handles_sweeping_dyno_and_empty_runs() {
         },
     );
     assert!(
-        swept_text.contains("dyno      sweep complete: peak 150.7 Nm @ 5267 rpm, 121.9 kW @ 9222 rpm"),
+        swept_text
+            .contains("dyno      sweep complete: peak 150.7 Nm @ 5267 rpm, 121.9 kW @ 9222 rpm"),
         "{swept_text}"
     );
 }
